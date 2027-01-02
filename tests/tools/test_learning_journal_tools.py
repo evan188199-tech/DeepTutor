@@ -36,6 +36,10 @@ async def test_learning_update_and_status_tools(journal_workspace: PathService) 
     )
     assert mission.success
     assert "mission set" in mission.content
+    # The reply must not pass a journal entry off as system progress.
+    assert "Mastery Path progress and the Task Board are unchanged" in mission.content
+    description = update.get_definition().description
+    assert "Study or Review session" in description
 
     note = await update.execute(
         op="note_session",

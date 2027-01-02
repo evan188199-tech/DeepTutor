@@ -55,6 +55,7 @@ _CONDITIONAL_MOUNT_FLAGS: dict[str, str] = {
     "read_source": "has_sources",
     "propose_book_edit": "has_book_authoring",
     "propose_calendar_plan": "has_calendar_plan",
+    "task_board": "has_task_board",
     "propose_skill_install": "has_skill_attachment",
     "read_memory": "has_memory",
     "list_favorites": "has_notebooks",
@@ -188,6 +189,8 @@ class ToolMountFlags:
     has_sources: bool = False
     has_book_authoring: bool = False
     has_calendar_plan: bool = False
+    #: The turn writes to a board its reader can open.
+    has_task_board: bool = False
     #: The conversation holds an attachment a skill could be installed from.
     has_skill_attachment: bool = False
     has_memory: bool = False
@@ -453,6 +456,23 @@ def user_has_mastery_topics() -> bool:
         return False
 
 
+def task_board_reachable() -> bool:
+    """Whether cards written this turn land on a board someone can open.
+
+    A partner without a bound workspace runs under its own synthetic account,
+    whose board no page shows. A learning account reaches the board only
+    through its ``chat`` surface, exactly as ``/api/task-board`` does.
+    """
+    try:
+        from deeptutor.core.identities import is_partner_user_id
+        from deeptutor.multi_user.context import get_current_user
+        from deeptutor.multi_user.learning_access import learning_surface_allowed
+
+        return not is_partner_user_id(get_current_user().id) and learning_surface_allowed("chat")
+    except Exception:
+        return False
+
+
 def user_has_question_bank() -> bool:
     """Whether the learner has any saved quiz questions.
 
@@ -494,6 +514,7 @@ __all__ = [
     "compose_enabled_tools",
     "default_optional_tools",
     "partner_can_record_questions",
+    "task_board_reachable",
     "tools_gated_by",
     "user_has_mastery_topics",
     "user_has_memory",

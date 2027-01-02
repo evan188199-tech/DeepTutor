@@ -1,0 +1,5 @@
+short_description: "Read and write the learner's Task Board in the current workspace."
+when_to_use: "The learner asks to put a plan or to-dos on the board, or to change a card there. Not for time slots (calendar), notes, or Mastery Path progress."
+input_format: "{\"action\": \"list\"|\"create\"|\"update\", \"tasks\"?: [{\"id\"?, \"title\"?, \"note\"?, \"due_date\"?, \"status\"?, \"archived\"?}], \"include_archived\"?}"
+guideline: "One card per task, all in one create call. New cards start as todo. Update by id instead of creating a card again."
+phase: "execution"

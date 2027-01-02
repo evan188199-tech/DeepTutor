@@ -1,0 +1,5 @@
+short_description: "读写学习者在当前工作区的任务看板。"
+when_to_use: "用户要把计划或待办放进任务看板，或修改看板上的卡片。时间安排用日历，笔记和精通之路进度不写这里。"
+input_format: "{\"action\": \"list\"|\"create\"|\"update\", \"tasks\"?: [{\"id\"?, \"title\"?, \"note\"?, \"due_date\"?, \"status\"?, \"archived\"?}], \"include_archived\"?}"
+guideline: "每项任务一张卡片，一次 create 全部写入。新卡片固定为待办。修改时用 id 更新，不要重复创建。"
+phase: "execution"

@@ -35,6 +35,7 @@ from deeptutor.agents._shared.tool_composition import (
     compose_enabled_tools,
     default_optional_tools,
     partner_can_record_questions,
+    task_board_reachable,
     tools_gated_by,
     user_has_mastery_topics,
     user_has_notebooks,
@@ -1142,6 +1143,7 @@ class AgenticLoopPipeline:
                 has_calendar_plan=bool(context.session_id)
                 and callable(context.runtime.wait_for_user_reply)
                 and module_enabled("calendar"),
+                has_task_board=task_board_reachable(),
                 # A partner keeps its own skills, chosen in its settings, and a
                 # learning account cannot manage skills at all.
                 has_skill_attachment=not is_partner
