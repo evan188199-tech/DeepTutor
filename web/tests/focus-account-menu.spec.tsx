@@ -3,7 +3,7 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import { Puzzle } from 'lucide-react'
 import { FocusAccountMenu } from '@/features/ui-layout/focus/FocusAccountMenu'
 import { FocusGreeting } from '@/features/ui-layout/focus/FocusGreeting'
-import { saveLocalProfile } from '@/features/ui-layout/focus/useFocusProfile'
+import { saveLocalProfile, syncProfile } from '@/features/ui-layout/focus/useFocusProfile'
 import { apiFetch } from '@/lib/api'
 import { fetchAuthStatus } from '@/lib/auth'
 import { applyExtensionPayload } from '@/lib/settings-extensions'
@@ -255,3 +255,16 @@ it('opens the feedback form, or GitHub for a supervised learner', async () => {
     'https://github.com/HKUDS/DeepTutor/issues/new/choose'
   )
 })
+
+it.each([null, { name: 'Old', bio: '' }])(
+  'ignores a stale profile response following a local save (%j)',
+  async profile => {
+    const puts = serverProfile(profile)
+    const pending = syncProfile()
+    const latest = { name: 'Jamie', bio: 'Math', image: '' }
+    saveLocalProfile(latest)
+    await pending
+    expect(JSON.parse(localStorage.getItem('deeptutor.local-profile.v1')!)).toEqual(latest)
+    expect(puts).toEqual([])
+  }
+)
