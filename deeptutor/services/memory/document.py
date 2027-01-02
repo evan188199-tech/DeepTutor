@@ -206,9 +206,7 @@ def parse(md: str) -> Document:
                     # the entry text (e.g. someone quoted a paper's ``[^1]``), not
                     # a citation. Keep it, and keep the separator it was written
                     # with, instead of silently dropping either.
-                    kept_markers.append(
-                        (separator if kept_markers else " ") + marker.group(0)
-                    )
+                    kept_markers.append((separator if kept_markers else " ") + marker.group(0))
                 elif ref not in entry_refs:
                     entry_refs.append(ref)
                 last_kept_end = marker.end()
