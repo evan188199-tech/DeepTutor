@@ -61,7 +61,7 @@
       "sha256": "f3a93f5e3da8bcb4e9267ab3ff65ae8434c1dd5a5400e44048de595fa6acbf80"
     },
     "math_verify.py": {
-      "sha256": "84fdd5695c11b7ae320ed8083983eab6cae0e2a9b1e70f6bb62ea203edb6bbba"
+      "sha256": "a8cb48d60cbe2d2f8926ff432c9f7788268b68cd7cf4c199b0ac113978a505a6"
     },
     "mcp_settings.py": {
       "sha256": "4787a534650f000b20f15ba7749506c4579901f3ceff1f9a0a680033406d569e"
@@ -103,7 +103,7 @@
       "sha256": "2f19df6e5b87935d9936476b925d18cc6389c5fe8ccf096d66563cfab65c98c4"
     },
     "quiz_judge.py": {
-      "sha256": "680f2a3ee706a198677ad9ecb2c385cd6ab2368182fecb6cf86107c5c0786f85"
+      "sha256": "dfaf6f394b3f9b8b1ac69a711baff62a48c651fe139042419a1cf2a18e1c124f"
     },
     "reading.py": {
       "sha256": "dcd4dd25d0e6be97609f780e2bcabdfe89adcc5581dccae94501337d7e632704"

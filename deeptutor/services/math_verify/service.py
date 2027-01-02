@@ -8,7 +8,7 @@ import logging
 import time
 from typing import Any, Protocol
 
-from deeptutor.modules.catalog import module_enabled
+from deeptutor.services.path_service import get_path_service
 
 from .extractor import extract_verifiable_formulas
 from .models import (
@@ -25,8 +25,8 @@ logger = logging.getLogger(__name__)
 
 MODULE_NAME = "math-verify"
 METADATA_KEY = "math_verify"
-MAX_RELATIONS_PER_MESSAGE = 200
-MESSAGE_TIMEOUT_SECONDS = 60.0
+MAX_RELATIONS_PER_MESSAGE = 32
+MESSAGE_TIMEOUT_SECONDS = 30.0
 PROGRESS_INTERVAL_SECONDS = 2.0
 STALE_JOB_TIMEOUT_SECONDS = MESSAGE_TIMEOUT_SECONDS + 30.0
 
@@ -46,13 +46,8 @@ class _MetadataStoreProtocol(Protocol):
 
 
 def is_math_verify_available() -> bool:
-    """Return True when the ``math-verify`` module is enabled and dependencies exist."""
+    """Check local dependencies. The API and turn entry points enforce module availability."""
 
-    try:
-        if not module_enabled(MODULE_NAME):
-            return False
-    except (KeyError, ValueError):
-        return False
     return (
         importlib.util.find_spec("sympy") is not None
         and importlib.util.find_spec("latex2sympy2_extended") is not None
@@ -101,10 +96,10 @@ class MathVerifyCoordinator:
 
     @staticmethod
     def _job_key(session_id: str, message_id: int | str) -> tuple[str, str]:
-        from deeptutor.multi_user.paths import current_owner_id
         from deeptutor.services.workspace.context import current_workspace_id
 
-        return (repr((current_owner_id(), current_workspace_id(), session_id)), str(message_id))
+        scope = (str(get_path_service().workspace_root), current_workspace_id(), session_id)
+        return (repr(scope), str(message_id))
 
     def cancel_job(self, session_id: str, message_id: int | str) -> bool:
         """Cancel an in-flight verification job for ``(session_id, message_id)``."""

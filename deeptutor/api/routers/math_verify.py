@@ -104,7 +104,9 @@ async def trigger_message_math_verify(
 ) -> MessageMathVerifyResponse:
     """Manually trigger or re-run formula verification for an assistant message."""
 
-    if not is_math_verify_available():
+    from deeptutor.modules.catalog import module_enabled
+
+    if not module_enabled("math-verify") or not is_math_verify_available():
         raise HTTPException(
             status_code=503,
             detail="Mathematical formula verification module is unavailable.",

@@ -147,7 +147,7 @@ async def test_regenerate_cancels_previous_message_job() -> None:
             content=" ".join(f"${k} + {k} = {2 * k}$" for k in range(1, 20)),
             capability="chat",
         )
-        old_task = coordinator._tasks.get(("s3", "100"))
+        old_task = coordinator._tasks.get(coordinator._job_key("s3", 100))
         assert old_task is not None
 
         # Regenerate replaces message 100 with 101
@@ -235,15 +235,15 @@ def test_capabilities_settings_omits_untouched_defaults_and_persists_edits(
         "enabled": False,
         "capabilities": ["deep_solve"],
         "show_undecidable": True,
-        "max_formulas_per_message": 25,
-        "per_formula_timeout_s": 3.5,
+        "max_formulas_per_message": 16,
+        "per_formula_timeout_s": 3.0,
     }
     loaded = load_math_verify_settings()
     assert loaded.enabled is False
     assert loaded.capabilities == ("deep_solve",)
     assert loaded.show_undecidable is True
-    assert loaded.max_formulas_per_message == 25
-    assert loaded.per_formula_timeout_s == 3.5
+    assert loaded.max_formulas_per_message == 16
+    assert loaded.per_formula_timeout_s == 3.0
 
 
 @pytest.mark.asyncio
@@ -388,3 +388,13 @@ async def test_manual_retrigger_cancels_previous_job_before_persisting_pending(
         assert final["trigger"] == "manual"
     finally:
         await coordinator.shutdown()
+
+
+def test_job_keys_are_isolated_between_workspaces(tmp_path):
+    from deeptutor.services.math_verify.service import MathVerifyCoordinator
+    from deeptutor.services.workspace.context import WorkspaceScope, workspace_context
+
+    with workspace_context(WorkspaceScope("first", tmp_path, tmp_path / "a")):
+        a = MathVerifyCoordinator._job_key("same", 1)
+    with workspace_context(WorkspaceScope("second", tmp_path, tmp_path / "b")):
+        assert MathVerifyCoordinator._job_key("same", 1) != a
