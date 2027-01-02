@@ -61,7 +61,7 @@ def test_real_resource_candidate_hook_projects_only_verified_assistant_rows(read
     assert http.post(_ROUTE, json={"user_id": "account"}).status_code == 400
     assert http.post(_ROUTE, json=scope).status_code == 503
 
-    client = PocketBase(str(http.base_url), trust_env=False)
+    client = PocketBase(str(http.base_url), http_client=http)
     client.auth_store.save(http.headers["Authorization"])
     try:
         _install_reader_schema(http, client)

@@ -93,7 +93,7 @@ def test_real_pocketbase_ownership_schema_and_scoped_relation_queries(tmp_path):
                 auth.raise_for_status()
                 token = auth.json()["token"]
                 http.headers["Authorization"] = token
-                client = PocketBase(url, trust_env=False)
+                client = PocketBase(url, http_client=http)
                 client.auth_store.save(token)
                 try:
                     _exercise_ownership_schema(http, client)

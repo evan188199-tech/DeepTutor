@@ -112,6 +112,7 @@ Choose a provider-supported **API format** per LLM or Task profile. **Auto** rou
 | <img src="/provider-icons/zhipu-color.svg" alt="" width="16" height="16" /> Zhipu AI | `zhipu` | `embedding-3` | 2048 |
 | <img src="/provider-icons/baiducloud-color.svg" alt="" width="16" height="16" /> Baidu Qianfan | `qianfan` | `qwen3-embedding-8b` | 4096 |
 | Tencent TokenHub | `tencent_tokenhub` | `kinfra-text-embedding-4b` | 2560 |
+| NVIDIA NIM | `nvidia_nim` | `nvidia/nemotron-3.5-embed-1b` | 2048 |
 | Custom OpenAI SDK    | `custom_openai_sdk` | —                    |      —      |
 
 ### Configuration
@@ -126,6 +127,14 @@ API key: sk-xxx
 Base URL: https://api.openai.com/v1/embeddings
 Dimension: 3072
 ```
+
+For document images, select **NVIDIA NIM** and use the Nemotron 3.5 Embed
+[1B](https://build.nvidia.com/nvidia/nemotron-3_5-embed-1b/apireference)
+or [8B](https://build.nvidia.com/nvidia/nemotron-3_5-embed-8b/apireference)
+model ID above. The endpoint must accept NIM image inputs. LlamaIndex sends
+extracted PNG and JPEG images to both the configured image description model
+and the embedding endpoint during indexing. Queries remain text-only.
+Re-index existing documents to include previously skipped images.
 
 :::caution
 Changing the embedding model after creating a knowledge base will cause a mismatch. DeepTutor detects this and warns you — rebuild the knowledge base if you switch models.
@@ -152,6 +161,7 @@ Changing the embedding model after creating a knowledge base will cause a mismat
 | SerpApi | `serpapi` | API key | Google results |
 | SearchApi | `searchapi` | API key | Google results; web, News and Scholar |
 | SpecStream | `specstream` | API key | Writes an answer |
+| <img src="/provider-icons/openai.svg" alt="" width="16" height="16" /> OpenAI Web Search | `openai_responses` | API key | Searches the web and writes the answer through the Responses API |
 | <img src="/provider-icons/deepseek-color.svg" alt="" width="16" height="16" /> DeepSeek | `deepseek` | API key | China-hosted; same key as its chat models |
 | <img src="/provider-icons/moonshot.svg" alt="" width="16" height="16" /> Moonshot (Kimi) | `moonshot` | API key | China-hosted; same key as its chat models |
 | <img src="/provider-icons/zhipu-color.svg" alt="" width="16" height="16" /> Zhipu | `zhipu` | API key | China-hosted; same key as its chat models |
@@ -189,7 +199,7 @@ The unified **Voice** (`/settings/voice`, with live voice discovery and audio te
 | **Text-to-Speech** | `openai`, `azure_openai`, `gemini`, `mistral`, `xai`, `groq`, `openrouter`, `siliconflow`, `dashscope`, `volcengine_speech`, `minimax`, `xiaomi_mimo`, `deepseek`, `zhipu`, `stepfun`, `deepgram`, `edge`, `vllm`, `custom` | Reply and reading-material read-aloud. |
 | **Speech-to-Text** | `openai`, `azure_openai`, `mistral`, `xai`, `groq`, `openrouter`, `siliconflow`, `dashscope`, `volcengine_speech`, `deepgram`, `vllm`, `custom` | The composer microphone. |
 | **Image Generation** | `openai`, `azure_openai`, `gemini`, `xai`, `volcengine` (Seedream), `dashscope` (Qwen-Image, Wan), `minimax`, `zhipu`, `tencent_tokenhub` (Hunyuan), `vidu`, `siliconflow`, `openrouter`, `atlascloud`, `modelflare`, `custom`, `custom_chat` | The `imagegen` chat tool. |
-| **Video Generation** | `volcengine` (Seedance), `dashscope` (Wan, HappyHorse), `gemini`, `xai`, `minimax` (Hailuo), `zhipu` (CogVideoX), `tencent_tokenhub` (Hunyuan), `vidu`, `siliconflow`, `openrouter`, `atlascloud`, `modelflare`, `custom` | The `videogen` chat tool. |
+| **Video Generation** | `volcengine` (Seedance), `dashscope` (Wan, HappyHorse), `gemini`, `xai`, `minimax` (Hailuo), `zhipu` (CogVideoX), `tencent_tokenhub` (Hunyuan), `vidu`, `siliconflow`, `openrouter`, `atlascloud`, `modelflare`, `loopling`, `custom` | The `videogen` chat tool. |
 
 Image and video generation are **tools, not modes**: once a model is configured, ask for a picture in plain language and the agent calls the tool, then previews the result inline with a downloadable file. Video generation runs as an asynchronous job, so the turn reports progress rather than blocking.
 

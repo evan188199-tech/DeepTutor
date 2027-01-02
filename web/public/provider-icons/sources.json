@@ -243,6 +243,11 @@
       "sha256": "0410d14cf99a22d55d34712e9db5e4d0b8b156baa31e7d8c561848847e542edc",
       "source": "@lobehub/icons-static-svg 1.107.0 (MIT)",
       "note": "Final newline added for pre-commit. SHA-256 covers the bundled file."
+    },
+    "loopling.png": {
+      "url": "https://loopling.ai/favicon.png",
+      "sha256": "391e754007ce8a63beed1e6b51b94d52b40c5e60da02864b259baf37b4a3e649",
+      "source": "Official website asset"
     }
   },
   "chinese_names": {

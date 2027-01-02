@@ -146,7 +146,7 @@ def isolated_pocketbase(tmp_path):
                     json={"identity": admin, "password": password},
                 )
                 http.headers["Authorization"] = auth["token"]
-                client = PocketBase(url, trust_env=False, timeout=10)
+                client = PocketBase(url, http_client=http, timeout=10)
                 client.auth_store.save(auth["token"])
                 try:
                     _provision(http, client)

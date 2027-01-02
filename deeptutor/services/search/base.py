@@ -8,6 +8,7 @@ Providers read credentials from data/user/settings/model_catalog.json.
 from abc import ABC, abstractmethod
 import logging
 from typing import Any
+from urllib.parse import urlsplit
 
 import requests
 
@@ -26,6 +27,23 @@ class SearchProviderError(RuntimeError):
 def text(value: Any) -> str:
     """A field as text: providers send ``null`` for what a page does not have."""
     return "" if value is None else str(value)
+
+
+def is_web_result_url(value: Any) -> bool:
+    """Accept absolute web links without user information in search results."""
+    if not isinstance(value, str) or any(ch.isspace() or ord(ch) < 32 for ch in value):
+        return False
+    try:
+        parts = urlsplit(value)
+        return (
+            parts.scheme in {"http", "https"}
+            and bool(parts.hostname)
+            and parts.username is None
+            and parts.port != 0
+            and chr(92) not in parts.netloc
+        )
+    except ValueError:
+        return False
 
 
 def rows_of(value: Any) -> list[dict[str, Any]]:

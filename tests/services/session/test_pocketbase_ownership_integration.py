@@ -43,7 +43,7 @@ def protected_pocketbase(ownership_server, monkeypatch):
     http = ownership_server
     response = http.post("/api/deeptutor/ownership/v1/install", json={})
     assert response.status_code == 200, response.text
-    client = PocketBase(str(http.base_url), trust_env=False)
+    client = PocketBase(str(http.base_url), http_client=http)
     client.auth_store.save(http.headers["Authorization"])
     monkeypatch.setenv("DEEPTUTOR_POCKETBASE_RESOURCE_OWNERSHIP", "1")
     monkeypatch.setattr(pocketbase_ownership_runtime, "load_integrations_settings", dict)
