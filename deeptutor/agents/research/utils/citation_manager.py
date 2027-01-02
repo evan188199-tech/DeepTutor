@@ -243,6 +243,15 @@ class CitationManager:
             },
         }
 
+    def checkpoint(self) -> dict[str, Any]:
+        return self._build_citations_payload()
+
+    def restore_checkpoint(self, data: dict[str, Any]) -> None:
+        """Restore evidence and numbering without following a source cache path."""
+        self._citations = data["citations"]
+        self._plan_counter = data["counters"]["plan_counter"]
+        self._block_counters = data["counters"]["block_counters"]
+
     def _publish_snapshot(self) -> bool:
         """Build and publish a detached versioned snapshot of current state."""
         try:

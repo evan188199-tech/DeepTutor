@@ -58,6 +58,17 @@ If you see **Interrupted**, open the affected chats from the import result. Chec
 
 Import requires SQLite on both sides. Missing attachments or knowledge sources, unfinished replies in older exports, newer data formats and PocketBase block import. To remove a partially created workspace after an interruption, use **Recover migration** under **Recent operations**.
 
+### Continue Deep Research on another computer
+
+Use an updated SQLite installation on both computers. This works for research started from a confirmed outline with checkpoint support.
+
+1. On the receiving computer, copy the **Research receiving code** from **Data migration**. This code belongs to that installation and signed-in account.
+2. On the original computer, choose the source workspace and click **Pause** next to the research topic. Let the current batch or report section finish. Click **Refresh** to check progress.
+3. Select **Hand off paused research**, enter the receiving code and export the conversations. After export, only the designated receiver can continue the task. If the file is lost, choose **Export again** for the same receiver.
+4. Import the ZIP on the receiving computer. Check the model and any required local knowledge indexes. Open the original outline in the imported chat and select **Resume generation**. The first workspace to resume claims the handoff. A second import cannot run it again.
+
+Completed subtopics, added topics, citations, the report plan and finished sections travel together. New steps may incur charges. An ordinary backup cannot resume the research. If a worker disappears during a provider request, the app cannot verify the outcome and blocks replay. Other interrupted jobs keep their existing recovery behavior.
+
 ## Appearance and General
 
 **Settings → Appearance** (`/settings/appearance`) controls the **Interface layout** switcher (**New** Focus layout by default, **Previous**, or **Classic**—also accessible from **Account Menu → Help and documentation**), five built-in themes (**System**, **Default**, **Cream**, **Dark**, and **Glass**, each with a live preview tile), learning text scale and spacing, math rendering in user messages, and **Code blocks** (syntax theme, line numbers, and wrapping).

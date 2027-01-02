@@ -36,6 +36,7 @@ system:
   obsidian_kb_system_note: "用户已挂载知识库 {kb_name}，这是一个只读 Obsidian vault。请使用 obsidian_search、obsidian_list 和 obsidian_read 收集证据。不要调用 rag。"
 
 notices:
+  research_paused: "研究已暂停。可从原提纲继续，或在「设置 → 数据迁移」中交接到另一台设备。"
   report_incomplete: "报告未能完成，以下部分尚未写出：{parts}。请重试以生成完整报告。"
   report_rejected: "模型服务拒绝了报告生成请求（HTTP {status}）。请检查模型和服务配置后再重试。以下部分尚未写出：{parts}。"
   protocol_retry: "模型未遵循标签协议，正在重试。"

@@ -184,7 +184,13 @@ class TurnApplicationService:
         reserve = getattr(store, "reserve_submission", None)
         submission_turn = getattr(store, "submission_turn", None)
         research_attempt = ResearchAttempt.from_payload(payload)
-        if research_attempt is not None and not callable(getattr(store, "outline_attempts", None)):
+        if research_attempt is not None and (
+            not callable(getattr(store, "outline_attempts", None))
+            or (
+                research_attempt.resume_id
+                and not callable(getattr(store, "research_checkpoint", None))
+            )
+        ):
             # Running it anyway would promise a protection nobody provides.
             raise ResearchOutlineRejected(
                 "This session store cannot guard a research outline against repeated runs.",

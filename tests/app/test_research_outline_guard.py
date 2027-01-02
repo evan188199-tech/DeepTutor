@@ -422,3 +422,90 @@ def test_only_a_hidden_research_request_can_claim_an_outline(change):
     assert TurnRequest.model_validate(_payload("session", 1, "run-1"))
     with pytest.raises(ValidationError):
         TurnRequest.model_validate({**_payload("session", 1, "run-1"), **change})
+
+
+@pytest.mark.asyncio
+async def test_checkpoint_admission_is_single_use_and_survives_store_reopen(store):
+    from deeptutor.services.session.research_checkpoints import (
+        ResearchPaused,
+        inventory,
+        request_pause,
+    )
+
+    session, outline = await _outline(store)
+    turn = await _begin(store, session, outline, "source")
+    checkpoint = await store.research_checkpoint(turn["id"], "Topic")
+    (row,) = inventory(store.db_path)
+    token = row["id"]
+    checkpoint.data["parts"] = ["Introduction"]
+    request_pause(store.db_path, token)
+    with pytest.raises(ResearchPaused):
+        await checkpoint.advance()
+    await _end(store, turn["id"])
+    other = SQLiteSessionStore(store.db_path)
+    with pytest.raises(ResearchOutlineRejected):
+        await _begin(other, session, outline, "stale", "source")
+    await other.reserve_submission("resume", DIGEST, session)
+    resumed = await other.begin_turn(
+        session,
+        "deep_research",
+        submission_id="resume",
+        research_attempt=ResearchAttempt(outline, "source", token),
+    )
+    restored = await other.research_checkpoint(resumed["id"], "Ignored")
+    assert restored.data["parts"] == ["Introduction"]
+    with pytest.raises(RuntimeError, match="already opened"):
+        await store.research_checkpoint(resumed["id"], "Ignored")
+    with pytest.raises(RuntimeError, match="no longer owns"):
+        await checkpoint.advance()
+
+
+@pytest.mark.asyncio
+async def test_checkpoint_callback_reaches_the_execution_context(submission_service, monkeypatch):
+    service, store, _, registry, _ = submission_service
+    session_id, outline = await _outline(store)
+    opened = asyncio.Event()
+
+    class Probe:
+        async def handle(self, context):
+            callback = context.runtime.open_research_checkpoint
+            assert callback is not None
+            await callback(context.runtime.turn_id, context.user_message)
+            opened.set()
+            return
+            yield
+
+    monkeypatch.setattr("deeptutor.runtime.orchestrator.ChatOrchestrator", Probe)
+    try:
+        await service.start_turn(_payload(session_id, outline, "run-1"))
+        await asyncio.wait_for(opened.wait(), timeout=5)
+    finally:
+        await registry.close(drain_timeout_seconds=3)
+
+
+@pytest.mark.asyncio
+async def test_local_workspace_move_carries_the_pause_and_rebinds_its_files(store, tmp_path):
+    from deeptutor.services.session.research_checkpoints import (
+        ResearchPaused,
+        inventory,
+        request_pause,
+    )
+    from deeptutor.services.workspace.session_transfer import transfer_sessions
+
+    session, outline = await _outline(store)
+    turn = await _begin(store, session, outline, "local")
+    checkpoint = await store.research_checkpoint(turn["id"], "Topic")
+    checkpoint.data["parts"] = ["/files/attachments/example?dt_workspace=old"]
+    token = inventory(store.db_path)[0]["id"]
+    request_pause(store.db_path, token)
+    with pytest.raises(ResearchPaused):
+        await checkpoint.advance()
+    await _end(store, turn["id"])
+    destination = tmp_path / "destination.db"
+    assert transfer_sessions(store.db_path, destination, [session], "new") == 1
+    assert not inventory(store.db_path)
+    with closing(sqlite3.connect(destination)) as conn:
+        from deeptutor.services.session.research_checkpoints import decode
+
+        payload, digest = conn.execute("SELECT payload,digest FROM research_checkpoints").fetchone()
+        assert decode(payload, digest)["parts"] == ["/files/attachments/example?dt_workspace=new"]

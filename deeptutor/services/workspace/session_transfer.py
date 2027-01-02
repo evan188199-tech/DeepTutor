@@ -87,6 +87,13 @@ def transfer_sessions(
                     )
                 if table == "turn_submissions":
                     values["workspace_id"] = workspace_id
+                if table == "research_checkpoints":
+                    from deeptutor.services.session import research_checkpoints
+
+                    research_checkpoints.decode(row["payload"], row["digest"])
+                    values["payload"], values["digest"] = research_checkpoints.encode(
+                        json.loads(values["payload"])
+                    )
                 if table == "notebook_categories":
                     existing = conn.execute(
                         "SELECT * FROM target.notebook_categories WHERE id = ?", (row["id"],)
@@ -149,6 +156,7 @@ def _transfer_tables(selected: str):
         # After turns, which it references. Without it a moved conversation
         # forgets which requests it admitted or fenced.
         ("turn_submissions", f"session_id IN ({selected})"),
+        ("research_checkpoints", f"session_id IN ({selected})"),
         (
             "turn_events",
             f"turn_id IN (SELECT id FROM main.turns WHERE session_id IN ({selected}))",  # nosec B608 - fixed tables and local schema; values bound
@@ -173,8 +181,8 @@ def _conflicts(conn, selected: str) -> list[str]:
         if not target_info:
             continue
         if (
-            table == "turn_submissions"
-            and not conn.execute('PRAGMA main.table_info("turn_submissions")').fetchall()
+            table in ("turn_submissions", "research_checkpoints")
+            and not conn.execute(f'PRAGMA main.table_info("{table}")').fetchall()
         ):
             # The preview can read a source written before this table existed.
             continue

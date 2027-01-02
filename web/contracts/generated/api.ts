@@ -11069,6 +11069,23 @@ export interface paths {
     readonly patch?: never;
     readonly trace?: never;
   };
+  readonly "/api/settings/workspace/data/pause-research": {
+    readonly parameters: {
+      readonly query?: never;
+      readonly header?: never;
+      readonly path?: never;
+      readonly cookie?: never;
+    };
+    readonly get?: never;
+    readonly put?: never;
+    /** Pause Research */
+    readonly post: operations["pause_research_api_settings_workspace_data_pause_research_post"];
+    readonly delete?: never;
+    readonly options?: never;
+    readonly head?: never;
+    readonly patch?: never;
+    readonly trace?: never;
+  };
   readonly "/api/settings/workspace/data/preview": {
     readonly parameters: {
       readonly query?: never;
@@ -16074,6 +16091,43 @@ export interface components {
        */
       readonly title: string;
     };
+    /** ExportPayload */
+    readonly ExportPayload: {
+      /**
+       * Checkpoint Id
+       * @default
+       */
+      readonly checkpoint_id: string;
+      /** Features */
+      readonly features: readonly string[];
+      /**
+       * Include Historical
+       * @default false
+       */
+      readonly include_historical: boolean;
+      /**
+       * Include Task Board
+       * @default false
+       */
+      readonly include_task_board: boolean;
+      /**
+       * Recipient
+       * @default
+       */
+      readonly recipient: string;
+      /** Session Ids */
+      readonly session_ids?: readonly string[] | null;
+      /**
+       * Source Workspace Id
+       * @default
+       */
+      readonly source_workspace_id: string;
+      /**
+       * Target Workspace Id
+       * @default
+       */
+      readonly target_workspace_id: string;
+    };
     /** FeedbackDraft */
     readonly FeedbackDraft: {
       /** Content */
@@ -18123,6 +18177,8 @@ export interface components {
     readonly OutlineAttempt: {
       /** Execution Ended */
       readonly execution_ended?: boolean | null;
+      /** Research Checkpoint */
+      readonly research_checkpoint?: string | null;
       /**
        * State
        * @enum {string}
@@ -19051,6 +19107,16 @@ export interface components {
     readonly RenderCleanupPayload: {
       /** Fingerprint */
       readonly fingerprint: string;
+    };
+    /** ResearchPausePayload */
+    readonly ResearchPausePayload: {
+      /** Checkpoint Id */
+      readonly checkpoint_id: string;
+      /**
+       * Source Workspace Id
+       * @default
+       */
+      readonly source_workspace_id: string;
     };
     /** ResolveRequest */
     readonly ResolveRequest: {
@@ -20474,6 +20540,11 @@ export interface components {
        * @default null
        */
       readonly research_restart_of: string | null;
+      /**
+       * Research Resume Id
+       * @default null
+       */
+      readonly research_resume_id: string | null;
       /**
        * Select Branch On Success
        * @default false
@@ -21934,6 +22005,7 @@ export type SchemaEventTaskResponse =
   components["schemas"]["EventTaskResponse"];
 export type SchemaExportDocxRequest =
   components["schemas"]["ExportDocxRequest"];
+export type SchemaExportPayload = components["schemas"]["ExportPayload"];
 export type SchemaFeedbackDraft = components["schemas"]["FeedbackDraft"];
 export type SchemaFeedbackPreview = components["schemas"]["FeedbackPreview"];
 export type SchemaFetchModelsPayload =
@@ -22200,6 +22272,8 @@ export type SchemaRenamePathRequest =
 export type SchemaRenameTagRequest = components["schemas"]["RenameTagRequest"];
 export type SchemaRenderCleanupPayload =
   components["schemas"]["RenderCleanupPayload"];
+export type SchemaResearchPausePayload =
+  components["schemas"]["ResearchPausePayload"];
 export type SchemaResolveRequest = components["schemas"]["ResolveRequest"];
 export type SchemaRestoreBody = components["schemas"]["RestoreBody"];
 export type SchemaRestoreDuplicate = components["schemas"]["RestoreDuplicate"];
@@ -46995,7 +47069,7 @@ export interface operations {
     };
     readonly requestBody: {
       readonly content: {
-        readonly "application/json": components["schemas"]["DataMigrationPayload"];
+        readonly "application/json": components["schemas"]["ExportPayload"];
       };
     };
     readonly responses: {
@@ -47225,6 +47299,45 @@ export interface operations {
       };
     };
     readonly requestBody?: never;
+    readonly responses: {
+      /** @description Successful Response */
+      readonly 200: {
+        headers: {
+          readonly [name: string]: unknown;
+        };
+        content: {
+          readonly "application/json": {
+            readonly [key: string]: unknown;
+          };
+        };
+      };
+      /** @description Validation Error */
+      readonly 422: {
+        headers: {
+          readonly [name: string]: unknown;
+        };
+        content: {
+          readonly "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  readonly pause_research_api_settings_workspace_data_pause_research_post: {
+    readonly parameters: {
+      readonly query?: never;
+      readonly header?: {
+        readonly Authorization?: string | null;
+      };
+      readonly path?: never;
+      readonly cookie?: {
+        readonly dt_token?: string | null;
+      };
+    };
+    readonly requestBody: {
+      readonly content: {
+        readonly "application/json": components["schemas"]["ResearchPausePayload"];
+      };
+    };
     readonly responses: {
       /** @description Successful Response */
       readonly 200: {

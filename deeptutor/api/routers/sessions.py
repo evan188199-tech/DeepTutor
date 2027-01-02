@@ -100,6 +100,7 @@ class SubmissionStatusResponse(BaseModel):
 
 
 class OutlineAttempt(SubmissionStatusResponse):
+    research_checkpoint: str | None = None
     submission_id: str
 
 
@@ -130,7 +131,11 @@ def _submission_fields(result: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-@router.get("/{session_id}/submissions", response_model=OutlineAttemptsResponse)
+@router.get(
+    "/{session_id}/submissions",
+    response_model=OutlineAttemptsResponse,
+    response_model_exclude_unset=True,
+)
 async def outline_attempts(session_id: str, outline_message_id: int = Query(ge=1)):
     """Read-only: lets a device without a local record find an outline's runs."""
     rows = await _submission_recovery(

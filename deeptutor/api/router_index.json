@@ -112,7 +112,7 @@
       "sha256": "ae8f35ce320f227dad18d86882ec1ad954e18e572a652a5ab8da1ea905d5839c"
     },
     "sessions.py": {
-      "sha256": "72a3491c17be56b828f4a3bc8698aef3f9ceaedfa61db6cabf739e09b8167ca3"
+      "sha256": "161798a533c7d07047751ceccc23f8a755bc7730229a2d78a392ec4f5dc6629e"
     },
     "settings.py": {
       "sha256": "aea44a751cab8c9310a88cd1b58beb23112c2ab8767ac6d93f6f21e9a8693d35"
@@ -154,7 +154,7 @@
       "sha256": "04ae551fee28a993aba24cbb7ae6f33ea0a24debca55913e9fd7f0163bee1b50"
     },
     "workspace.py": {
-      "sha256": "20b302fc30a727fb64892a2b8e8bccc6f7c81986e336d917b0ff857146248b7d"
+      "sha256": "8ab353991815bcee4e78227a7b8710ce769e4a0558f61d35afb0956b00478116"
     },
     "workspace_files.py": {
       "sha256": "c321d05f0630c4b0da146df6ee73714ad634e51b705beef19d7c0346bb565736"
@@ -4942,6 +4942,14 @@
       {
         "path": "/data/export",
         "name": "export_workspace_data",
+        "kind": "http",
+        "methods": [
+          "POST"
+        ]
+      },
+      {
+        "path": "/data/pause-research",
+        "name": "pause_research",
         "kind": "http",
         "methods": [
           "POST"

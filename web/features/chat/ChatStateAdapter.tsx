@@ -4078,6 +4078,7 @@ export function ChatStateAdapterProvider({
           (research?.recoverable ? research.marker.submissionId : undefined),
         researchOutlineMessageId: research?.outlineMessageId,
         researchRestartOf: research?.restartOf,
+        researchResumeId: research?.resumeId,
         tools: effectiveTools,
         capability: effectiveCapability,
         workspaceMode: effectiveWorkspaceMode ?? "",

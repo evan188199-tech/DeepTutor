@@ -67,6 +67,7 @@ class ResearchAttempt:
 
     outline_message_id: int
     restart_of: str = ""
+    resume_id: str = ""
 
     @classmethod
     def from_payload(cls, payload: dict[str, Any]) -> ResearchAttempt | None:
@@ -76,6 +77,7 @@ class ResearchAttempt:
         return cls(
             outline_message_id=int(outline),
             restart_of=str(payload.get("research_restart_of") or ""),
+            resume_id=str(payload.get("research_resume_id") or ""),
         )
 
 

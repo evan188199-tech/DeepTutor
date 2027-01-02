@@ -1360,6 +1360,19 @@
           "default": null,
           "title": "Research Restart Of"
         },
+        "research_resume_id": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9a-f]{32}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Research Resume Id"
+        },
         "select_branch_on_success": {
           "default": false,
           "title": "Select Branch On Success",

@@ -91,6 +91,7 @@ export type RegeneratedFromMessageId = number | string | null;
 export type ReplyLanguageOverride = string | null;
 export type ResearchOutlineMessageId = number | null;
 export type ResearchRestartOf = string | null;
+export type ResearchResumeId = string | null;
 export type SelectBranchOnSuccess = boolean;
 export type SelectionTutorContext = {
   [k: string]: unknown;
@@ -345,6 +346,7 @@ export interface StartTurnCommand {
   reply_language_override?: ReplyLanguageOverride;
   research_outline_message_id?: ResearchOutlineMessageId;
   research_restart_of?: ResearchRestartOf;
+  research_resume_id?: ResearchResumeId;
   select_branch_on_success?: SelectBranchOnSuccess;
   selection_tutor_context?: SelectionTutorContext;
   session_id?: SessionId;

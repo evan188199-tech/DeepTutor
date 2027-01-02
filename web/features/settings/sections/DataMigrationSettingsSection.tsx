@@ -18,7 +18,15 @@ type Feature = {
   sessions?: number
   error: string
 }
-type Discovery = { features: Feature[]; historical: { path: string }[]; session_backend: string }
+type ResearchTask = {
+  id: string
+  topic: string
+  state: 'running' | 'pausing' | 'paused' | 'received' | 'sent'
+  recipient: string
+  parts: number | null
+  completed: number
+}
+type Discovery = { research?: ResearchTask[]; receiver_code?: string; features: Feature[]; historical: { path: string }[]; session_backend: string }
 type Preview = {
   features: string[]
   dependencies: string[]
@@ -86,6 +94,8 @@ export default function DataMigrationSettingsSection() {
   const [source, setSource] = useState(activeWorkspaceId)
   const [target, setTarget] = useState('')
   const [discovery, setDiscovery] = useState<Discovery | null>(null)
+  const [checkpoint, setCheckpoint] = useState('')
+  const [recipient, setRecipient] = useState('')
   const [selected, setSelected] = useState<string[]>([])
   const [preview, setPreview] = useState<Preview | null>(null)
   const [operations, setOperations] = useState<Operation[]>([])
@@ -130,6 +140,8 @@ export default function DataMigrationSettingsSection() {
   useEffect(() => {
     let alive = true
     setDiscovery(null)
+    setCheckpoint('')
+    setRecipient('')
     setSelected([])
     setConversationIds('')
     setError('')
@@ -149,16 +161,33 @@ export default function DataMigrationSettingsSection() {
       alive = false
     }
   }, [source])
+  async function refreshResearch(pauseId?: string) {
+    setBusy(true)
+    setError('')
+    try {
+      if (pauseId) await request('/pause-research', { source_workspace_id: source, checkpoint_id: pauseId })
+      setDiscovery(await request<Discovery>(`/discover?source_workspace_id=${encodeURIComponent(source)}`))
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
   async function run(action: 'preview' | 'migrate' | 'export') {
     setBusy(true)
     setError('')
     try {
       if (action === 'preview') setPreview(await request<Preview>('/preview', input))
       else {
-        const payload = action === 'export' ? { ...input, include_task_board: includeTasks } : input
+        const payload = action === 'export' ? {
+          ...input, include_task_board: includeTasks,
+          ...(checkpoint ? { checkpoint_id: checkpoint, recipient } : {}),
+        } : input
         const result = await request<Operation>(`/${action}`, payload)
         setOperations(old => [result, ...old])
-        if (action === 'migrate') {
+        if (action === 'migrate' || checkpoint) {
+          setCheckpoint('')
+          setRecipient('')
           setPreview(null)
           setSelected([])
           setDiscovery(
@@ -296,6 +325,41 @@ export default function DataMigrationSettingsSection() {
           />
           {t('Include task cards from this workspace in the ZIP')}
         </label>
+        {discovery?.receiver_code && (
+          <div className="space-y-3 rounded-lg border border-[var(--border)] p-3 text-sm">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span>{t('Research receiving code')} · <code className="select-all">{discovery.receiver_code}</code></span>
+              <button type="button" className="underline" onClick={() => void refreshResearch()}>{t('Refresh')}</button>
+            </div>
+            {discovery.research?.map(task => (
+              <div key={task.id} className="flex flex-wrap items-center gap-3">
+                <span className="min-w-0 flex-1 break-words">{task.topic}</span>
+                <span className="text-xs">{t('Subtopics {{topics}} · Report parts {{parts}}', { topics: task.completed, parts: task.parts ?? 0 })}</span>
+                {task.state === 'running' ? (
+                  <button type="button" className="underline" onClick={() => void refreshResearch(task.id)}>{t('Pause')}</button>
+                ) : task.state === 'pausing' ? <span role="status">{t('Pausing…')}</span>
+                  : task.state === 'received' ? <span>{t('Resume generation')}</span> : (
+                    <label className="inline-flex items-center gap-2">
+                      <input type="checkbox" checked={checkpoint === task.id} onChange={event => {
+                        setCheckpoint(event.target.checked ? task.id : '')
+                        setRecipient(event.target.checked ? task.recipient : '')
+                        if (event.target.checked && !selected.includes('chat')) setSelected([...selected, 'chat'])
+                      }} />
+                      {task.state === 'sent' ? t('Export again') : t('Hand off paused research')}
+                    </label>
+                  )}
+              </div>
+            ))}
+            {checkpoint && (
+              <label className="block space-y-2">
+                <span>{t('Enter the other device’s code. After export, only that device can resume this task.')}</span>
+                <input value={recipient} onChange={event => setRecipient(event.target.value.trim().toLowerCase())}
+                  readOnly={discovery.research?.some(task => task.id === checkpoint && task.state === 'sent')}
+                  className="block w-full rounded-md border border-[var(--border)] bg-transparent px-3 py-2 font-mono" />
+              </label>
+            )}
+          </div>
+        )}
         {discovery?.historical.length ? (
           <details className="rounded-lg border border-[var(--border)] p-3 text-sm">
             <summary>
@@ -332,7 +396,7 @@ export default function DataMigrationSettingsSection() {
             {text('Preview migration', '预览迁移')}
           </button>
           <button
-            disabled={!selected.length}
+            disabled={!selected.length || Boolean(checkpoint && (!selected.includes('chat') || !/^[0-9a-f]{20}$/.test(recipient)))}
             onClick={() => void run('export')}
             className="inline-flex items-center gap-2 rounded-lg border border-[var(--border)] px-3 py-2 text-sm disabled:opacity-40"
           >

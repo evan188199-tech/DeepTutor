@@ -1081,6 +1081,7 @@ export const AssistantMessage = memo(function AssistantMessage({
   const researchInProgress =
     (outlineStatus === "researching" ||
       outlineStatus === "done" ||
+      outlineStatus === "paused" ||
       outlineStatus === "failed") &&
     events.some(
       (event) => event.stage === "researching" || event.stage === "reporting",

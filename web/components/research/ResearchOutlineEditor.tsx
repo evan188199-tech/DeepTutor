@@ -22,6 +22,7 @@ export type OutlineStatus =
   | "researching"
   | "unconfirmed"
   | "unended"
+  | "paused"
   | "done"
   | "failed";
 
@@ -78,7 +79,7 @@ export default function ResearchOutlineEditor({
   const [userToggled, setUserToggled] = useState(false);
 
   const locked =
-    inDoubt ||
+    inDoubt || externalStatus === "paused" ||
     (externalStatus !== "failed" &&
       (externalStatus === "researching" ||
         externalStatus === "done" ||
@@ -165,6 +166,7 @@ export default function ResearchOutlineEditor({
   const statusLabel = (() => {
     if (unended) return t("End not confirmed");
     if (unconfirmed) return t("Not confirmed");
+    if (externalStatus === "paused") return t("Paused");
     if (externalStatus === "done") return t("Research Complete");
     if (externalStatus === "failed")
       return t("Research failed. You can retry.");
@@ -297,6 +299,14 @@ export default function ResearchOutlineEditor({
               </button>
             )}
           </div>
+        </div>
+      )}
+      {externalStatus === "paused" && !inDoubt && (
+        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2 text-xs">
+          <span>{t("Completed steps are saved. New steps may incur charges.")}</span>
+          <button type="button" className="rounded-lg bg-[var(--primary)] px-3 py-2 text-[var(--primary-foreground)]" onClick={handleConfirm}>
+            {t("Resume generation")}
+          </button>
         </div>
       )}
       {!displayCollapsed && (
