@@ -128,6 +128,8 @@ Open **Settings → Model configuration → Chat → Agent context window**. The
 
 The window covers input **and** output. Chat targets about 35% for earlier conversation (up to 131,072 tokens). It summarizes older exchanges and keeps recent messages in full when possible. Before each model call, the agent accounts for instructions, tools, history, attachments and the current request. It keeps a 10% safety margin, reserves room for the reply, and shortens older tool results under pressure. If the required input cannot fit, shorten it or remove attachments.
 
+If the last exchange still exceeds the history limit, the Python chat engine reports `history_budget_exceeded` before generating an answer. It keeps the saved messages intact. Start a new chat or shorten the oversized exchange. Increasing the model context window alone may leave the history limit unchanged.
+
 Open **Context window** by the composer to check estimated input, reserved output and free space. Estimates can change after the provider reports usage. In an idle, ordinary chat, **View summary** shows the summary for the selected branch. **Compact history** asks the selected model to summarize older messages, which can incur model charges. It keeps the latest exchange and the original conversation. Editing or deleting an earlier message can invalidate a summary.
 
 ## Configure it from Chat

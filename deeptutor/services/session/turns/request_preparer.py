@@ -289,7 +289,7 @@ class TurnRequestPreparer:
         *,
         replace_assistant_message_id: int | str | None = None,
         persist_llm_selection_only: bool = False,
-        replay_document_texts: dict[int, str] | None = None,
+        replay_document_texts: dict[int, tuple[str, dict | None]] | None = None,
     ) -> tuple[dict[str, Any], dict[str, Any]]:
         await self._ensure_accepting_turns()
         from deeptutor.services.workspace.context import get_workspace_scope
@@ -502,7 +502,12 @@ class TurnRequestPreparer:
             and current_learning_policy() is None
         )
         if normal_chat:
-            from deeptutor.services.settings.chat_consult import read_defaults, resolve_consult
+            from deeptutor.services.settings.chat_consult import (
+                WorkspaceChatDefaults,
+                persona_choices,
+                read_defaults,
+                resolve_consult,
+            )
             from deeptutor.services.workspace.context import workspace_context
 
             defaults = None
@@ -510,7 +515,27 @@ class TurnRequestPreparer:
                 if not payload.get("session_id") or not await self.store.get_last_message(
                     session["id"]
                 ):
-                    defaults = await asyncio.to_thread(read_defaults)
+                    overrides = WorkspaceChatDefaults.model_validate(
+                        await asyncio.to_thread(
+                            workspace_service.workspace_chat_defaults, content_workspace_id
+                        )
+                    )
+                    defaults = overrides.effective_consult(await asyncio.to_thread(read_defaults))
+                    # Omission leaves the account persona resolver in control. An
+                    # empty workspace persona deliberately selects the plain voice.
+                    if (
+                        overrides.persona is not None
+                        and not persona_explicit
+                        and "persona" not in preferences
+                    ):
+                        if overrides.persona and overrides.persona not in await asyncio.to_thread(
+                            persona_choices
+                        ):
+                            raise RuntimeError(
+                                "The workspace persona is unavailable. Choose another or clear it."
+                            )
+                        payload["persona"] = overrides.persona
+                        persona_explicit = True
             if (
                 defaults
                 or preferences.get("consult_partner_id")
@@ -1480,7 +1505,7 @@ class TurnRequestPreparer:
         # Keep the original order even when several documents have the same name.
         # PDFs have their own storage-backed parser; inline inputs use _replay_attachment.
         texts = {
-            i: text
+            i: (text, att.get("extraction_limits"))
             for i, att in enumerate(saved_attachments)
             if att.get("type") == "file"
             and not att.get("base64")

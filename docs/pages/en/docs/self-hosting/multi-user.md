@@ -28,6 +28,17 @@ deeptutor start
 ```
 
 
+### Learner access
+
+Learners start with chat and reading. A guardian can restrict these grants.
+Shared books have their own grant. Personal display preferences and the redacted
+workspace list remain available to a reading-only account. Access to a learning
+page does not grant access to another user's records or to server settings.
+
+Each learning API operation is checked by HTTP method and matched route.
+For example, a learner can browse an assigned knowledge base without permission
+to change its indexing configuration. New operations are denied until reviewed.
+
 ## What the admin sees
 
 - **Full Settings page** at `/settings` — manage reusable vendor Connections and profiles for LLM, Task Models, embedding, search, TTS, STT, image, and video services. Task Models handle conversation titles, Home starting points, reading helpers, and Math Animator/Video Lesson repairs; an empty task service inherits the LLM.

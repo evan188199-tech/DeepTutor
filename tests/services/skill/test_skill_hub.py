@@ -37,6 +37,7 @@ from deeptutor.services.skill.spec import (
     read_tags,
     validate_frontmatter,
 )
+from tests.symlink_support import symlink_or_skip
 
 # ── fixtures ──────────────────────────────────────────────────────────────
 
@@ -156,7 +157,7 @@ def test_install_tree_skips_disallowed_files_and_rejects_symlinks(
     assert svc.read_skill_file("demo", "references/ok.md") == "fine"
 
     pkg2 = _make_package(tmp_path / "pkg2", frontmatter="name: demo2\ndescription: d")
-    (pkg2 / "link.md").symlink_to(pkg2 / "SKILL.md")
+    symlink_or_skip((pkg2 / "link.md"), pkg2 / "SKILL.md")
     with pytest.raises(SkillImportError):
         svc.install_tree(pkg2)
     assert not (svc.root / "demo2").exists()  # staged tree never lands
@@ -580,6 +581,17 @@ def test_command_provider_runs_a_cli_installed_as_a_cmd_shim(
         assert (fetched.root / "SKILL.md").is_file()
     finally:
         fetched.cleanup()
+
+
+def test_missing_fetch_command_reports_hub_error(tmp_path, monkeypatch) -> None:
+    work = tmp_path / "scratch"
+    work.mkdir()
+    monkeypatch.setattr("deeptutor.services.skill.hub.tempfile.mkdtemp", lambda **_: str(work))
+    provider = CommandProvider("myhub", fetch_cmd="missing-deeptutor-test-hub-cli")
+    with pytest.raises(HubError, match="myhub") as raised:
+        provider.fetch("demo")
+    assert isinstance(raised.value.__cause__, OSError)
+    assert not work.exists()
 
 
 def test_command_provider_failure_cleans_up() -> None:
