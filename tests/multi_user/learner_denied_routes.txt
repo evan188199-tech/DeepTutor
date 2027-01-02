@@ -395,6 +395,7 @@ POST /api/settings/workspace/data/import/preview
 POST /api/settings/workspace/data/migrate
 GET /api/settings/workspace/data/operations
 POST /api/settings/workspace/data/operations/{operation_id}/recover
+POST /api/settings/workspace/data/pause-research
 POST /api/settings/workspace/data/preview
 GET /api/settings/workspace/folders
 POST /api/settings/workspace/knowledge-bases/move

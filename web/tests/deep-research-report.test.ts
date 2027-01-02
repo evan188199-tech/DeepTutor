@@ -193,3 +193,12 @@ test("a later outline keeps its own runs", () => {
   assert.equal(researchRunsAfter(rows, 1).status, "editing");
   assert.equal(researchRunsAfter(rows, 3).status, "failed");
 });
+
+test("a paused report stays resumable after reloading the conversation", () => {
+  const rows = [ask, outlineRow, run(
+    event("stage_start", { stage: "researching" }),
+    event("result", { metadata: { research_paused: true } }),
+    event("done", { metadata: { status: "completed" } }),
+  )];
+  assert.equal(researchRunsAfter(rows, 1).status, "paused");
+});

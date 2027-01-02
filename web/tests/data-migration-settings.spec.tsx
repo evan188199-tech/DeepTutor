@@ -58,3 +58,25 @@ it('shows available storage paths for administrators while omitting blank histor
   expect(within(historicalSection).getByText('/private/archive')).toBeInTheDocument()
   expect(historicalSection.querySelectorAll('p')).toHaveLength(2)
 })
+
+it('only includes a handoff after a receiver is selected', async () => {
+  const id = 'a'.repeat(32)
+  const recipient = 'b'.repeat(20)
+  fixture.fetch.mockImplementation(async (url: string) => ({
+    ok: true,
+    json: async () => url.includes('/discover?') ? {
+      features: [{ feature: 'chat', path: '', files: 1, bytes: 512, sessions: 1, error: '' }],
+      historical: [], receiver_code: 'c'.repeat(20),
+      research: [{ id, topic: 'Physics', state: 'paused', recipient: '', completed: 2, parts: 1 }],
+    } : { operations: [], id: 'zip', status: 'exported', created_at: '2026-12-22T00:00:00Z' },
+  }))
+  render(<DataMigrationSettingsSection />)
+  fireEvent.click(await screen.findByRole('checkbox', { name: 'Hand off paused research' }))
+  const send = screen.getByRole('button', { name: 'Export selected data' })
+  expect(send).toBeDisabled()
+  fireEvent.change(screen.getByLabelText(/Enter the other device/), { target: { value: recipient } })
+  fireEvent.click(send)
+  const sent = fixture.fetch.mock.calls.findLast(([url]) => url.endsWith('/export'))
+  expect(JSON.parse(sent![1].body)).toMatchObject({ features: ['chat'], checkpoint_id: id, recipient })
+  await screen.findByText('Recent operations')
+})

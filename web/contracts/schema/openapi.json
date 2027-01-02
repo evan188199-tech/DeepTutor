@@ -6257,6 +6257,71 @@
         "title": "ExportDocxRequest",
         "type": "object"
       },
+      "ExportPayload": {
+        "properties": {
+          "checkpoint_id": {
+            "default": "",
+            "pattern": "^(?:[0-9a-f]{32})?$",
+            "title": "Checkpoint Id",
+            "type": "string"
+          },
+          "features": {
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Features",
+            "type": "array"
+          },
+          "include_historical": {
+            "default": false,
+            "title": "Include Historical",
+            "type": "boolean"
+          },
+          "include_task_board": {
+            "default": false,
+            "title": "Include Task Board",
+            "type": "boolean"
+          },
+          "recipient": {
+            "default": "",
+            "pattern": "^(?:[0-9a-f]{20})?$",
+            "title": "Recipient",
+            "type": "string"
+          },
+          "session_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 1000,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Ids"
+          },
+          "source_workspace_id": {
+            "default": "",
+            "title": "Source Workspace Id",
+            "type": "string"
+          },
+          "target_workspace_id": {
+            "default": "",
+            "title": "Target Workspace Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "features"
+        ],
+        "title": "ExportPayload",
+        "type": "object"
+      },
       "FeedbackDraft": {
         "properties": {
           "content": {
@@ -10909,6 +10974,17 @@
             ],
             "title": "Execution Ended"
           },
+          "research_checkpoint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Research Checkpoint"
+          },
           "state": {
             "enum": [
               "unknown",
@@ -13189,6 +13265,25 @@
           "fingerprint"
         ],
         "title": "RenderCleanupPayload",
+        "type": "object"
+      },
+      "ResearchPausePayload": {
+        "properties": {
+          "checkpoint_id": {
+            "pattern": "^[0-9a-f]{32}$",
+            "title": "Checkpoint Id",
+            "type": "string"
+          },
+          "source_workspace_id": {
+            "default": "",
+            "title": "Source Workspace Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "checkpoint_id"
+        ],
+        "title": "ResearchPausePayload",
         "type": "object"
       },
       "ResolveRequest": {
@@ -16353,6 +16448,19 @@
             ],
             "default": null,
             "title": "Research Restart Of"
+          },
+          "research_resume_id": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{32}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Research Resume Id"
           },
           "select_branch_on_success": {
             "default": false,
@@ -71602,7 +71710,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/DataMigrationPayload"
+                "$ref": "#/components/schemas/ExportPayload"
               }
             }
           },
@@ -72089,6 +72197,83 @@
           }
         },
         "summary": "Recover Workspace Migration",
+        "tags": [
+          "workspace-settings"
+        ]
+      }
+    },
+    "/api/settings/workspace/data/pause-research": {
+      "post": {
+        "operationId": "pause_research_api_settings_workspace_data_pause_research_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "dt_token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Dt Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResearchPausePayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Pause Research Api Settings Workspace Data Pause Research Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Pause Research",
         "tags": [
           "workspace-settings"
         ]

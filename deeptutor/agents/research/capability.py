@@ -59,12 +59,20 @@ class DeepResearchCapability(TurnCapability):
                 for item in request_config.confirmed_outline
             ]
 
+        checkpoint = None
+        open_checkpoint = context.runtime.open_research_checkpoint
+        if confirmed_outline_items is not None and open_checkpoint:
+            checkpoint = await open_checkpoint(context.runtime.turn_id, context.user_message)
         pipeline = ResearchPipeline(
-            language=context.language,
+            language=checkpoint.data.setdefault("language", context.language)
+            if checkpoint
+            else context.language,
             runtime_config=runtime_config,
             kb_name=kb_name,
             enabled_tools=enabled_tools,
         )
+        if checkpoint:
+            pipeline.checkpoint = checkpoint
         result = await pipeline.run(
             context=context,
             topic=context.user_message,

@@ -116,6 +116,7 @@ _COPIED_TABLES = (
     # Keep submission receipts and withdrawal fences. Research outline
     # confirmation uses their generation to tell a first run from a restart.
     ("turn_submissions", _SESSION_FILTER),
+    ("research_checkpoints", _SESSION_FILTER),
     (
         "turn_events",
         "turn_id IN (SELECT id FROM archive.turns "
@@ -617,6 +618,8 @@ def _rebind_ids(value: Any, workspace_id: str) -> Any:
 def _rebind_value(
     table: str, column: str, value: Any, workspace_id: str, sources: KnowledgeSources
 ) -> Any:
+    if table == "research_checkpoints":
+        return value
     if table == "turn_submissions":
         return workspace_id if column == "workspace_id" else value
     if not isinstance(value, str):
@@ -688,6 +691,14 @@ def _copy_rows(
                         for row in rows
                     ],
                 )
+        from deeptutor.services.workspace.research_transfer import restore_checkpoints
+
+        def rebind_progress(data):
+            return _json(
+                _rebind_value("research", "progress_json", json.dumps(data), workspace_id, sources)
+            )
+
+        restore_checkpoints(conn, rebind_progress)
         expected = conn.execute("SELECT count(*) FROM archive.sessions").fetchone()[0]
         if conn.execute("""SELECT 1 FROM turn_submissions AS s
             LEFT JOIN turns AS t ON t.id = s.turn_id AND t.session_id = s.session_id

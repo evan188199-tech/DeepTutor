@@ -34,7 +34,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 import html
 import logging
 from pathlib import Path
@@ -102,6 +102,7 @@ from deeptutor.services.llm.structured_retry import payload_with_reasoning_retry
 from deeptutor.services.prompt import get_prompt_manager
 from deeptutor.services.prompt.language import append_language_directive
 from deeptutor.services.sandbox import exec_capability_available
+from deeptutor.services.session.research_checkpoints import ResearchCheckpoint, ResearchPaused
 from deeptutor.utils.json_parser import parse_json_response
 
 logger = logging.getLogger(__name__)
@@ -394,6 +395,7 @@ class ResearchPipeline:
         kb_name: str | None = None,
         enabled_tools: list[str] | None = None,
     ) -> None:
+        self.checkpoint: ResearchCheckpoint | None = None
         self.language = parse_language(language)
         self.kb_name = (kb_name or "").strip() or None
         self.enabled_tools = list(enabled_tools or [])
@@ -593,9 +595,12 @@ class ResearchPipeline:
         client = self._build_client()
 
         try:
-            await self._prepare_pageindex_tools()
-            await self._prepare_research_providers(context)
-            return await self._run_inner(
+            if self.checkpoint:
+                topic = self.checkpoint.data["topic"]
+            if not self.checkpoint or not self.checkpoint.data.get("research_done"):
+                await self._prepare_pageindex_tools()
+                await self._prepare_research_providers(context)
+            result = await self._run_inner(
                 context=context,
                 topic=topic,
                 image_attachments=image_attachments,
@@ -603,6 +608,18 @@ class ResearchPipeline:
                 stream=stream,
                 client=client,
             )
+            if self.checkpoint:
+                await asyncio.to_thread(self.checkpoint.complete)
+            return result
+        except ResearchPaused:
+            result = {
+                "response": self._t("notices.research_paused", default="Research paused."),
+                "output_dir": "",
+                "research_paused": True,
+                "metadata": {"topic": topic},
+            }
+            await emit_capability_result(stream, result, source=SOURCE, usage=self.usage)
+            return result
         except Exception as exc:
             logger.exception("ResearchPipeline.run failed: %s", exc)
             await self._emit_visible_failure(stream, exc)
@@ -691,8 +708,14 @@ class ResearchPipeline:
             else None
         )
         citations = CitationManager(queue.research_id, cache_dir=research_cache)
-        for sub in confirmed_outline:
-            queue.add_block(sub.title, sub.overview)
+        if self.checkpoint and "blocks" in self.checkpoint.data:
+            saved = self.checkpoint.data
+            queue.blocks = [TopicBlock.from_dict(item) for item in saved["blocks"]]
+            queue.block_counter = len(queue.blocks)
+            citations.restore_checkpoint(saved["citations"])
+        else:
+            for sub in confirmed_outline:
+                queue.add_block(sub.title, sub.overview)
 
         async with stream.stage("researching", source=SOURCE):
             researched = await self._drive_queue(
@@ -1261,7 +1284,15 @@ class ResearchPipeline:
         safety_cap = max(20, (self.queue_max_length or 0) * 4)
         max_dispatched = safety_cap + 1
         researched_by_id: dict[str, ResearchedBlock] = {}
-        dispatched_ids: set[str] = set()
+        checkpoint = self.checkpoint
+        if checkpoint and "blocks" in checkpoint.data:
+            knowledge = checkpoint.data["knowledge"]
+            researched_by_id = {
+                b.block_id: ResearchedBlock(b, knowledge[b.block_id])
+                for b in queue.blocks
+                if b.block_id in knowledge
+            }
+        dispatched_ids = set(researched_by_id)
         in_flight: dict[asyncio.Task[ResearchedBlock], TopicBlock] = {}
 
         def _record_block_failure(block: TopicBlock) -> None:
@@ -1289,12 +1320,40 @@ class ResearchPipeline:
                 )
                 in_flight[task] = block
 
+        async def checkpoint_batch() -> None:
+            if not checkpoint:
+                return
+            # Capture only the evidence used by later steps, never tool requests,
+            # transient clients, credentials or arbitrary files.
+            checkpoint.data.update(
+                blocks=[
+                    {
+                        "block_id": b.block_id,
+                        "sub_topic": b.sub_topic,
+                        "overview": b.overview,
+                        "status": b.status.value,
+                    }
+                    for b in queue.blocks
+                ],
+                knowledge={key: item.knowledge for key, item in researched_by_id.items()},
+                citations=citations.checkpoint(),
+                research_done=not queue.get_all_pending_blocks()
+                or len(dispatched_ids) >= max_dispatched,
+            )
+            await checkpoint.advance()
+
         try:
+            if checkpoint and checkpoint.data.get("research_done"):
+                return [
+                    researched_by_id.get(b.block_id) or ResearchedBlock(b, "") for b in queue.blocks
+                ]
+            await checkpoint_batch()
             _fill_slots()
             while in_flight:
                 done, _ = await asyncio.wait(
                     in_flight.keys(),
-                    return_when=asyncio.FIRST_COMPLETED,
+                    # A portable boundary cannot leave a concurrent request in doubt.
+                    return_when=asyncio.ALL_COMPLETED if checkpoint else asyncio.FIRST_COMPLETED,
                 )
                 for task in done:
                     block = in_flight.pop(task)
@@ -1307,6 +1366,7 @@ class ResearchPipeline:
                     except Exception:
                         logger.exception("Block %s research failed", block.block_id)
                         _record_block_failure(block)
+                await checkpoint_batch()
                 _fill_slots()
 
             if len(dispatched_ids) >= max_dispatched and any(
@@ -1396,13 +1456,30 @@ class ResearchPipeline:
         stream: StreamBus,
         client: Any,
     ) -> str:
-        outline = await self._gen_report_outline(
-            topic=topic,
-            blocks=blocks,
-            citations=citations,
-            stream=stream,
-            client=client,
-        )
+        checkpoint = self.checkpoint
+        saved = checkpoint.data if checkpoint else {}
+        if "report" in saved:
+            plan = saved["report"]
+            outline = ReportOutline(
+                plan["title"],
+                tuple(
+                    ReportSectionPlan(
+                        item["id"], item["title"], item["intent"], tuple(item["block_ids"])
+                    )
+                    for item in plan["sections"]
+                ),
+            )
+        else:
+            outline = await self._gen_report_outline(
+                topic=topic,
+                blocks=blocks,
+                citations=citations,
+                stream=stream,
+                client=client,
+            )
+            if checkpoint:
+                saved["report"] = asdict(outline)
+                await checkpoint.advance()
 
         # Global numbering: introduction is 1, sub-topic sections are 2..N+1,
         # conclusion is N+2 (where N == len(outline.sections)). Both the
@@ -1439,6 +1516,25 @@ class ResearchPipeline:
             )
             return IncompleteReportError(notice_template.format(parts=parts))
 
+        parts: list[str] = saved.setdefault("parts", [])
+
+        async def report_part(index: int, writer, **kwargs: Any) -> str:
+            if index < len(parts):
+                text = parts[index]
+                if text:
+                    await stream.content(text, source=SOURCE, stage="reporting")
+                return text
+            try:
+                text = await writer(
+                    topic=topic, outline=outline, stream=stream, client=client, **kwargs
+                )
+            except Exception as exc:
+                raise incomplete_error(index, exc) from exc
+            if checkpoint:
+                parts.append(text)
+                await checkpoint.advance()
+            return text
+
         section_texts: list[str] = []
 
         # Emit the report's H1 title before the introduction so the rendered
@@ -1461,12 +1557,7 @@ class ResearchPipeline:
         # assembled response was normalized correctly.
         if section_texts:
             await self._stream_report_separator(stream)
-        try:
-            intro = await self._write_intro(
-                topic=topic, outline=outline, stream=stream, client=client
-            )
-        except Exception as exc:
-            raise incomplete_error(0, exc) from exc
+        intro = await report_part(0, self._write_intro)
         if intro:
             section_texts.append(intro)
 
@@ -1474,38 +1565,28 @@ class ResearchPipeline:
         for section_index, section in enumerate(outline.sections, start=1):
             if section_texts:
                 await self._stream_report_separator(stream)
-            try:
-                body = await self._write_section(
-                    section=section,
-                    section_index=section_index,
-                    section_count=section_count,
-                    section_number=section_index + 1,
-                    topic=topic,
-                    outline=outline,
-                    blocks=blocks,
-                    citations=citations,
-                    stream=stream,
-                    client=client,
-                )
-            except Exception as exc:
-                raise incomplete_error(section_index, exc) from exc
+            body = await report_part(
+                section_index,
+                self._write_section,
+                section=section,
+                section_index=section_index,
+                section_count=section_count,
+                section_number=section_index + 1,
+                blocks=blocks,
+                citations=citations,
+            )
             if body:
                 section_texts.append(body)
                 section_bodies.append(body)
 
         if section_texts:
             await self._stream_report_separator(stream)
-        try:
-            conclusion = await self._write_conclusion(
-                topic=topic,
-                outline=outline,
-                section_bodies=section_bodies,
-                section_number=conclusion_number,
-                stream=stream,
-                client=client,
-            )
-        except Exception as exc:
-            raise incomplete_error(section_count + 1, exc) from exc
+        conclusion = await report_part(
+            section_count + 1,
+            self._write_conclusion,
+            section_bodies=section_bodies,
+            section_number=conclusion_number,
+        )
         if conclusion:
             section_texts.append(conclusion)
 

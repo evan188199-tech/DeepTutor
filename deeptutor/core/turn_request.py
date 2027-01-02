@@ -266,6 +266,7 @@ class TurnRequest(BaseModel):
     # Once an attempt has been admitted, another must name the latest one in
     # ``research_restart_of``; a late or stale request cannot, and is refused.
     research_outline_message_id: int | None = Field(default=None, ge=1)
+    research_resume_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
     research_restart_of: str | None = Field(default=None, min_length=1, max_length=100)
     # A saved failed-turn Resend repeats the old request without changing the
     # conversation's current settings for future turns.
@@ -348,6 +349,12 @@ class TurnRequest(BaseModel):
 
     @model_validator(mode="after")
     def _check_research_attempt(self) -> TurnRequest:
+        if self.research_resume_id and (
+            not self.research_restart_of or not (self.config or {}).get("confirmed_outline")
+        ):
+            raise ValueError(
+                "A research resume requires a previous submission and confirmed outline"
+            )
         if self.research_outline_message_id is None:
             if self.research_restart_of:
                 raise ValueError("A research restart requires research_outline_message_id")

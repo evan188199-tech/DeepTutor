@@ -422,3 +422,12 @@ it.each(languages)("%s has the research limit copy", (language) => {
     if (language !== "en") expect(copy[key]).not.toBe(key);
   }
 });
+
+it("offers a saved outline for explicit continuation without editing it", () => {
+  const { onConfirm } = renderEditor(2, "paused");
+  expect(screen.queryByRole("button", { name: "Retry Research" })).toBeNull();
+  expect(screen.queryByRole("textbox")).toBeNull();
+  expect(onConfirm).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Resume generation" }));
+  expect(onConfirm).toHaveBeenCalledWith(outline(2));
+});

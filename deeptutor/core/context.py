@@ -61,6 +61,9 @@ class TurnRuntimeContext:
 
     loop_extensions: dict[str, Any] = field(default_factory=dict, repr=False)
     turn_id: str = ""
+    open_research_checkpoint: Callable[[str, str], Awaitable[Any]] | None = field(
+        default=None, repr=False
+    )
     wait_for_user_reply: Callable[[], Awaitable[dict[str, Any] | None]] | None = None
     # Takes the messages the learner sent while this turn was running
     # (``[{command_id, content}]``, oldest first); the loop reads it between steps.

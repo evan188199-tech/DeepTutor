@@ -1068,3 +1068,195 @@ def test_export_rebinds_only_owned_legacy_catalog_references(tmp_path, source, i
     assert "knowledge_base" in _codes(preview_import(io.BytesIO(foreign)))
     report = preview_import(io.BytesIO(data))
     assert not report["blockers"] and report["knowledge_bases"] == ["Legacy"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "boundary", ["block_1", "parallel", "plan", "intro", "section1", "conclusion"]
+)
+async def test_research_handoff_runs_paid_steps_once(
+    tmp_path, source, importer, monkeypatch, boundary
+):
+    """Two accounts, real ZIP import, guarded turns, provider calls replaced with a ledger."""
+    from unittest.mock import AsyncMock
+
+    from deeptutor.agents.research.capability import DeepResearchCapability
+    from deeptutor.agents.research.pipeline import (
+        ReportOutline,
+        ReportSectionPlan,
+        ResearchedBlock,
+        ResearchPipeline,
+    )
+    from deeptutor.core.context import UnifiedContext
+    from deeptutor.runtime.stream_bus import StreamBus
+    from deeptutor.services.session.protocol import (
+        HIDDEN_SUBMISSION_PREFIX,
+        ResearchAttempt,
+        ResearchOutlineRejected,
+    )
+    from deeptutor.services.workspace.data_migration import discover
+    from deeptutor.services.workspace.research_transfer import pause
+
+    sid = source["session_id"]
+    wid = source["workspace_id"]
+    receiver = discover()["receiver_code"]
+    calls = []
+    digest = HIDDEN_SUBMISSION_PREFIX + "digest"
+
+    def charge(name):
+        assert name not in calls
+        calls.append(name)
+        if name == boundary or (name == "block_1" and boundary == "parallel"):
+            (row,) = discover(wid)["research"]
+            assert pause(wid, row["id"])["state"] == "pausing"
+
+    async def block(self, *, block, queue, citations, **kw):
+        queue.mark_researching(block.block_id)
+        if block.block_id == "block_1":
+            queue.add_block("Appended", "New evidence")
+            citations.restore_checkpoint(
+                {
+                    "citations": {"CIT-1-01": {"title": "Test source"}},
+                    "counters": {"plan_counter": 0, "block_counters": {"1": 1}},
+                }
+            )
+        charge(block.block_id)
+        queue.mark_completed(block.block_id)
+        return ResearchedBlock(block, "Evidence " + block.block_id)
+
+    async def plan(self, *, blocks, **kw):
+        assert [item.knowledge for item in blocks] == [
+            "Evidence block_1",
+            "Evidence block_2",
+            "Evidence block_3",
+        ]
+        charge("plan")
+        return ReportOutline(
+            "Motion",
+            tuple(
+                ReportSectionPlan(str(i), f"Topic {i}", "intent", (f"block_{i}",)) for i in (1, 2)
+            ),
+        )
+
+    async def intro(self, **kw):
+        charge("intro")
+        return "## 1. Introduction\n\nStart."
+
+    async def section(self, *, section_index, citations, topic, **kw):
+        assert topic == "Original topic"
+        assert citations.get_all_citations()["CIT-1-01"]["title"] == "Test source"
+        charge(f"section{section_index}")
+        return f"## {section_index + 1}. Section {section_index}\n\nText {section_index}."
+
+    async def conclusion(self, *, section_bodies, **kw):
+        assert len(section_bodies) == 2
+        charge("conclusion")
+        return "## 4. Conclusion\n\nEnd."
+
+    def fake_client(self):
+        self.execution_mode = "parallel" if boundary == "parallel" else "series"
+        self.max_parallel_topics = 2
+        self.queue_max_length = 6
+        return None
+
+    for method, fn in {
+        "_build_client": fake_client,
+        "_research_block": block,
+        "_gen_report_outline": plan,
+        "_write_intro": intro,
+        "_write_section": section,
+        "_write_conclusion": conclusion,
+        "_prepare_pageindex_tools": AsyncMock(),
+        "_prepare_research_providers": AsyncMock(),
+    }.items():
+        monkeypatch.setattr(ResearchPipeline, method, fn)
+
+    async def run(store, turn, topic):
+        context = UnifiedContext(
+            session_id=sid,
+            user_message=topic,
+            config_overrides={
+                "mode": "report",
+                "depth": "standard",
+                "confirmed_outline": [{"title": "A"}, {"title": "B"}],
+            },
+        )
+        context.runtime.turn_id = turn["id"]
+        context.runtime.open_research_checkpoint = store.research_checkpoint
+        stream = StreamBus()
+        await DeepResearchCapability().run(context, stream)
+        await store.update_turn_status(turn["id"], "completed")
+        await stream.close()
+        return [event.metadata async for event in stream.subscribe() if event.type == "result"][-1]
+
+    def transfer(**kw):
+        op = export_data(wid, ["chat"], **kw)
+        return export_path(op["id"]).read_bytes()
+
+    async def resume(store):
+        await store.reserve_submission("second", digest, sid)
+        return await store.begin_turn(
+            sid,
+            "deep_research",
+            submission_id="second",
+            research_attempt=ResearchAttempt(outline, "first", token),
+        )
+
+    with user_context(_user(tmp_path, "alice")):
+        with workspace_context(wid):
+            store = get_sqlite_session_store()
+            outline = await store.add_message(
+                sid, "assistant", "Outline", capability="deep_research"
+            )
+            await store.reserve_submission("first", digest, sid)
+            turn = await store.begin_turn(
+                sid,
+                "deep_research",
+                submission_id="first",
+                research_attempt=ResearchAttempt(outline),
+            )
+            result = await run(store, turn, "Original topic")
+            assert result["research_paused"]
+            if boundary == "parallel":
+                assert calls == ["block_1", "block_2"]
+            token = (await store.outline_attempts(sid, outline))[0]["research_checkpoint"]
+        original = transfer()
+        zipped = transfer(checkpoint_id=token, recipient=receiver)
+        with workspace_context(wid), pytest.raises(ResearchOutlineRejected):
+            await resume(store)
+        with pytest.raises(WorkspaceError):
+            preview_import(io.BytesIO(zipped))
+        assert transfer(checkpoint_id=token, recipient=receiver)
+
+    if boundary == "intro":
+        damaged = _with_database(zipped, "UPDATE research_checkpoints SET payload='{}';")
+        with pytest.raises(WorkspaceError, match="incomplete or damaged"):
+            preview_import(io.BytesIO(damaged))
+
+    def receive(data, title):
+        report = preview_import(io.BytesIO(data))
+        assert not report["blockers"]
+        return import_bundle(report["preview_id"], title)["workspace_id"]
+
+    with workspace_context(receive(original, "Archive")), pytest.raises(ResearchOutlineRejected):
+        await resume(get_sqlite_session_store())
+    with workspace_context(receive(zipped, "Destination")):
+        store = get_sqlite_session_store()
+        resumed = await resume(store)
+        result = await run(store, resumed, "Changed topic")
+        assert result["response"].count("Text 1.") == 1
+        assert "End." in result["response"]
+        assert not result["metadata"]["partial"]
+        assert result["metadata"]["citation_count"] == 1
+    with workspace_context(receive(zipped, "Duplicate")), pytest.raises(ResearchOutlineRejected):
+        await resume(get_sqlite_session_store())
+    assert calls == [
+        "block_1",
+        "block_2",
+        "block_3",
+        "plan",
+        "intro",
+        "section1",
+        "section2",
+        "conclusion",
+    ]

@@ -64,6 +64,7 @@ export interface StartTurnInput {
   researchOutlineMessageId?: number | null;
   /** Latest attempt at that outline, which the reader chose to replace. */
   researchRestartOf?: string | null;
+  researchResumeId?: string;
   regenerate?: boolean;
   regeneratedFromMessageId?: RegeneratedFromMessageId;
   supersededTurnId?: string | null;

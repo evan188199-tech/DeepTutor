@@ -1,6 +1,6 @@
 import type { StreamEvent } from "@/features/chat/model/protocol";
 
-export type DeepResearchFollowupStatus = "researching" | "done" | "failed";
+export type DeepResearchFollowupStatus = "researching" | "done" | "failed" | "paused";
 export type DeepResearchOutlineStatus =
   | "editing"
   | "unconfirmed"
@@ -140,6 +140,7 @@ export function researchFollowupStatus(
   if (!done) return "researching";
   const status = String(eventMetadata(done).status || "completed");
   if (status !== "completed") return "failed";
+  if (events?.some((event) => event.type === "result" && eventMetadata(event).research_paused === true)) return "paused";
   const response = authoritativeResearchReport(events, "");
   return isStructurallyCompleteResearchReport(response) ? "done" : "failed";
 }

@@ -1363,6 +1363,7 @@ Generated from `deeptutor/modules/manifests/*.json` and `deeptutor/api/router_in
 | `POST` | `/api/settings/workspace/data/preview` |
 | `POST` | `/api/settings/workspace/data/migrate` |
 | `POST` | `/api/settings/workspace/data/export` |
+| `POST` | `/api/settings/workspace/data/pause-research` |
 | `GET` | `/api/settings/workspace/data/operations` |
 | `POST` | `/api/settings/workspace/data/operations/{operation_id}/recover` |
 | `GET` | `/api/settings/workspace/data/exports/{operation_id}` |

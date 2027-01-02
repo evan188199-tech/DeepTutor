@@ -1339,3 +1339,22 @@ it("does not unlock an outline for one of two starts", async () => {
   expect(markers()).toMatchObject([{ submissionId: "unknown" }]);
   expect(hold()).toBe("unconfirmed");
 });
+
+it("sends a saved research checkpoint only with its latest submission", async () => {
+  await openOutline();
+  const saved = { submission_id: "first", ...bound("completed"), research_checkpoint: "a".repeat(32) };
+  research.attempts = [saved];
+  await startResearch();
+  expect(starts()).toHaveLength(0);
+  await startResearch();
+  expect(starts()).toMatchObject([{ research_restart_of: "first", research_resume_id: saved.research_checkpoint }]);
+});
+
+it("never sends research from a read-only backup", async () => {
+  await openOutline();
+  const saved = { submission_id: "first", ...bound("completed"), research_checkpoint: "blocked" };
+  research.attempts = [saved];
+  await startResearch();
+  await startResearch();
+  expect(starts()).toHaveLength(0);
+});

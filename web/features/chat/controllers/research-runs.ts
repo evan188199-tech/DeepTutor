@@ -21,6 +21,7 @@ import type { StreamEvent } from "../model/protocol";
 
 /** Keys into the locale files. */
 export const RESEARCH_NOTICES = {
+  unavailable: "Research cannot resume from this copy.",
   unreachable: "Couldn't reach the server. Please check your connection and retry.",
   outlineUnsaved:
     "Research was not started because this outline is still being saved. Please try again.",
@@ -94,6 +95,7 @@ export interface ResearchStart {
   outlineMessageId?: number;
   /** The latest run, which the reader has seen and chose to replace. */
   restartOf?: string;
+  resumeId?: string;
   /** Asked again right before sending, when connecting took a while. */
   stillNew(): Promise<boolean>;
 }
@@ -166,6 +168,9 @@ export function createResearchRuns(host: ResearchRunsHost) {
       holdResearch(sessionId, outlineId, "unended");
       return { waiting: false, notice: RESEARCH_NOTICES.unended, restartOf: undefined };
     }
+    if (latest.research_checkpoint === "blocked") {
+      return { waiting: false, notice: RESEARCH_NOTICES.unavailable, restartOf: undefined };
+    }
     reviewed.add(latest.submission_id);
     holdResearch(sessionId, outlineId, settledHold(latest));
     return {
@@ -173,6 +178,7 @@ export function createResearchRuns(host: ResearchRunsHost) {
       notice: !fresh ? null
         : latest.state === "turn_deleted" ? RESEARCH_NOTICES.deleted : RESEARCH_NOTICES.ended,
       restartOf: latest.submission_id,
+      resumeId: latest.research_checkpoint ?? undefined,
     };
   }
 
@@ -472,8 +478,9 @@ export function createResearchRuns(host: ResearchRunsHost) {
 
     // Said to be in doubt, with no record left to look it up or withdraw it.
     const index = seen.findIndex((row) => sameId(row.id, outlineId));
+    const transcriptStatus = index < 0 ? "editing" : researchRunsAfter(seen, index).status;
     const claimed = researchHolds(sessionId)[outlineId] ??
-      (index < 0 ? "editing" : researchRunsAfter(seen, index).status);
+      transcriptStatus;
     const recorded = openResearchMarkers(sessionId).some(
       (marker) => marker.outlineId === outlineId,
     );
@@ -486,6 +493,7 @@ export function createResearchRuns(host: ResearchRunsHost) {
     let recoverable: boolean;
     let guarded: boolean;
     let restartOf: string | undefined;
+    let resumeId: string | undefined;
     try {
       ({ recovery: recoverable, guard: guarded } = await researchCapabilities(workspaceId));
       // Such a server can neither withdraw the last start nor say how it ended,
@@ -523,7 +531,9 @@ export function createResearchRuns(host: ResearchRunsHost) {
           return false;
         }
         restartOf = verdict.restartOf;
+        resumeId = verdict.resumeId;
       }
+      if (transcriptStatus === "paused" && !resumeId) return refuse(RESEARCH_NOTICES.unavailable, outlineId);
       if (await alreadyRan()) return false;
     } catch {
       return refuse(RESEARCH_NOTICES.unreachable, outlineId);
@@ -559,7 +569,7 @@ export function createResearchRuns(host: ResearchRunsHost) {
     const sent = await send({
       marker,
       recoverable,
-      ...(guarded ? { outlineMessageId: Number(outlineId), restartOf } : {}),
+      ...(guarded ? { outlineMessageId: Number(outlineId), restartOf, resumeId } : {}),
       // Unanswered here means unsent: the start is still ours to drop.
       stillNew: () => alreadyRan().then((ran) => !(ranMeanwhile = ran), () => false),
     }).catch(() => null);

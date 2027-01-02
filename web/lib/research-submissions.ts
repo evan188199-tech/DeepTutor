@@ -220,7 +220,7 @@ export interface ResearchReceipt {
 }
 
 /** An admitted run of an outline, from any device that named the outline. */
-export type ResearchAttempt = ResearchReceipt & { submission_id: string };
+export type ResearchAttempt = ResearchReceipt & { submission_id: string; research_checkpoint?: string | null };
 
 export interface ResearchCapabilities {
   /** Starts can be looked up and withdrawn by id. */

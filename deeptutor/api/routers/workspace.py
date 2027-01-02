@@ -121,6 +121,16 @@ class DataMigrationPayload(BaseModel):
     session_ids: list[str] | None = Field(default=None, min_length=1, max_length=1000)
 
 
+class ExportPayload(DataMigrationPayload):
+    checkpoint_id: str = Field(default="", pattern=r"^(?:[0-9a-f]{32})?$")
+    recipient: str = Field(default="", pattern=r"^(?:[0-9a-f]{20})?$")
+
+
+class ResearchPausePayload(BaseModel):
+    source_workspace_id: str = ""
+    checkpoint_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+
+
 class KnowledgeMovePayload(BaseModel):
     source_id: str = Field(min_length=1)
     target_workspace_id: str = ""
@@ -191,7 +201,7 @@ async def migrate_workspace_data(payload: DataMigrationPayload) -> dict:
 
 
 @settings_router.post("/data/export")
-async def export_workspace_data(payload: DataMigrationPayload) -> dict:
+async def export_workspace_data(payload: ExportPayload) -> dict:
     from deeptutor.services.workspace.data_migration import export_data
 
     return await _data_operation(
@@ -200,7 +210,16 @@ async def export_workspace_data(payload: DataMigrationPayload) -> dict:
         payload.features,
         include_historical=payload.include_historical,
         include_task_board=payload.include_task_board,
+        checkpoint_id=payload.checkpoint_id,
+        recipient=payload.recipient,
     )
+
+
+@settings_router.post("/data/pause-research")
+async def pause_research(payload: ResearchPausePayload) -> dict:
+    from deeptutor.services.workspace.research_transfer import pause
+
+    return await _data_operation(pause, payload.source_workspace_id, payload.checkpoint_id)
 
 
 @settings_router.get("/data/operations")

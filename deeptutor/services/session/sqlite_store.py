@@ -30,6 +30,7 @@ from deeptutor.core.turn_status import (
     TERMINAL_TURN_STATUSES,
 )
 from deeptutor.services.path_service import get_path_service
+from deeptutor.services.session import research_checkpoints
 from deeptutor.services.session.protocol import (
     HIDDEN_SUBMISSION_PREFIX,
     SUBMISSION_ASSISTANT_FIELD,
@@ -58,7 +59,7 @@ from .workspace_preferences import upgrade_workspace_preferences
 # Revision of the chat database layout, stored as ``PRAGMA user_version``.
 # Bump it when an older release could no longer read a database written by
 # this one; data-migration import refuses databases from a newer revision.
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 
 def _json_dumps(value: Any) -> str:
@@ -515,6 +516,16 @@ class SQLiteSessionStore:
                     request_digest TEXT NOT NULL,
                     session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
                     turn_id TEXT REFERENCES turns(id) ON DELETE SET NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS research_checkpoints (
+                    id TEXT PRIMARY KEY,
+                    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+                    turn_id TEXT NOT NULL UNIQUE REFERENCES turns(id) ON DELETE CASCADE,
+                    state TEXT NOT NULL,
+                    recipient TEXT NOT NULL DEFAULT '',
+                    payload TEXT NOT NULL,
+                    digest TEXT NOT NULL
                 );
 
                 CREATE TABLE IF NOT EXISTS turn_events (
@@ -1658,6 +1669,11 @@ class SQLiteSessionStore:
             "migration_interrupted",
         }
 
+    async def research_checkpoint(self, turn_id: str, topic: str):
+        return await self._run(
+            research_checkpoints.ResearchCheckpoint.open, self._connect, turn_id, topic
+        )
+
     def _latest_outline_attempt(
         self, conn: sqlite3.Connection, session_id: str, outline_message_id: int
     ) -> sqlite3.Row | None:
@@ -1717,6 +1733,7 @@ class SQLiteSessionStore:
             return [
                 {
                     "submission_id": row["client_submission_id"],
+                    **research_checkpoints.details(conn, row["turn_id"]),
                     **self._submission_state(conn, row["client_submission_id"], row),
                 }
                 for row in rows
@@ -2004,6 +2021,14 @@ class SQLiteSessionStore:
                         (resolved_turn_id, submission_id, session_id),
                     )
                 if research_attempt is not None:
+                    research_checkpoints.admit(
+                        conn,
+                        self._latest_outline_attempt(
+                            conn, session_id, research_attempt.outline_message_id
+                        ),
+                        research_attempt,
+                        resolved_turn_id,
+                    )
                     conn.execute(
                         "UPDATE turn_submissions SET outline_message_id=?, outline_generation=? "
                         "WHERE client_submission_id=?",

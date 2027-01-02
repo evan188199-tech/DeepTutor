@@ -1216,6 +1216,11 @@ class TurnExecutor:
                     model_history=getattr(history_result, "model_history", None),
                     previous_model_turn=getattr(history_result, "previous_model_turn", None),
                     turn_id=turn_id,
+                    open_research_checkpoint=(
+                        getattr(self.store, "research_checkpoint", None)
+                        if payload.get("research_outline_message_id")
+                        else None
+                    ),
                     wait_for_user_reply=_wait_for_user_reply,
                     drain_user_inputs=inbox.drain,
                     subagent_consult_budget=payload.get("subagent_consult_budget"),

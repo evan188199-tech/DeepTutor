@@ -25,6 +25,8 @@ from deeptutor.multi_user.paths import get_account_path_service
 from deeptutor.services.file_io import atomic_write_json, read_text
 from deeptutor.services.path_service import get_path_service
 from deeptutor.services.request_access import current_user_is_admin
+from deeptutor.services.session import research_checkpoints
+from deeptutor.services.workspace import research_transfer
 from deeptutor.services.workspace.activity import data_activity
 from deeptutor.services.workspace.context import workspace_context
 from deeptutor.services.workspace.models import WorkspaceError
@@ -290,6 +292,10 @@ def discover(workspace_id: str = "") -> dict:
                     legacy.append({"path": str(path), "kind": "historical", "export_only": True})
         return {
             "workspace_id": workspace_id,
+            "research": research_checkpoints.inventory(paths.get_chat_history_db())
+            if _backend() == "sqlite"
+            else [],
+            "receiver_code": research_checkpoints.receiver_code() if _backend() == "sqlite" else "",
             "features": rows,
             "historical": legacy,
             "session_backend": _backend(),
@@ -540,6 +546,8 @@ def export_data(
     *,
     include_historical: bool = False,
     include_task_board: bool = False,
+    checkpoint_id: str = "",
+    recipient: str = "",
 ) -> dict:
     operation_id = uuid.uuid4().hex
     root = _journal_root() / operation_id
@@ -552,6 +560,12 @@ def export_data(
         paths = get_path_service()
         manifests = {}
         refs: set[str] = set()
+        if checkpoint_id and (
+            not plan["session_ids"]
+            or _backend() != "sqlite"
+            or not paths.get_chat_history_db().exists()
+        ):
+            raise WorkspaceError("Select the conversation to hand off.")
         if plan["session_ids"] and paths.get_chat_history_db().exists():
             manifests["sessions"] = _snapshot(
                 paths.get_chat_history_db(), root / "snapshot" / "sessions"
@@ -565,6 +579,7 @@ def export_data(
                               WHERE status IN ('queued','running','waiting_input')""")
                 from deeptutor.services.workspace.portable_knowledge import chat_references
 
+                research_transfer.prepare_snapshot(conn, checkpoint_id, recipient)
                 refs = chat_references(conn)
             manifests["sessions"][database.name] = _hash(database)
         if refs and "knowledge_bases" not in plan["features"]:
@@ -664,10 +679,13 @@ def export_data(
                 "sha256": manifests,
             },
         )
-        archive = root / "export.zip"
+        archive = root / "export.pending"
         with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED, allowZip64=True) as handle:
             for path in _files(root / "snapshot"):
                 handle.write(path, path.relative_to(root / "snapshot"))
+        if checkpoint_id:
+            research_transfer.freeze_source(paths.get_chat_history_db(), checkpoint_id, recipient)
+        archive.replace(root / "export.zip")
         result = {
             "id": operation_id,
             "status": "exported",

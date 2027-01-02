@@ -120,6 +120,7 @@ export function buildStartTurnInput(input: StartTurnInput): StartTurnCommand {
     ...(input.researchOutlineMessageId != null
       ? { research_outline_message_id: input.researchOutlineMessageId }
       : {}),
+    ...(input.researchResumeId ? { research_resume_id: input.researchResumeId } : {}),
     ...(input.researchRestartOf ? { research_restart_of: input.researchRestartOf } : {}),
     regenerate: input.regenerate ?? false,
     regenerated_from_message_id: input.regeneratedFromMessageId ?? null,
