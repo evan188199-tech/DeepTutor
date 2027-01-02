@@ -646,6 +646,18 @@ def _guess_image_mime(filename: str | None) -> str:
     }.get(ext, "image/png")
 
 
+# Keep provider, model, timings, and service metadata private.
+_PUBLIC_CALL_FIELDS = (
+    "call_id",
+    "status",
+    "estimated",
+    "prompt_tokens",
+    "completion_tokens",
+    "total_tokens",
+    "cache_read_input_tokens",
+    "cache_creation_input_tokens",
+    "reasoning_tokens",
+)
 _CANONICAL_USAGE_KEYS = ("prompt_tokens", "completion_tokens", "total_tokens")
 _USAGE_SUM_KEYS = (
     *_CANONICAL_USAGE_KEYS,
@@ -739,6 +751,8 @@ async def websocket_quiz_judge(websocket: WebSocket):
         {"type": "verdict", "verdict": {...}}     # once, before "done"
         {"type": "done"}                          # + optional accounting fields
 
+    With ``include_usage: true``, started and terminal frames share a request id
+    even if the client omitted it. Only these clients receive per-attempt call_details.
     With ``include_usage: true`` or a request id, terminal frames carry the provider-reported
     ``usage`` and ``finish_reason`` when available, the ledger ``call_id`` of
     the judgment, and the echoed ``request_id`` if the client supplied one.
@@ -929,7 +943,10 @@ async def websocket_quiz_judge(websocket: WebSocket):
                 pass
         return
 
-    await safe_send({"type": "started"})
+    request_id = str(data.get("request_id") or "").strip()[:200]
+    detailed = data.get("include_usage") is True
+    collector = TurnUsage(turn_id=request_id, source="quiz_judge")
+    await safe_send({"type": "started", **({"request_id": collector.turn_id} if detailed else {})})
 
     # Build a multimodal user message when ≥1 image was attached. We pass
     # the full ``messages`` array to ``factory.stream`` so it forwards the
@@ -947,12 +964,22 @@ async def websocket_quiz_judge(websocket: WebSocket):
         ]
 
     outcome = StreamOutcome()
-    request_id = str(data.get("request_id") or "").strip()[:200]
-    # Keep legacy frames unchanged. Correlated clients or explicit opt-in only.
-    include_usage = bool(request_id) or data.get("include_usage") is True
-    # Attribute the judgment's ledger row to this endpoint (and to the
-    # client's optional request_id) instead of leaving source/turn_id empty.
-    collector = TurnUsage(turn_id=request_id, source="quiz_judge")
+
+    def terminal_usage() -> dict[str, Any]:
+        if not detailed and not request_id:
+            return {}
+        fields = _judge_usage_fields(outcome, collector, request_id)
+        if detailed:
+            fields["request_id"] = collector.turn_id
+            fields["call_details"] = [
+                {key: call[key] for key in _PUBLIC_CALL_FIELDS if key in call}
+                for call in collector.calls
+            ]
+            fields.setdefault("call_id", None)
+            fields.setdefault("usage", None)
+            fields.setdefault("finish_reason", None)
+        return fields
+
     usage_token = current_usage.set(collector)
 
     try:
@@ -987,7 +1014,7 @@ async def websocket_quiz_judge(websocket: WebSocket):
         await safe_send(
             {
                 "type": "done",
-                **(_judge_usage_fields(outcome, collector, request_id) if include_usage else {}),
+                **terminal_usage(),
             }
         )
     except TimeoutError:
@@ -995,7 +1022,7 @@ async def websocket_quiz_judge(websocket: WebSocket):
             {
                 "type": "error",
                 "content": "AI judge timed out. Please try again.",
-                **(_judge_usage_fields(outcome, collector, request_id) if include_usage else {}),
+                **terminal_usage(),
             }
         )
     except WebSocketDisconnect:
@@ -1006,7 +1033,7 @@ async def websocket_quiz_judge(websocket: WebSocket):
             {
                 "type": "error",
                 "content": format_exception_message(exc),
-                **(_judge_usage_fields(outcome, collector, request_id) if include_usage else {}),
+                **terminal_usage(),
             }
         )
     finally:
