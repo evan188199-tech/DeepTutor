@@ -621,6 +621,7 @@ openapi-python-client generate --path deeptutor.openapi.json
 | `GET` | `/api/mastery-paths/topics/index` |
 | `GET` | `/api/mastery-paths/reading/records` |
 | `POST` | `/api/mastery-paths/topics/draft` |
+| `POST` | `/api/mastery-paths/topics/reference-preview` |
 | `POST` | `/api/mastery-paths/topics` |
 | `GET` | `/api/mastery-paths/topics/{path_id}` |
 | `GET` | `/api/mastery-paths/topics/{path_id}/prerequisite-candidates` |
@@ -677,6 +678,15 @@ openapi-python-client generate --path deeptutor.openapi.json
 | 方法 | 路径 |
 | --- | --- |
 | `WS` | `/ws/mastery-paths` |
+
+### math-verify
+
+#### `math_verify:router` — `/api/sessions` · learning
+
+| 方法 | 路径 |
+| --- | --- |
+| `GET` | `/api/sessions/{session_id}/messages/{message_id}/math-verify` |
+| `POST` | `/api/sessions/{session_id}/messages/{message_id}/math-verify` |
 
 ### memory
 
@@ -1154,6 +1164,18 @@ openapi-python-client generate --path deeptutor.openapi.json
 | `PUT` | `/api/multi-user/users/{user_id}/book-permission` |
 | `POST` | `/api/multi-user/admin/skills/install` |
 | `GET` | `/api/multi-user/users` |
+| `GET` | `/api/multi-user/groups` |
+| `POST` | `/api/multi-user/groups` |
+| `GET` | `/api/multi-user/groups/{group_id}` |
+| `PUT` | `/api/multi-user/groups/{group_id}/members` |
+| `PUT` | `/api/multi-user/groups/{group_id}/members/{username}/password` |
+| `GET` | `/api/multi-user/groups/{group_id}/report` |
+| `DELETE` | `/api/multi-user/groups/{group_id}` |
+| `POST` | `/api/multi-user/groups/{group_id}/members` |
+| `DELETE` | `/api/multi-user/groups/{group_id}/members/{username}` |
+| `PUT` | `/api/multi-user/groups/{group_id}/members/{username}/grants` |
+| `GET` | `/api/multi-user/groups/{group_id}/grantable` |
+| `GET` | `/api/multi-user/groups/{group_id}/members/{username}/grants` |
 
 #### `plugins:router` — `/api/plugins` · public
 

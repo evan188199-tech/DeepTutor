@@ -163,6 +163,7 @@ import {
   normalizeReadingReferences,
   type ReadingReferencePayload,
 } from "@/lib/reading-references";
+import type { MathVerifyRecord } from "@/lib/math-verify-types";
 
 type SessionRuntimeStatus =
   "idle" | "running" | "completed" | "failed" | "cancelled" | "rejected";
@@ -217,7 +218,7 @@ export interface SendMessageOptions {
    *  came from a question card, so the backend can commit the answer to the
    *  engine before the tutor's first token instead of pairing a bare "C"
    *  with a question from scrollback. */
-  masteryAnswer?: { question_id: string; text: string } | null;
+  masteryAnswer?: { question_id: string; text: string; attachment_ids?: string[] } | null;
   /** Which mastery question this message drops. Set when the learner used the
    *  card's skip control, so the engine is clear of it before the tutor's
    *  first ``mastery_status`` — otherwise the next ``mastery_quiz`` simply
@@ -424,7 +425,7 @@ export interface MessageRequestSnapshot {
   readingReferences?: ReadingReferencePayload[];
   masteryPathId?: string;
   masterySessionMode?: string;
-  masteryAnswer?: { question_id: string; text: string };
+  masteryAnswer?: { question_id: string; text: string; attachment_ids?: string[] };
   masterySkip?: { question_id: string };
   timedMediaId?: string;
   persona?: string;
@@ -482,6 +483,8 @@ export interface MessageItem extends BranchMessage {
   failedSubmissionMessage?: string;
   /** A backend failure with a saved user row and no assistant reply (#1570). */
   orphanedFailedTurn?: OrphanedFailedTurn;
+  /** Post-turn symbolic/numeric formula verification state. */
+  mathVerify?: MathVerifyRecord;
 }
 
 interface SessionEntry extends Omit<ChatState, "sessionKey"> {
@@ -649,6 +652,12 @@ type Action =
       messageId: number | string;
       events: StreamEvent[];
       trace: MessageTraceMetadata;
+    }
+  | {
+      type: "SET_MESSAGE_MATH_VERIFY";
+      key: string;
+      messageId: MessageId;
+      mathVerify: MathVerifyRecord;
     }
   | {
       type: "SETTLE_MESSAGE_TRACE";
@@ -1751,6 +1760,39 @@ function reduce(state: ProviderState, action: Action): ProviderState {
         },
       };
     }
+    case "SET_MESSAGE_MATH_VERIFY": {
+      const session = state.sessions[action.key];
+      if (!session) return state;
+      let matched = false;
+      let messages = session.messages.map((message) => {
+        if (
+          message.role === "assistant" &&
+          String(message.id) === String(action.messageId)
+        ) {
+          matched = true;
+          return { ...message, mathVerify: action.mathVerify };
+        }
+        return message;
+      });
+      if (!matched) {
+        for (let idx = messages.length - 1; idx >= 0; idx -= 1) {
+          if (messages[idx].role === "assistant") {
+            messages = messages.slice();
+            messages[idx] = { ...messages[idx], mathVerify: action.mathVerify };
+            matched = true;
+            break;
+          }
+        }
+      }
+      if (!matched) return state;
+      return {
+        ...state,
+        sessions: {
+          ...state.sessions,
+          [action.key]: { ...session, messages, updatedAt: Date.now() },
+        },
+      };
+    }
     case "SETTLE_MESSAGE_TRACE": {
       // The finished message trades its full event list for the compact
       // preview it keeps in memory. Done here, from the events the reducer
@@ -2274,9 +2316,11 @@ function hydrateRequestSnapshot(
   const masteryAnswer = asRecord(stored.masteryAnswer);
   if (typeof masteryAnswer?.question_id === "string" &&
       typeof masteryAnswer.text === "string") {
+    const attachmentIds = asStringArray(masteryAnswer.attachment_ids);
     snapshot.masteryAnswer = {
       question_id: masteryAnswer.question_id,
       text: masteryAnswer.text,
+      ...(attachmentIds.length ? { attachment_ids: attachmentIds } : {}),
     };
   }
   const masterySkip = asRecord(stored.masterySkip);
@@ -2546,6 +2590,9 @@ export function ChatStateAdapterProvider({
           attachments,
           attachmentDelivery: message.metadata?.attachment_delivery,
           trace: message.trace,
+          ...(role === "assistant" && asRecord(message.metadata)?.math_verify
+            ? { mathVerify: asRecord(message.metadata)?.math_verify as unknown as MathVerifyRecord }
+            : {}),
           ...(requestSnapshot ? { requestSnapshot } : {}),
           ...(typeof message.metadata?.client_submission_id === "string"
             ? { failedSubmissionId: message.metadata.client_submission_id } : {}),
@@ -2679,8 +2726,19 @@ export function ChatStateAdapterProvider({
               title?: string;
               mastery_path_id?: string;
               mastery_session_mode?: string;
+              assistant_message_id?: MessageId;
+              math_verify?: MathVerifyRecord;
             }
           | undefined;
+        if (meta?.math_verify && meta.assistant_message_id != null) {
+          dispatch({
+            type: "SET_MESSAGE_MATH_VERIFY",
+            key: effectiveKey,
+            messageId: meta.assistant_message_id,
+            mathVerify: meta.math_verify,
+          });
+          return;
+        }
         // The tutor can move a conversation between mastery paths mid-turn;
         // without this the composer would keep naming the path it started on.
         if (typeof meta?.mastery_path_id === "string") {

@@ -203,6 +203,7 @@ class MCPToolAdapter(BaseTool):
         description: str,
         input_schema: dict[str, Any] | None,
         tool_timeout: int,
+        read_only: bool = False,
         owner: str = SHARED_OWNER,
     ) -> None:
         self._manager = manager
@@ -213,6 +214,7 @@ class MCPToolAdapter(BaseTool):
         self._description = description or original_name
         self._input_schema = input_schema or {"type": "object", "properties": {}}
         self._tool_timeout = tool_timeout
+        self.read_only = read_only
 
     @property
     def original_name(self) -> str:
@@ -924,6 +926,10 @@ class MCPConnectionManager:
                         original_name=tool_def.name,
                         description=tool_def.description or "",
                         input_schema=tool_def.inputSchema,
+                        read_only=getattr(
+                            getattr(tool_def, "annotations", None), "readOnlyHint", None
+                        )
+                        is True,
                         tool_timeout=conn.config.tool_timeout,
                     )
                     for tool_def in tool_definitions

@@ -14,7 +14,18 @@ export function WaypointGate({ step }: { step: NextStep }) {
   const mastered = step.status === "mastered";
   const quantitative = step.gate === "quantitative";
   const pct = Math.round(step.mastery * 100);
-  const target = Math.round(step.threshold * 100);
+  if (step.first_pass_target != null) {
+    return (
+      <div className="mx-auto flex max-w-[900px] gap-2 px-4 py-1 text-xs text-[var(--muted-foreground)]">
+        <span className="truncate">{step.knowledge_point_name}</span>
+        <span className="shrink-0 tabular-nums">
+          {t("Independent correct answers")} {step.first_pass_correct ?? 0}/{step.first_pass_target}
+        </span>
+      </div>
+    );
+  }
+  if (quantitative && step.threshold == null) return null;
+  const target = Math.round((step.threshold ?? 0) * 100);
   const label = quantitative
     ? t("Current objective: {{pct}}% of the {{target}}% needed", { pct, target })
     : t("Qualitative gate: explain it in your own words");

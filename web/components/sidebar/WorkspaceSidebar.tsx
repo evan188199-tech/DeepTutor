@@ -11,6 +11,7 @@ import { reconcileUnread } from "@/lib/session-unread";
 import { reconcileLiveSessionIds } from "@/lib/chat-idle-recovery";
 import { LogoutButton } from "@/components/auth/LogoutButton";
 import { AdminLink } from "@/components/auth/AdminLink";
+import dynamic from "next/dynamic";
 import { ProfileLink } from "@/components/auth/ProfileLink";
 import { useChatStateAdapter } from "@/features/chat/ChatStateAdapter";
 import {
@@ -32,6 +33,8 @@ import {
 import { bookPageOf, notePageIdOf, readingWorkspaceIdOf, sessionRoute } from "@/lib/mastery-session";
 import { bookRoute, readingCollectionRoute } from "@/lib/learning-routes";
 import { subscribeSessionChanges } from "@/lib/session-events";
+
+const GroupLink = dynamic(() => import("@/components/auth/GroupLink").then(m => m.GroupLink), { ssr: false });
 
 function isViewingSession(session: SessionSummary | undefined): boolean {
   if (!session) return false;
@@ -283,6 +286,7 @@ export default function WorkspaceSidebar() {
         <>
           <ProfileLink collapsed={collapsed} />
           <AdminLink collapsed={collapsed} />
+          <GroupLink collapsed={collapsed} />
           <LogoutButton collapsed={collapsed} />
         </>
       )}

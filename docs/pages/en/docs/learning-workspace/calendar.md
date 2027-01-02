@@ -37,6 +37,8 @@ A one-time reminder missed while DeepTutor was closed appears in its original ch
 3. Drag cards—or use card action buttons—across **Pending**, **In progress**, and **Completed**.
 4. Filter by **Today** or **This week**, and archive finished cards after an exam or milestone (archived cards can be restored anytime).
 
+You can also ask in chat: "Put this plan on my Task Board." The assistant adds one card per task to the current workspace's board, all in **Pending**, and can later change a card's title, note, due date or column, or archive it. An open card with the same title and due date is not added twice. Cards do not change Mastery Path progress: open that path's *Study* or *Review* session for that.
+
 ## 3. Link calendar blocks and task cards
 
 A **deadline** (when work is due) is distinct from a **reserved study block** (when you sit down to do it):

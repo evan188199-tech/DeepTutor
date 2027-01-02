@@ -1,6 +1,8 @@
 """Task board persistence, validation and authenticated workspace isolation."""
 
+import asyncio
 from concurrent.futures import ThreadPoolExecutor
+import json
 
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
@@ -22,6 +24,7 @@ from deeptutor.services.task_board import (
 from deeptutor.services.workspace import get_content_workspace_service
 from deeptutor.services.workspace.activity import WorkspaceActivityMiddleware
 from deeptutor.services.workspace.context import workspace_context
+from deeptutor.tools.task_board_tool import TaskBoardTool
 
 
 @pytest.fixture
@@ -564,3 +567,130 @@ def test_legacy_cross_workspace_links_are_hidden_from_ui_and_model(tmp_path):
     with pytest.raises(KeyError):
         store.link_tasks("chat", LinkTasks(workspace_id="first", task_ids=[local.id, foreign.id]))
     assert store.read() == before
+
+
+def use_tool(**arguments):
+    """Run the chat tool and return its result with the JSON it gave the model."""
+    result = asyncio.run(TaskBoardTool().execute(**arguments))
+    return result, json.loads(result.content) if result.success else None
+
+
+def test_chat_tool_writes_the_board_the_page_shows(client, as_user):
+    with as_user("alice"):
+        service = get_content_workspace_service()
+        study = service.create_workspace("Study")["workspace_id"]
+        other = service.create_workspace("Other")["workspace_id"]
+
+    def board(workspace):
+        return client.get(
+            "/api/task-board", headers=headers(), params={"dt_workspace": workspace}
+        ).json()
+
+    before = board(study)["revision"]
+    with as_user("alice"), workspace_context(study):
+        plan = [
+            {"title": "Chapter 1", "note": "15 min", "due_date": "2027-01-04"},
+            {"title": "Chapter 2", "due_date": "2027-01-05"},
+        ]
+        created, data = use_tool(action="create", tasks=plan)
+        assert created.success
+        assert [card["status"] for card in data["created"]] == ["todo", "todo"]
+
+        shown = board(study)
+        assert [card["title"] for card in shown["cards"]] == ["Chapter 1", "Chapter 2"]
+        # The page's event stream sends a new board whenever this number moves.
+        assert shown["revision"] > before
+        assert shown["session_links"] == []
+        assert board(other)["cards"] == board("")["cards"] == []
+
+        # A retried reply reports the open cards and leaves the board alone.
+        _, again = use_tool(action="create", tasks=plan)
+        assert again["created"] == []
+        assert again["already_on_board"] == data["created"]
+        assert board(study) == shown
+
+        card_id = data["created"][0]["id"]
+        _, updated = use_tool(
+            action="update",
+            tasks=[{"id": card_id, "status": "doing", "due_date": "", "title": None}],
+        )
+        card = updated["updated"][0]
+        assert card["title"] == "Chapter 1" and card["note"] == "15 min"
+        assert card["status"] == "doing" and "due_date" not in card
+        assert board(study)["cards"][0]["due_date"] is None
+
+        use_tool(action="update", tasks=[{"id": card_id, "archived": True}])
+        assert [row["title"] for row in use_tool(action="list")[1]["tasks"]] == ["Chapter 2"]
+        assert len(use_tool(action="list", include_archived=True)[1]["tasks"]) == 2
+
+
+def test_chat_tool_keeps_equal_tasks_of_one_plan_and_repeats_finished_ones(as_user):
+    with as_user("alice"):
+        _, data = use_tool(action="create", tasks=[{"title": "Vocabulary"}] * 2)
+        assert len(data["created"]) == 2
+        use_tool(
+            action="update", tasks=[{"id": row["id"], "status": "done"} for row in data["created"]]
+        )
+        assert len(use_tool(action="create", tasks=[{"title": "Vocabulary"}])[1]["created"]) == 1
+
+
+def test_chat_tool_refuses_invalid_or_foreign_writes_as_a_whole(as_user):
+    with as_user("alice"):
+        study = get_content_workspace_service().create_workspace("Study")["workspace_id"]
+        mine = use_tool(action="create", tasks=[{"title": "General"}])[1]["created"][0]["id"]
+        with workspace_context(study):
+            local = use_tool(action="create", tasks=[{"title": "Local"}])[1]["created"][0]["id"]
+        before = get_task_board_store().read()
+        with workspace_context(study):
+            for arguments in (
+                {"action": "delete", "tasks": [{"id": local}]},
+                {"action": "create"},
+                {"action": "create", "tasks": []},
+                {"action": "create", "tasks": [{"title": "Good"}, {"title": " "}]},
+                {"action": "create", "tasks": [{"title": "Good"}, {"note": "No title"}]},
+                {"action": "create", "tasks": [{"title": "Good", "due_date": "2027-02-30"}]},
+                {"action": "create", "tasks": [{"title": "Good", "status": "done"}]},
+                {"action": "create", "tasks": [{"title": "Good", "workspace_id": ""}]},
+                {"action": "update", "tasks": [{"id": local}]},
+                {"action": "update", "tasks": [{"title": "No id"}]},
+                # A card of another workspace also undoes the valid change before it.
+                {
+                    "action": "update",
+                    "tasks": [{"id": local, "status": "done"}, {"id": mine, "status": "done"}],
+                },
+            ):
+                result, _ = use_tool(**arguments)
+                assert not result.success, arguments
+                assert result.content.startswith("Task Board unchanged: ")
+        assert get_task_board_store().read() == before
+
+
+def test_chat_mounts_the_tool_only_where_its_board_can_be_opened(as_user, monkeypatch):
+    from deeptutor.agents.chat.agentic_pipeline import AgenticChatPipeline
+    from deeptutor.core.context import UnifiedContext
+    from deeptutor.multi_user.grants import learner_grant, save_grant
+    from deeptutor.multi_user.identity import save_user
+    from deeptutor.multi_user.paths import user_context
+    from deeptutor.services.partners.scope import partner_user
+
+    monkeypatch.setattr("deeptutor.agents.loop.pipeline.get_llm_config", lambda: None)
+    chat = AgenticChatPipeline(language="en")
+
+    def mounted():
+        return "task_board" in chat._compose_enabled_tools(UnifiedContext(session_id="study"))
+
+    with as_user("alice"):
+        assert mounted()
+    with user_context(partner_user("tutor")):
+        assert not mounted()
+
+    save_user("admin", "placeholder", role="admin")
+    learner = save_user("bob", "placeholder", preset="learner")["id"]
+    grant = learner_grant(learner)
+    save_grant(learner, grant)
+    with as_user(learner):
+        assert mounted()
+    grant["learning_policy"]["allowed_surfaces"] = ["reading"]
+    save_grant(learner, grant)
+    with as_user(learner):
+        assert not mounted()

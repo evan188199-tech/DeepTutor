@@ -140,6 +140,10 @@
       "class_path": "deeptutor.tools.learning_journal_tools:LearningUpdateTool",
       "order": 27
     },
+    "task_board": {
+      "class_path": "deeptutor.tools.task_board_tool:TaskBoardTool",
+      "order": 105
+    },
     "exec": {
       "class_path": "deeptutor.tools.exec_tool:ExecTool",
       "order": 31

@@ -523,3 +523,11 @@ Set `DEEPTUTOR_MASTERY_PREWARM=1` to allow background history condensation and p
 ## Optional Claude-Mem recall
 
 For a local, single-user account, set `DEEPTUTOR_CLAUDE_MEM_ENABLED=1` and `CLAUDE_MEM_PROJECT` to a single trusted project. Only read operations are exposed. Separate workspaces and authenticated servers do not mount this tool.
+
+## Optional read-only quiz tools
+
+Quiz generation does not contact MCP by default. Set `DEEPTUTOR_QUIZ_MCP_READERS`
+to comma-separated exact names such as `mcp_library_find` only for trusted
+readers. An approved tool can receive quiz text. Its server must declare
+`readOnlyHint`, which is advisory. Workspace selection and user permissions
+still apply. A quiz shares six calls across all questions. CLI apps are excluded.

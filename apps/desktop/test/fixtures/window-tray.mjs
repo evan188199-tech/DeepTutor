@@ -26,7 +26,7 @@ registerHooks({
 
 async function until(check, label) {
   const end = Date.now() + 5000;
-  while (!check()) {
+  while (!(await check())) {
     assert.ok(Date.now() < end, `Timed out: ${label}`);
     await delay(20);
   }
@@ -56,7 +56,15 @@ async function run() {
       writeFileSync(path.join(home, 'completed'), scenario);
     });
   }
+  // The menu changes in the main process before the renderer receives desktop:status.
+  async function waitForTrayLabel(label) {
+    await until(() => window.webContents.executeJavaScript(`
+      document.querySelector('.titlebar #minimize-to-tray')?.getAttribute('aria-label')
+        === ${JSON.stringify(label)}
+    `), `tray button label: ${label}`);
+  }
   async function clickTrayButton() {
+    await waitForTrayLabel('Minimize to System Tray');
     const button = await window.webContents.executeJavaScript(`(() => {
       const button = document.querySelector('.titlebar button[aria-label="Minimize to System Tray"]');
       const rect = button.getBoundingClientRect();
@@ -84,6 +92,7 @@ async function run() {
     icon.emit('click');
     await until(() => window.isVisible(), 'restore from temporary tray');
     assert.ok(icon.isDestroyed());
+    await waitForTrayLabel('最小化到系统托盘');
     assert.equal(await window.webContents.executeJavaScript(
       "document.querySelector('.titlebar button[aria-label=\"最小化到系统托盘\"]').title"
     ), '最小化到系统托盘');

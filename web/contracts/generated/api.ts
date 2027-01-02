@@ -5044,6 +5044,23 @@ export interface paths {
     readonly patch?: never;
     readonly trace?: never;
   };
+  readonly "/api/mastery-paths/topics/reference-preview": {
+    readonly parameters: {
+      readonly query?: never;
+      readonly header?: never;
+      readonly path?: never;
+      readonly cookie?: never;
+    };
+    readonly get?: never;
+    readonly put?: never;
+    /** Preview Prior Learning */
+    readonly post: operations["preview_prior_learning_api_mastery_paths_topics_reference_preview_post"];
+    readonly delete?: never;
+    readonly options?: never;
+    readonly head?: never;
+    readonly patch?: never;
+    readonly trace?: never;
+  };
   readonly "/api/memory/backup": {
     readonly parameters: {
       readonly query?: never;
@@ -5574,6 +5591,181 @@ export interface paths {
      *     endpoint only chooses the target root and audits the action.
      */
     readonly post: operations["admin_install_skill_api_multi_user_admin_skills_install_post"];
+    readonly delete?: never;
+    readonly options?: never;
+    readonly head?: never;
+    readonly patch?: never;
+    readonly trace?: never;
+  };
+  readonly "/api/multi-user/groups": {
+    readonly parameters: {
+      readonly query?: never;
+      readonly header?: never;
+      readonly path?: never;
+      readonly cookie?: never;
+    };
+    /**
+     * List Groups Endpoint
+     * @description Admins see every group; everyone else sees only the groups they lead.
+     */
+    readonly get: operations["list_groups_endpoint_api_multi_user_groups_get"];
+    readonly put?: never;
+    /** Create Group Endpoint */
+    readonly post: operations["create_group_endpoint_api_multi_user_groups_post"];
+    readonly delete?: never;
+    readonly options?: never;
+    readonly head?: never;
+    readonly patch?: never;
+    readonly trace?: never;
+  };
+  readonly "/api/multi-user/groups/{group_id}": {
+    readonly parameters: {
+      readonly query?: never;
+      readonly header?: never;
+      readonly path?: never;
+      readonly cookie?: never;
+    };
+    /** Get Group Endpoint */
+    readonly get: operations["get_group_endpoint_api_multi_user_groups__group_id__get"];
+    readonly put?: never;
+    readonly post?: never;
+    /** Delete Group Endpoint */
+    readonly delete: operations["delete_group_endpoint_api_multi_user_groups__group_id__delete"];
+    readonly options?: never;
+    readonly head?: never;
+    readonly patch?: never;
+    readonly trace?: never;
+  };
+  readonly "/api/multi-user/groups/{group_id}/grantable": {
+    readonly parameters: {
+      readonly query?: never;
+      readonly header?: never;
+      readonly path?: never;
+      readonly cookie?: never;
+    };
+    /**
+     * Group Grantable Resources
+     * @description What this actor may hand out inside the group.
+     *
+     *     The admin catalog endpoint is admin-only, so without this a lead would have
+     *     no way to discover resource ids and the grant editor would be unusable. The
+     *     answer is the actor's own reach: a lead sees exactly their grant, normalised
+     *     to the same ``{profile_id, model_ids}`` shape the grant endpoint accepts.
+     */
+    readonly get: operations["group_grantable_resources_api_multi_user_groups__group_id__grantable_get"];
+    readonly put?: never;
+    readonly post?: never;
+    readonly delete?: never;
+    readonly options?: never;
+    readonly head?: never;
+    readonly patch?: never;
+    readonly trace?: never;
+  };
+  readonly "/api/multi-user/groups/{group_id}/members": {
+    readonly parameters: {
+      readonly query?: never;
+      readonly header?: never;
+      readonly path?: never;
+      readonly cookie?: never;
+    };
+    readonly get?: never;
+    /** Put Group Members */
+    readonly put: operations["put_group_members_api_multi_user_groups__group_id__members_put"];
+    /**
+     * Create Group Member
+     * @description Provision one account straight into the group.
+     *
+     *     ``RegisterRequest`` is reused on purpose: it already carries the username
+     *     charset rules (ASCII, email, and CJK names) and the password length floor.
+     *     ``role`` and ``preset`` are never taken from the request — a lead mints
+     *     ordinary members and nothing else.
+     */
+    readonly post: operations["create_group_member_api_multi_user_groups__group_id__members_post"];
+    readonly delete?: never;
+    readonly options?: never;
+    readonly head?: never;
+    readonly patch?: never;
+    readonly trace?: never;
+  };
+  readonly "/api/multi-user/groups/{group_id}/members/{username}": {
+    readonly parameters: {
+      readonly query?: never;
+      readonly header?: never;
+      readonly path?: never;
+      readonly cookie?: never;
+    };
+    readonly get?: never;
+    readonly put?: never;
+    readonly post?: never;
+    /**
+     * Remove Group Member
+     * @description Remove someone from the roster. The account and its data stay.
+     */
+    readonly delete: operations["remove_group_member_api_multi_user_groups__group_id__members__username__delete"];
+    readonly options?: never;
+    readonly head?: never;
+    readonly patch?: never;
+    readonly trace?: never;
+  };
+  readonly "/api/multi-user/groups/{group_id}/members/{username}/grants": {
+    readonly parameters: {
+      readonly query?: never;
+      readonly header?: never;
+      readonly path?: never;
+      readonly cookie?: never;
+    };
+    /**
+     * Get Group Member Grants
+     * @description The member's current assignable surface, for the group grant editor.
+     */
+    readonly get: operations["get_group_member_grants_api_multi_user_groups__group_id__members__username__grants_get"];
+    /**
+     * Put Group Member Grants
+     * @description Hand a member the models, knowledge bases and skills this lead holds.
+     */
+    readonly put: operations["put_group_member_grants_api_multi_user_groups__group_id__members__username__grants_put"];
+    readonly post?: never;
+    readonly delete?: never;
+    readonly options?: never;
+    readonly head?: never;
+    readonly patch?: never;
+    readonly trace?: never;
+  };
+  readonly "/api/multi-user/groups/{group_id}/members/{username}/password": {
+    readonly parameters: {
+      readonly query?: never;
+      readonly header?: never;
+      readonly path?: never;
+      readonly cookie?: never;
+    };
+    readonly get?: never;
+    /** Reset Group Member Password */
+    readonly put: operations["reset_group_member_password_api_multi_user_groups__group_id__members__username__password_put"];
+    readonly post?: never;
+    readonly delete?: never;
+    readonly options?: never;
+    readonly head?: never;
+    readonly patch?: never;
+    readonly trace?: never;
+  };
+  readonly "/api/multi-user/groups/{group_id}/report": {
+    readonly parameters: {
+      readonly query?: never;
+      readonly header?: never;
+      readonly path?: never;
+      readonly cookie?: never;
+    };
+    /**
+     * Group Report
+     * @description Per-member account and grant status.
+     *
+     *     Deliberately excludes conversation content: a lead needs to see who is
+     *     blocked, not what anybody said, or the workspace stops being somewhere
+     *     people are willing to think out loud.
+     */
+    readonly get: operations["group_report_api_multi_user_groups__group_id__report_get"];
+    readonly put?: never;
+    readonly post?: never;
     readonly delete?: never;
     readonly options?: never;
     readonly head?: never;
@@ -8991,6 +9183,30 @@ export interface paths {
     readonly get: operations["get_message_events_api_sessions__session_id__messages__message_id__events_get"];
     readonly put?: never;
     readonly post?: never;
+    readonly delete?: never;
+    readonly options?: never;
+    readonly head?: never;
+    readonly patch?: never;
+    readonly trace?: never;
+  };
+  readonly "/api/sessions/{session_id}/messages/{message_id}/math-verify": {
+    readonly parameters: {
+      readonly query?: never;
+      readonly header?: never;
+      readonly path?: never;
+      readonly cookie?: never;
+    };
+    /**
+     * Get Message Math Verify
+     * @description Poll the persisted mathematical verification record for one assistant message.
+     */
+    readonly get: operations["get_message_math_verify_api_sessions__session_id__messages__message_id__math_verify_get"];
+    readonly put?: never;
+    /**
+     * Trigger Message Math Verify
+     * @description Manually trigger or re-run formula verification for an assistant message.
+     */
+    readonly post: operations["trigger_message_math_verify_api_sessions__session_id__messages__message_id__math_verify_post"];
     readonly delete?: never;
     readonly options?: never;
     readonly head?: never;
@@ -14940,6 +15156,8 @@ export interface components {
        * @default
        */
       readonly name: string;
+      /** Prior Learning References */
+      readonly prior_learning_references?: readonly components["schemas"]["PriorLearningReference"][];
       /** Sources */
       readonly sources?: readonly components["schemas"]["TopicSourceRequest"][];
     };
@@ -16317,6 +16535,42 @@ export interface components {
       /** Profile Id */
       readonly profile_id: string;
     };
+    /**
+     * GroupMemberGrantPayload
+     * @description Only the three assignable buckets.
+     *
+     *     Everything else on a grant — ``exec_enabled``, ``learning_policy``, partner
+     *     lending — stays a decision for an admin, so those keys are simply not part
+     *     of this payload.
+     */
+    readonly GroupMemberGrantPayload: {
+      /** Knowledge Bases */
+      readonly knowledge_bases?: readonly {
+        readonly [key: string]: unknown;
+      }[];
+      /** Models */
+      readonly models?: readonly {
+        readonly [key: string]: unknown;
+      }[];
+      /** Skills */
+      readonly skills?: readonly {
+        readonly [key: string]: unknown;
+      }[];
+    };
+    /** GroupMembersPayload */
+    readonly GroupMembersPayload: {
+      /** Member User Ids */
+      readonly member_user_ids?: readonly string[];
+    };
+    /** GroupPayload */
+    readonly GroupPayload: {
+      /** Lead User Id */
+      readonly lead_user_id: string;
+      /** Member User Ids */
+      readonly member_user_ids?: readonly string[];
+      /** Name */
+      readonly name: string;
+    };
     /** GuardianAuthorizationPayload */
     readonly GuardianAuthorizationPayload: {
       /** Guardian User Id */
@@ -16668,6 +16922,8 @@ export interface components {
        * @default
        */
       readonly client_ref: string;
+      /** First Pass Target */
+      readonly first_pass_target?: number | null;
       /** Id */
       readonly id?: string | null;
       /**
@@ -17190,9 +17446,14 @@ export interface components {
       readonly answers: {
         readonly [key: string]: string;
       } | null;
+      /** Attachment Ids */
+      readonly attachment_ids?: readonly string[];
       /** Question Id */
       readonly question_id: string;
-      /** Text */
+      /**
+       * Text
+       * @default
+       */
       readonly text: string;
     };
     /**
@@ -17385,6 +17646,84 @@ export interface components {
       /** Unit Count */
       readonly unit_count: number;
     };
+    /** MathVerifyItemDTO */
+    readonly MathVerifyItemDTO: {
+      /**
+       * Elapsed Ms
+       * @default 0
+       */
+      readonly elapsed_ms: number;
+      /** Evidence */
+      readonly evidence?: {
+        readonly [key: string]: unknown;
+      } | null;
+      /** Formula Key */
+      readonly formula_key: string;
+      /** Reason */
+      readonly reason?: string | null;
+      /**
+       * Relation Count
+       * @default 1
+       */
+      readonly relation_count: number;
+      /**
+       * Relation Index
+       * @default 0
+       */
+      readonly relation_index: number;
+      /** Tex */
+      readonly tex: string;
+      /** Verdict */
+      readonly verdict: string;
+    };
+    /** MathVerifyRecordDTO */
+    readonly MathVerifyRecordDTO: {
+      /** Error */
+      readonly error?: string | null;
+      /** Items */
+      readonly items?: readonly components["schemas"]["MathVerifyItemDTO"][];
+      /** Status */
+      readonly status: string;
+      readonly summary?: components["schemas"]["MathVerifySummaryDTO"];
+      /**
+       * Trigger
+       * @default auto
+       */
+      readonly trigger: string;
+      /**
+       * Updated At
+       * @default 0
+       */
+      readonly updated_at: number;
+      /**
+       * Version
+       * @default 1
+       */
+      readonly version: number;
+    };
+    /** MathVerifySummaryDTO */
+    readonly MathVerifySummaryDTO: {
+      /**
+       * Invalid
+       * @default 0
+       */
+      readonly invalid: number;
+      /**
+       * Unchecked
+       * @default 0
+       */
+      readonly unchecked: number;
+      /**
+       * Undecidable
+       * @default 0
+       */
+      readonly undecidable: number;
+      /**
+       * Valid
+       * @default 0
+       */
+      readonly valid: number;
+    };
     /**
      * MCPServerConfig
      * @description One MCP server entry.
@@ -17457,6 +17796,20 @@ export interface components {
       readonly servers?: {
         readonly [key: string]: components["schemas"]["MCPServerConfig"];
       };
+    };
+    /** MessageMathVerifyResponse */
+    readonly MessageMathVerifyResponse: {
+      readonly math_verify?:
+        components["schemas"]["MathVerifyRecordDTO"] | null;
+      /** Message Id */
+      readonly message_id: string;
+      /** Session Id */
+      readonly session_id: string;
+      /**
+       * Show Undecidable
+       * @default false
+       */
+      readonly show_undecidable: boolean;
     };
     /**
      * MinerUModelDownloadPayload
@@ -18444,6 +18797,108 @@ export interface components {
       readonly timezone: string;
       /** Total */
       readonly total: number;
+    };
+    /** PriorLearningCandidate */
+    readonly PriorLearningCandidate: {
+      /**
+       * Assessment Scope
+       * @default
+       */
+      readonly assessment_scope: string;
+      /**
+       * Evidence Id
+       * @default
+       */
+      readonly evidence_id: string;
+      /**
+       * Evidence Kind
+       * @enum {string}
+       */
+      readonly evidence_kind:
+        "quantitative" | "qualitative" | "assisted" | "self_report" | "unknown";
+      /**
+       * Goal Match
+       * @default false
+       */
+      readonly goal_match: boolean;
+      /** Independent Correct Count */
+      readonly independent_correct_count: number;
+      /** Independent Failure Count */
+      readonly independent_failure_count: number;
+      /** Knowledge Point Name */
+      readonly knowledge_point_name: string;
+      /** Knowledge Type */
+      readonly knowledge_type: string;
+      /** Latest At */
+      readonly latest_at?: number | null;
+      /**
+       * Latest Result
+       * @default
+       */
+      readonly latest_result: string;
+      /** Mastery Source */
+      readonly mastery_source: string;
+      /** Path Name */
+      readonly path_name: string;
+      /**
+       * Question Id
+       * @default
+       */
+      readonly question_id: string;
+      readonly reference: components["schemas"]["PriorLearningReference"];
+      /**
+       * Review Due
+       * @default false
+       */
+      readonly review_due: boolean;
+      /**
+       * Source Status
+       * @default unknown
+       * @enum {string}
+       */
+      readonly source_status: "current" | "unknown" | "unavailable";
+    };
+    /** PriorLearningPreview */
+    readonly PriorLearningPreview: {
+      /** Candidates */
+      readonly candidates: readonly components["schemas"]["PriorLearningCandidate"][];
+      /**
+       * Remaining
+       * @default 0
+       */
+      readonly remaining: number;
+    };
+    /** PriorLearningPreviewRequest */
+    readonly PriorLearningPreviewRequest: {
+      /**
+       * Goal
+       * @default
+       */
+      readonly goal: string;
+      /**
+       * Offset
+       * @default 0
+       */
+      readonly offset: number;
+      /** Path Ids */
+      readonly path_ids: readonly string[];
+    };
+    /**
+     * PriorLearningReference
+     * @description A learner-confirmed pointer to a workspace-local historical objective.
+     */
+    readonly PriorLearningReference: {
+      /** Expected Revision */
+      readonly expected_revision: number;
+      /** Knowledge Point Id */
+      readonly knowledge_point_id: string;
+      /**
+       * Objective Fingerprint
+       * @default
+       */
+      readonly objective_fingerprint: string;
+      /** Path Id */
+      readonly path_id: string;
     };
     /** ProbeFolderRequest */
     readonly ProbeFolderRequest: {
@@ -21963,6 +22418,11 @@ export type SchemaGraphRagConfigUpdate =
   components["schemas"]["GraphRagConfigUpdate"];
 export type SchemaGraphRagModelCompatibilityRequest =
   components["schemas"]["GraphRagModelCompatibilityRequest"];
+export type SchemaGroupMemberGrantPayload =
+  components["schemas"]["GroupMemberGrantPayload"];
+export type SchemaGroupMembersPayload =
+  components["schemas"]["GroupMembersPayload"];
+export type SchemaGroupPayload = components["schemas"]["GroupPayload"];
 export type SchemaGuardianAuthorizationPayload =
   components["schemas"]["GuardianAuthorizationPayload"];
 export type SchemaGuardianCredentialResetPayload =
@@ -22063,9 +22523,17 @@ export type SchemaMasteryQuestionBankSettings =
   components["schemas"]["MasteryQuestionBankSettings"];
 export type SchemaMaterialDetail = components["schemas"]["MaterialDetail"];
 export type SchemaMaterialInfo = components["schemas"]["MaterialInfo"];
+export type SchemaMathVerifyItemDto =
+  components["schemas"]["MathVerifyItemDTO"];
+export type SchemaMathVerifyRecordDto =
+  components["schemas"]["MathVerifyRecordDTO"];
+export type SchemaMathVerifySummaryDto =
+  components["schemas"]["MathVerifySummaryDTO"];
 export type SchemaMcpServerConfig = components["schemas"]["MCPServerConfig"];
 export type SchemaMcpSettingsPayload =
   components["schemas"]["MCPSettingsPayload"];
+export type SchemaMessageMathVerifyResponse =
+  components["schemas"]["MessageMathVerifyResponse"];
 export type SchemaMinerUModelDownloadPayload =
   components["schemas"]["MinerUModelDownloadPayload"];
 export type SchemaMinerUSettingsUpdate =
@@ -22146,6 +22614,14 @@ export type SchemaPracticeQuestion = components["schemas"]["PracticeQuestion"];
 export type SchemaPracticeSourceCounts =
   components["schemas"]["PracticeSourceCounts"];
 export type SchemaPracticeSummary = components["schemas"]["PracticeSummary"];
+export type SchemaPriorLearningCandidate =
+  components["schemas"]["PriorLearningCandidate"];
+export type SchemaPriorLearningPreview =
+  components["schemas"]["PriorLearningPreview"];
+export type SchemaPriorLearningPreviewRequest =
+  components["schemas"]["PriorLearningPreviewRequest"];
+export type SchemaPriorLearningReference =
+  components["schemas"]["PriorLearningReference"];
 export type SchemaProbeFolderRequest =
   components["schemas"]["ProbeFolderRequest"];
 export type SchemaProbeImaRequest = components["schemas"]["ProbeImaRequest"];
@@ -33203,6 +33679,43 @@ export interface operations {
       };
     };
   };
+  readonly preview_prior_learning_api_mastery_paths_topics_reference_preview_post: {
+    readonly parameters: {
+      readonly query?: never;
+      readonly header?: {
+        readonly Authorization?: string | null;
+      };
+      readonly path?: never;
+      readonly cookie?: {
+        readonly dt_token?: string | null;
+      };
+    };
+    readonly requestBody: {
+      readonly content: {
+        readonly "application/json": components["schemas"]["PriorLearningPreviewRequest"];
+      };
+    };
+    readonly responses: {
+      /** @description Successful Response */
+      readonly 200: {
+        headers: {
+          readonly [name: string]: unknown;
+        };
+        content: {
+          readonly "application/json": components["schemas"]["PriorLearningPreview"];
+        };
+      };
+      /** @description Validation Error */
+      readonly 422: {
+        headers: {
+          readonly [name: string]: unknown;
+        };
+        content: {
+          readonly "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   readonly list_backups_api_memory_backup_get: {
     readonly parameters: {
       readonly query?: never;
@@ -34310,6 +34823,470 @@ export interface operations {
         readonly "application/json": components["schemas"]["SkillInstallPayload"];
       };
     };
+    readonly responses: {
+      /** @description Successful Response */
+      readonly 200: {
+        headers: {
+          readonly [name: string]: unknown;
+        };
+        content: {
+          readonly "application/json": {
+            readonly [key: string]: unknown;
+          };
+        };
+      };
+      /** @description Validation Error */
+      readonly 422: {
+        headers: {
+          readonly [name: string]: unknown;
+        };
+        content: {
+          readonly "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  readonly list_groups_endpoint_api_multi_user_groups_get: {
+    readonly parameters: {
+      readonly query?: never;
+      readonly header?: {
+        readonly Authorization?: string | null;
+      };
+      readonly path?: never;
+      readonly cookie?: {
+        readonly dt_token?: string | null;
+      };
+    };
+    readonly requestBody?: never;
+    readonly responses: {
+      /** @description Successful Response */
+      readonly 200: {
+        headers: {
+          readonly [name: string]: unknown;
+        };
+        content: {
+          readonly "application/json": {
+            readonly [key: string]: unknown;
+          };
+        };
+      };
+      /** @description Validation Error */
+      readonly 422: {
+        headers: {
+          readonly [name: string]: unknown;
+        };
+        content: {
+          readonly "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  readonly create_group_endpoint_api_multi_user_groups_post: {
+    readonly parameters: {
+      readonly query?: never;
+      readonly header?: {
+        readonly Authorization?: string | null;
+      };
+      readonly path?: never;
+      readonly cookie?: {
+        readonly dt_token?: string | null;
+      };
+    };
+    readonly requestBody: {
+      readonly content: {
+        readonly "application/json": components["schemas"]["GroupPayload"];
+      };
+    };
+    readonly responses: {
+      /** @description Successful Response */
+      readonly 201: {
+        headers: {
+          readonly [name: string]: unknown;
+        };
+        content: {
+          readonly "application/json": {
+            readonly [key: string]: unknown;
+          };
+        };
+      };
+      /** @description Validation Error */
+      readonly 422: {
+        headers: {
+          readonly [name: string]: unknown;
+        };
+        content: {
+          readonly "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  readonly get_group_endpoint_api_multi_user_groups__group_id__get: {
+    readonly parameters: {
+      readonly query?: never;
+      readonly header?: {
+        readonly Authorization?: string | null;
+      };
+      readonly path: {
+        readonly group_id: string;
+      };
+      readonly cookie?: {
+        readonly dt_token?: string | null;
+      };
+    };
+    readonly requestBody?: never;
+    readonly responses: {
+      /** @description Successful Response */
+      readonly 200: {
+        headers: {
+          readonly [name: string]: unknown;
+        };
+        content: {
+          readonly "application/json": {
+            readonly [key: string]: unknown;
+          };
+        };
+      };
+      /** @description Validation Error */
+      readonly 422: {
+        headers: {
+          readonly [name: string]: unknown;
+        };
+        content: {
+          readonly "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  readonly delete_group_endpoint_api_multi_user_groups__group_id__delete: {
+    readonly parameters: {
+      readonly query?: never;
+      readonly header?: {
+        readonly Authorization?: string | null;
+      };
+      readonly path: {
+        readonly group_id: string;
+      };
+      readonly cookie?: {
+        readonly dt_token?: string | null;
+      };
+    };
+    readonly requestBody?: never;
+    readonly responses: {
+      /** @description Successful Response */
+      readonly 200: {
+        headers: {
+          readonly [name: string]: unknown;
+        };
+        content: {
+          readonly "application/json": {
+            readonly [key: string]: unknown;
+          };
+        };
+      };
+      /** @description Validation Error */
+      readonly 422: {
+        headers: {
+          readonly [name: string]: unknown;
+        };
+        content: {
+          readonly "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  readonly group_grantable_resources_api_multi_user_groups__group_id__grantable_get: {
+    readonly parameters: {
+      readonly query?: never;
+      readonly header?: {
+        readonly Authorization?: string | null;
+      };
+      readonly path: {
+        readonly group_id: string;
+      };
+      readonly cookie?: {
+        readonly dt_token?: string | null;
+      };
+    };
+    readonly requestBody?: never;
+    readonly responses: {
+      /** @description Successful Response */
+      readonly 200: {
+        headers: {
+          readonly [name: string]: unknown;
+        };
+        content: {
+          readonly "application/json": {
+            readonly [key: string]: unknown;
+          };
+        };
+      };
+      /** @description Validation Error */
+      readonly 422: {
+        headers: {
+          readonly [name: string]: unknown;
+        };
+        content: {
+          readonly "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  readonly put_group_members_api_multi_user_groups__group_id__members_put: {
+    readonly parameters: {
+      readonly query?: never;
+      readonly header?: {
+        readonly Authorization?: string | null;
+      };
+      readonly path: {
+        readonly group_id: string;
+      };
+      readonly cookie?: {
+        readonly dt_token?: string | null;
+      };
+    };
+    readonly requestBody: {
+      readonly content: {
+        readonly "application/json": components["schemas"]["GroupMembersPayload"];
+      };
+    };
+    readonly responses: {
+      /** @description Successful Response */
+      readonly 200: {
+        headers: {
+          readonly [name: string]: unknown;
+        };
+        content: {
+          readonly "application/json": {
+            readonly [key: string]: unknown;
+          };
+        };
+      };
+      /** @description Validation Error */
+      readonly 422: {
+        headers: {
+          readonly [name: string]: unknown;
+        };
+        content: {
+          readonly "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  readonly create_group_member_api_multi_user_groups__group_id__members_post: {
+    readonly parameters: {
+      readonly query?: never;
+      readonly header?: {
+        readonly Authorization?: string | null;
+      };
+      readonly path: {
+        readonly group_id: string;
+      };
+      readonly cookie?: {
+        readonly dt_token?: string | null;
+      };
+    };
+    readonly requestBody: {
+      readonly content: {
+        readonly "application/json": components["schemas"]["RegisterRequest"];
+      };
+    };
+    readonly responses: {
+      /** @description Successful Response */
+      readonly 201: {
+        headers: {
+          readonly [name: string]: unknown;
+        };
+        content: {
+          readonly "application/json": {
+            readonly [key: string]: unknown;
+          };
+        };
+      };
+      /** @description Validation Error */
+      readonly 422: {
+        headers: {
+          readonly [name: string]: unknown;
+        };
+        content: {
+          readonly "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  readonly remove_group_member_api_multi_user_groups__group_id__members__username__delete: {
+    readonly parameters: {
+      readonly query?: never;
+      readonly header?: {
+        readonly Authorization?: string | null;
+      };
+      readonly path: {
+        readonly group_id: string;
+        readonly username: string;
+      };
+      readonly cookie?: {
+        readonly dt_token?: string | null;
+      };
+    };
+    readonly requestBody?: never;
+    readonly responses: {
+      /** @description Successful Response */
+      readonly 200: {
+        headers: {
+          readonly [name: string]: unknown;
+        };
+        content: {
+          readonly "application/json": {
+            readonly [key: string]: unknown;
+          };
+        };
+      };
+      /** @description Validation Error */
+      readonly 422: {
+        headers: {
+          readonly [name: string]: unknown;
+        };
+        content: {
+          readonly "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  readonly get_group_member_grants_api_multi_user_groups__group_id__members__username__grants_get: {
+    readonly parameters: {
+      readonly query?: never;
+      readonly header?: {
+        readonly Authorization?: string | null;
+      };
+      readonly path: {
+        readonly group_id: string;
+        readonly username: string;
+      };
+      readonly cookie?: {
+        readonly dt_token?: string | null;
+      };
+    };
+    readonly requestBody?: never;
+    readonly responses: {
+      /** @description Successful Response */
+      readonly 200: {
+        headers: {
+          readonly [name: string]: unknown;
+        };
+        content: {
+          readonly "application/json": {
+            readonly [key: string]: unknown;
+          };
+        };
+      };
+      /** @description Validation Error */
+      readonly 422: {
+        headers: {
+          readonly [name: string]: unknown;
+        };
+        content: {
+          readonly "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  readonly put_group_member_grants_api_multi_user_groups__group_id__members__username__grants_put: {
+    readonly parameters: {
+      readonly query?: never;
+      readonly header?: {
+        readonly Authorization?: string | null;
+      };
+      readonly path: {
+        readonly group_id: string;
+        readonly username: string;
+      };
+      readonly cookie?: {
+        readonly dt_token?: string | null;
+      };
+    };
+    readonly requestBody: {
+      readonly content: {
+        readonly "application/json": components["schemas"]["GroupMemberGrantPayload"];
+      };
+    };
+    readonly responses: {
+      /** @description Successful Response */
+      readonly 200: {
+        headers: {
+          readonly [name: string]: unknown;
+        };
+        content: {
+          readonly "application/json": {
+            readonly [key: string]: unknown;
+          };
+        };
+      };
+      /** @description Validation Error */
+      readonly 422: {
+        headers: {
+          readonly [name: string]: unknown;
+        };
+        content: {
+          readonly "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  readonly reset_group_member_password_api_multi_user_groups__group_id__members__username__password_put: {
+    readonly parameters: {
+      readonly query?: never;
+      readonly header?: {
+        readonly Authorization?: string | null;
+      };
+      readonly path: {
+        readonly group_id: string;
+        readonly username: string;
+      };
+      readonly cookie?: {
+        readonly dt_token?: string | null;
+      };
+    };
+    readonly requestBody: {
+      readonly content: {
+        readonly "application/json": components["schemas"]["GuardianCredentialResetPayload"];
+      };
+    };
+    readonly responses: {
+      /** @description Successful Response */
+      readonly 200: {
+        headers: {
+          readonly [name: string]: unknown;
+        };
+        content: {
+          readonly "application/json": {
+            readonly [key: string]: unknown;
+          };
+        };
+      };
+      /** @description Validation Error */
+      readonly 422: {
+        headers: {
+          readonly [name: string]: unknown;
+        };
+        content: {
+          readonly "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  readonly group_report_api_multi_user_groups__group_id__report_get: {
+    readonly parameters: {
+      readonly query?: never;
+      readonly header?: {
+        readonly Authorization?: string | null;
+      };
+      readonly path: {
+        readonly group_id: string;
+      };
+      readonly cookie?: {
+        readonly dt_token?: string | null;
+      };
+    };
+    readonly requestBody?: never;
     readonly responses: {
       /** @description Successful Response */
       readonly 200: {
@@ -42725,6 +43702,78 @@ export interface operations {
         };
         content: {
           readonly "application/json": unknown;
+        };
+      };
+      /** @description Validation Error */
+      readonly 422: {
+        headers: {
+          readonly [name: string]: unknown;
+        };
+        content: {
+          readonly "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  readonly get_message_math_verify_api_sessions__session_id__messages__message_id__math_verify_get: {
+    readonly parameters: {
+      readonly query?: never;
+      readonly header?: {
+        readonly Authorization?: string | null;
+      };
+      readonly path: {
+        readonly message_id: string;
+        readonly session_id: string;
+      };
+      readonly cookie?: {
+        readonly dt_token?: string | null;
+      };
+    };
+    readonly requestBody?: never;
+    readonly responses: {
+      /** @description Successful Response */
+      readonly 200: {
+        headers: {
+          readonly [name: string]: unknown;
+        };
+        content: {
+          readonly "application/json": components["schemas"]["MessageMathVerifyResponse"];
+        };
+      };
+      /** @description Validation Error */
+      readonly 422: {
+        headers: {
+          readonly [name: string]: unknown;
+        };
+        content: {
+          readonly "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  readonly trigger_message_math_verify_api_sessions__session_id__messages__message_id__math_verify_post: {
+    readonly parameters: {
+      readonly query?: never;
+      readonly header?: {
+        readonly Authorization?: string | null;
+      };
+      readonly path: {
+        readonly message_id: string;
+        readonly session_id: string;
+      };
+      readonly cookie?: {
+        readonly dt_token?: string | null;
+      };
+    };
+    readonly requestBody?: never;
+    readonly responses: {
+      /** @description Successful Response */
+      readonly 200: {
+        headers: {
+          readonly [name: string]: unknown;
+        };
+        content: {
+          readonly "application/json": components["schemas"]["MessageMathVerifyResponse"];
         };
       };
       /** @description Validation Error */

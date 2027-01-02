@@ -218,6 +218,19 @@ function describeToolCall(
       };
     case "eduhub_present":
       return { verb: t("Showing EduHub resources"), chip: null, mono: false };
+    case "task_board":
+      return {
+        verb: t("Task Board"),
+        chip: Array.isArray(a.tasks)
+          ? clip(
+              a.tasks
+                .map((task) => str((task as { title?: unknown } | null)?.title))
+                .filter(Boolean)
+                .join(", "),
+            ) || null
+          : null,
+        mono: false,
+      };
     case "propose_skill_install":
       return { verb: t("Checking the skill file"), chip: null, mono: false };
     case "web_fetch":

@@ -18,7 +18,7 @@ from dataclasses import dataclass
 import logging
 from typing import Any, Iterable
 
-from deeptutor.core.tool_protocol import BaseTool, ToolLookup
+from deeptutor.core.tool_protocol import BaseTool, ToolLookup, ToolResult
 from deeptutor.runtime.providers.allowlist import Allowlist
 from deeptutor.runtime.providers.authorize import authorize_mcp_tools
 from deeptutor.runtime.providers.scope import ToolScope
@@ -34,6 +34,16 @@ logger = logging.getLogger(__name__)
 #: first stream event, so it is the one place a slow third-party host could
 #: present as "DeepTutor hung".
 _OWNER_SCOPE_TIMEOUT_S = 3.0
+
+#: Provider kinds whose admission depends on ``_build``'s authorisation
+#: pipeline (grants, workspace selection, ownership). Never admitted by the
+#: degraded fallback path.
+_AUTHORIZED_PROVIDER_KINDS = frozenset({"mcp", "cli"})
+
+_DEFAULT_REFUSAL = (
+    "This tool is not available in this conversation. Only the tools listed in "
+    "the prompt can be called."
+)
 
 #: MCP connection states indicating a configured server is transiently
 #: unavailable (as opposed to explicitly disabled or connected).
@@ -80,22 +90,119 @@ async def build_tool_view(
     refusal_message: str = "",
     overlay_tools: Iterable[BaseTool] = (),
     preloaded_names: Iterable[str] = (),
+    mcp_readers: frozenset[str] | None = None,
+    mcp_limit: int | None = None,
 ) -> ProviderToolView:
     """Resolve the provider tools *scope* may use this turn."""
+    overlay: tuple[BaseTool, ...] = ()
     try:
+        overlay = tuple(overlay_tools)
         return await _build(
             base_registry=base_registry,
             scope=scope,
             language=language,
             refusal_message=refusal_message,
-            overlay_tools=tuple(overlay_tools),
+            overlay_tools=overlay,
             preloaded_names=frozenset(preloaded_names),
+            mcp_readers=mcp_readers,
+            mcp_limit=mcp_limit,
         )
     except Exception:
         logger.warning("provider tool view assembly failed; continuing without", exc_info=True)
-        return ProviderToolView.empty(
-            ScopedToolRegistry(base=base_registry, allowed=Allowlist.of([]))
+        return degraded_tool_view(
+            base_registry=base_registry,
+            overlay_tools=overlay,
+            refusal_message=refusal_message,
         )
+
+
+class _DenyAllRegistry:
+    """Last-resort lookup: exposes nothing and refuses every execution.
+
+    Used only when the scoped registry itself cannot be constructed; it keeps
+    the fail-closed posture without delegating to the unfiltered base.
+    """
+
+    def __init__(self, refusal_message: str) -> None:
+        self._refusal_message = refusal_message or _DEFAULT_REFUSAL
+
+    def get(self, name: str) -> BaseTool | None:
+        return None
+
+    def get_enabled(self, names: list[str]) -> list[BaseTool]:
+        return []
+
+    def get_definitions(self, names: list[str] | None = None) -> list[Any]:
+        return []
+
+    def deferred_tools(self) -> list[BaseTool]:
+        return []
+
+    def list_tools(self) -> list[str]:
+        return []
+
+    def build_openai_schemas(self, names: list[str] | None = None) -> list[dict[str, Any]]:
+        return []
+
+    def get_prompt_hints(self, names: list[str], language: str = "en") -> list[tuple[str, Any]]:
+        return []
+
+    def build_prompt_text(
+        self,
+        names: list[str],
+        format: str = "list",
+        language: str = "en",
+        **opts: Any,
+    ) -> str:
+        return ""
+
+    async def execute(self, name: str, /, **kwargs: Any) -> ToolResult:
+        return ToolResult(content=self._refusal_message, success=False)
+
+
+def degraded_tool_view(
+    *,
+    base_registry: ToolLookup,
+    overlay_tools: Iterable[BaseTool] = (),
+    refusal_message: str = "",
+) -> ProviderToolView:
+    """Fail-closed view: deny provider tools, keep resource-bound overlays.
+
+    MCP / CLI adapters only enter a turn after ``_build`` has applied grant,
+    workspace-selection and ownership checks. When that path fails those checks
+    never ran, so such tools are dropped here; resource-bound overlays
+    (e.g. PageIndex SDK tools, authorised by possessing the selected resource)
+    stay callable. Never raises.
+    """
+    try:
+        overlay = tuple(overlay_tools)
+    except Exception:
+        logger.warning("overlay tools unavailable for degraded view", exc_info=True)
+        overlay = ()
+    safe_overlay: list[BaseTool] = []
+    safe_names: list[str] = []
+    for tool in overlay:
+        try:
+            if getattr(tool, "provider_kind", "") in _AUTHORIZED_PROVIDER_KINDS:
+                continue
+            name = tool.name
+        except Exception:
+            continue
+        if not name:
+            continue
+        safe_overlay.append(tool)
+        safe_names.append(name)
+    try:
+        registry: ToolLookup = ScopedToolRegistry(
+            base=base_registry,
+            overlay=safe_overlay,
+            allowed=Allowlist.of(safe_names),
+            refusal_message=refusal_message,
+        )
+    except Exception:
+        logger.warning("fallback scoped registry failed; denying all provider tools", exc_info=True)
+        registry = _DenyAllRegistry(refusal_message)
+    return ProviderToolView.empty(registry)
 
 
 async def _build(
@@ -106,6 +213,8 @@ async def _build(
     refusal_message: str,
     overlay_tools: tuple[BaseTool, ...],
     preloaded_names: frozenset[str],
+    mcp_readers: frozenset[str] | None = None,
+    mcp_limit: int | None = None,
 ) -> ProviderToolView:
     from deeptutor.services.mcp import get_mcp_manager, load_loaded_tools
 
@@ -136,8 +245,14 @@ async def _build(
     owned_pool, owned_incomplete = (
         await _owned_tools(manager, scope) if check_owned else ([], False)
     )
-    cli_pool = _cli_app_tools(scope)
-    if not shared_pool and not owned_pool and not cli_pool and not overlay_tools:
+    cli_pool = _cli_app_tools(scope) if mcp_readers is None else []
+    if (
+        mcp_readers is None
+        and not shared_pool
+        and not owned_pool
+        and not cli_pool
+        and not overlay_tools
+    ):
         return ProviderToolView.empty(base_registry)
 
     allowed = authorize_mcp_tools(
@@ -171,6 +286,22 @@ async def _build(
                 workspace_names.append(tool.name)
         allowed = allowed.narrow(Allowlist.of(workspace_names))
 
+    if mcp_readers is not None:
+        # Provider hints alone are not a trust boundary. Also require
+        # an exact operator-approved name, and never widen a user grant.
+        candidates = (*shared_pool, *owned_pool)
+        readers = {
+            tool.name
+            for tool in candidates
+            if getattr(tool, "provider_kind", None) == "mcp"
+            and getattr(tool, "read_only", False) is True
+            and tool.name in mcp_readers
+        }
+        readers.difference_update(
+            tool.name for tool in candidates if getattr(tool, "read_only", False) is not True
+        )
+        allowed = allowed.narrow(Allowlist.of(readers | {tool.name for tool in overlay_tools}))
+
     pool = tuple(
         tool
         for tool in (*shared_pool, *owned_pool, *cli_pool, *overlay_tools)
@@ -178,6 +309,7 @@ async def _build(
     )
     registry = ScopedToolRegistry(
         base=base_registry,
+        mcp_limit=mcp_limit,
         # Owner-scoped tools live only in this turn's overlay — they are never
         # published to the process registry, so two accounts whose servers share
         # a name cannot resolve to each other's session.
@@ -218,7 +350,7 @@ async def _build(
         # round-trip before its first retrieval.
         loaded=persisted_loaded | set(preloaded_names),
         allowed=allowed.as_set(),
-        prune_missing=not discovery_incomplete,
+        prune_missing=mcp_readers is None and not discovery_incomplete,
     )
     manifest = (
         ""
@@ -360,4 +492,4 @@ def _user_grant(scope: ToolScope) -> Allowlist:
     return Allowlist.of(allowed_mcp_tools())
 
 
-__all__ = ["ProviderToolView", "build_tool_view"]
+__all__ = ["ProviderToolView", "build_tool_view", "degraded_tool_view"]

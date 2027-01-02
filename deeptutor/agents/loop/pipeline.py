@@ -31,11 +31,13 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from deeptutor.agents._shared.tool_composition import (
+    PARTNER_SUPPRESSED_TOOLS,
     ToolMountFlags,
     claude_mem_enabled,
     compose_enabled_tools,
     default_optional_tools,
     partner_can_record_questions,
+    task_board_reachable,
     tools_gated_by,
     user_has_mastery_topics,
     user_has_notebooks,
@@ -109,9 +111,6 @@ if TYPE_CHECKING:
     from deeptutor.services.llm.failover import Candidate
 
 logger = logging.getLogger(__name__)
-
-# Chat memory tools a partner turn replaces with the partner_* variants.
-_PARTNER_SUPPRESSED_TOOLS: tuple[str, ...] = ("read_memory", "write_memory")
 
 
 class LocalDeferredTools(NamedTuple):
@@ -1143,6 +1142,7 @@ class AgenticLoopPipeline:
                 has_calendar_plan=bool(context.session_id)
                 and callable(context.runtime.wait_for_user_reply)
                 and module_enabled("calendar"),
+                has_task_board=task_board_reachable(),
                 # A partner keeps its own skills, chosen in its settings, and a
                 # learning account cannot manage skills at all.
                 has_skill_attachment=not is_partner
@@ -1203,7 +1203,7 @@ class AgenticLoopPipeline:
             # (own workspace writable, owner's memory read-only) lives in those
             # tools, not in chat's.
             forced=PARTNER_BUILTIN_TOOL_NAMES if is_partner else (),
-            suppressed=_PARTNER_SUPPRESSED_TOOLS if is_partner else (),
+            suppressed=PARTNER_SUPPRESSED_TOOLS if is_partner else (),
         )
         composed = drop_unconfigured_generation_tools(composed)
         if self._typescript_engine_requested():

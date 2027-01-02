@@ -12,10 +12,14 @@ from deeptutor.api.routers.mastery_path import router, ws_router
 from deeptutor.learning.models import (
     KnowledgePoint,
     KnowledgeType,
+    LearnerMasteryOverride,
+    LearningEvidence,
     LearningModule,
     LearningProgress,
     PendingQuestion,
     QuizAttempt,
+    TopicMetadata,
+    TopicSource,
 )
 from deeptutor.learning.scheduler import SpacedRepetitionScheduler
 from deeptutor.learning.service import LearningService, NoPendingInteractionError
@@ -55,6 +59,176 @@ def _module_payload(module_id: str = "m1", kp_id: str = "kp1") -> dict:
             {"id": kp_id, "name": kp_id.upper(), "type": "concept", "module_id": module_id}
         ],
     }
+
+
+def test_prior_learning_reference_requires_confirmation_and_never_grants_mastery(
+    client, tmp_path, monkeypatch
+):
+    store = LearningStore(root=tmp_path)
+    points = [
+        KnowledgePoint(
+            id="kp1", name="Asyncio gather", type=KnowledgeType.PROCEDURE, module_id="m"
+        ),
+        KnowledgePoint(id="kp2", name="Exceptions", type=KnowledgeType.CONCEPT, module_id="m"),
+        KnowledgePoint(id="kp3", name="Cancellation", type=KnowledgeType.MEMORY, module_id="m"),
+        KnowledgePoint(id="kp4", name="Timeout", type=KnowledgeType.MEMORY, module_id="m"),
+    ]
+    LearningService(store).create_topic(
+        "old",
+        name="Asyncio",
+        modules=[LearningModule(id="m", name="Async", order=0, knowledge_points=points)],
+        metadata=TopicMetadata(path_id="old", goal="Async programming"),
+        sources=[],
+    )
+
+    def evidence(tx):
+        tx.progress.quiz_attempts = [
+            QuizAttempt(question_id="q1", knowledge_point_id="kp1", is_correct=True),
+            QuizAttempt(question_id="q1", knowledge_point_id="kp1", is_correct=True),
+            QuizAttempt(question_id="q2", knowledge_point_id="kp1", is_correct=False),
+            QuizAttempt(question_id="q2", knowledge_point_id="kp1", is_correct=False, voided=True),
+            QuizAttempt(question_id="q3", knowledge_point_id="kp4", is_correct=True),
+            QuizAttempt(
+                question_id="q3", knowledge_point_id="kp4", is_correct=True, independent=False
+            ),
+        ]
+        tx.progress.learning_evidence = [
+            LearningEvidence(
+                evidence_id="qual",
+                knowledge_point_id="kp2",
+                assessment_type="qualitative",
+                result="correct",
+            )
+        ]
+        tx.progress.qualitative_mastery["kp2"] = True
+        tx.progress.learner_mastery_overrides["kp3"] = LearnerMasteryOverride(
+            knowledge_point_id="kp3"
+        )
+        tx.touch()
+
+    store.mutate("old", evidence)
+    preview = client.post(
+        "/api/mastery-paths/topics/reference-preview",
+        json={"path_ids": ["old"], "goal": "Use asyncio gather"},
+    )
+    assert preview.status_code == 200, preview.text
+    rows = preview.json()["candidates"]
+    assert rows[0]["reference"]["knowledge_point_id"] == "kp1"
+    candidates = {item["reference"]["knowledge_point_id"]: item for item in rows}
+    assert candidates["kp1"]["independent_correct_count"] == 1
+    assert candidates["kp1"]["independent_failure_count"] == 0
+    assert candidates["kp1"]["source_status"] == "unknown"
+    assert candidates["kp2"]["evidence_kind"] == "qualitative"
+    assert candidates["kp2"]["evidence_id"] == "qual"
+    assert candidates["kp3"]["evidence_kind"] == "self_report"
+    assert candidates["kp4"]["evidence_kind"] == "assisted"
+    assert candidates["kp4"]["independent_correct_count"] == 0
+
+    request = {
+        "name": "Research",
+        "goal": "Parallel research",
+        "prior_learning_references": [candidates["kp1"]["reference"]],
+    }
+    created = client.post("/api/mastery-paths/topics", json=request)
+    assert created.status_code == 200, created.text
+    payload = created.json()
+    assert len(payload["prior_learning_references"]) == 1
+    saved = store.load(payload["path_id"])
+    assert len(saved.prior_learning_references) == 1
+    assert saved.quiz_attempts == saved.learning_evidence == saved.review_queue == []
+    assert saved.mastery_levels == saved.qualitative_mastery == {}
+    # The normal planning turn consumes a compacted status read.
+    import asyncio
+
+    from deeptutor.capabilities.mastery import tools
+    from deeptutor.capabilities.mastery.snapshot import compact_status
+
+    monkeypatch.setattr(tools, "_new_service", lambda: LearningService(store))
+    status = asyncio.run(
+        tools.MasteryStatusTool().execute(
+            _mastery_path_id=payload["path_id"], _mastery_session_mode="outline"
+        )
+    )
+    snapshot = compact_status(json.loads(status.content))
+    assert snapshot["prior_learning_references"][0]["knowledge_point_name"] == "Asyncio gather"
+    assert "new mastery evidence" in snapshot["prior_learning_instruction"]
+    # A stale preview cannot create another goal, but the reference already saved
+    # follows its topic instead of being lost to an unrelated revision.
+    LearningService(store).rename_path("old", "Changed")
+    reread = client.get(f"/api/mastery-paths/topics/{payload['path_id']}").json()
+    assert reread["prior_learning_references"][0]["path_name"] == "Changed"
+    assert client.post("/api/mastery-paths/topics", json=request).status_code == 409
+
+
+def test_prior_learning_preview_does_not_read_other_workspaces(client, tmp_path):
+    other_store = LearningStore(root=tmp_path / "other-workspace")
+    other_store.save(LearningProgress(book_id="outside", name="Private"))
+    response = client.post(
+        "/api/mastery-paths/topics/reference-preview", json={"path_ids": ["outside"]}
+    )
+    assert response.status_code == 404
+
+
+def test_prior_learning_reference_disables_deleted_notebook(client, tmp_path, monkeypatch):
+    from deeptutor.learning.topic_materials import build_topic_materials
+    from deeptutor.services.notebook.service import NotebookManager
+
+    notebooks = NotebookManager(base_dir=str(tmp_path / "notebooks"))
+    monkeypatch.setattr("deeptutor.services.notebook.get_notebook_manager", lambda: notebooks)
+    notebook_id = notebooks.create_notebook("Codec notes")["id"]
+    notebooks.add_record([notebook_id], "chat", "Codecs", "How?", "Codecs encode data.")
+    store = LearningStore(root=tmp_path)
+    service = LearningService(store)
+    service.create_topic(
+        "old",
+        name="Earlier topic",
+        metadata=TopicMetadata(path_id="old"),
+        modules=[
+            LearningModule(
+                id="m",
+                name="Codec",
+                order=0,
+                knowledge_points=[
+                    KnowledgePoint(id="kp", module_id="m", name="Codec", type=KnowledgeType.MEMORY)
+                ],
+            )
+        ],
+        sources=[TopicSource(id="source", kind="notebook", source_id=notebook_id, label="Notes")],
+    )
+    service.register_question(
+        "old",
+        PendingQuestion(
+            question_id="q",
+            knowledge_point_id="kp",
+            prompt="What encodes data?",
+            expected_answer="codec",
+        ),
+    )
+    service.grade_interaction("old", question_id="q", answer="codec")
+    preview_url = "/api/mastery-paths/topics/reference-preview"
+    preview_body = {"path_ids": ["old"], "goal": "Codec"}
+    candidate = client.post(preview_url, json=preview_body).json()["candidates"][0]
+    assert candidate["source_status"] == "unknown"
+    assert candidate["independent_correct_count"] == 1
+    request = {
+        "name": "New goal",
+        "goal": "Codec",
+        "prior_learning_references": [candidate["reference"]],
+    }
+    created = client.post("/api/mastery-paths/topics", json=request)
+    assert created.status_code == 200
+    assert build_topic_materials(store.get_topic("old").sources).materials[0].available
+
+    assert notebooks.delete_notebook(notebook_id)
+    assert not build_topic_materials(store.get_topic("old").sources).materials[0].available
+    assert (
+        client.post(preview_url, json=preview_body).json()["candidates"][0]["source_status"]
+        == "unavailable"
+    )
+    assert client.post("/api/mastery-paths/topics", json=request).status_code == 409
+    reread = client.get(f"/api/mastery-paths/topics/{created.json()['path_id']}").json()
+    assert reread["prior_learning_references"][0]["status"] == "unavailable_or_changed"
+    assert store.load("old").quiz_attempts[-1].is_correct
 
 
 def test_archive_suspends_reviews_and_preserves_explicit_pause(client, tmp_path):
@@ -519,6 +693,83 @@ class TestTopicProductApi:
         assert edited[0]["name"] == "Second objective, renamed"
         assert edited[0]["prerequisite_ids"] == [first["id"]]
         assert edited[0]["topic_source_ids"] == [source_id]
+
+    @pytest.mark.parametrize(
+        ("kind", "target"),
+        [
+            ("concept", 1),
+            ("design", 1),
+            ("memory", True),
+            ("memory", 0),
+            ("procedure", -1),
+            ("procedure", 1.5),
+            ("procedure", "2"),
+            ("memory", 2**53),
+        ],
+    )
+    def test_rejects_invalid_first_pass_target(self, client, kind, target):
+        point = {"name": "Test objective", "type": kind, "first_pass_target": target}
+        response = client.post(
+            "/api/mastery-paths/topics",
+            json={
+                "name": "Example",
+                "goal": "Practice",
+                "modules": [{"name": "Module", "knowledge_points": [point]}],
+            },
+        )
+        assert response.status_code == 422
+        assert "first_pass_target" in response.text
+
+    @pytest.mark.parametrize("visual_tasks", [[], ["comparison"]])
+    def test_first_pass_target_round_trip_and_reset(self, client, app, visual_tasks):
+        from deeptutor.learning.lesson_evidence import objective_fingerprint
+
+        point = {"name": "Sums", "type": "memory", "first_pass_target": 2}
+        created = client.post(
+            "/api/mastery-paths/topics",
+            json={
+                "name": "Example",
+                "goal": "Practice",
+                "modules": [{"name": "Module", "knowledge_points": [point]}],
+            },
+        ).json()
+        path_id = created["path_id"]
+        module = created["map"]["modules"][0]
+        saved = module["knowledge_points"][0]
+        assert saved["first_pass_target"] == 2
+        store = LearningStore(root=app.state.learning_root)
+
+        def record(tx):
+            tx.progress.quiz_attempts.append(
+                QuizAttempt(question_id="q1", knowledge_point_id=saved["id"], is_correct=True)
+            )
+            tx.progress.mastery_levels[saved["id"]] = 0.5
+            tx.progress.modules[0].knowledge_points[0].required_visual_tasks = visual_tasks
+            tx.touch()
+
+        store.mutate(path_id, record)
+        original = objective_fingerprint(store.load(path_id), saved["id"])
+
+        def save(**changes):
+            updated = {"id": saved["id"], "name": "Sums", "type": "memory", **changes}
+            result = client.put(
+                f"/api/mastery-paths/topics/{path_id}/map",
+                json={
+                    "modules": [{**module, "knowledge_points": [updated]}],
+                },
+            )
+            assert result.status_code == 200, result.text
+            return result.json()["map"]["modules"][0]["knowledge_points"][0]
+
+        assert save()["first_pass_target"] == 2
+        passed = save(first_pass_target=1)
+        assert passed["first_pass_correct"] == 1
+        assert passed["status"] == ("learning" if visual_tasks else "mastered")
+        assert objective_fingerprint(store.load(path_id), saved["id"]) == original
+        default = save(first_pass_target=None)
+        assert "first_pass_target" not in default
+        assert default["mastery"] == 0.5
+        assert default["status"] == "learning"
 
     def test_edit_topic_map_preserves_reordered_evidence_by_entity_id(self, client, app):
         created = client.post(
@@ -1154,6 +1405,36 @@ class TestTopicProductApi:
 
 
 class TestInitModules:
+    def test_init_preserves_omitted_target_but_allows_explicit_reset(self, client, app):
+        from deeptutor.learning.policy import objective_report
+
+        store = LearningStore(root=app.state.learning_root)
+        module = _module_payload()
+        point = module["knowledge_points"][0]
+        point.update(type="memory", first_pass_target=5)
+
+        def save():
+            response = client.post(
+                "/api/mastery-paths/progress/legacy/init-modules", json={"modules": [module]}
+            )
+            assert response.status_code == 200, response.text
+            return objective_report(store.load("legacy"), "kp1")
+
+        save()
+        progress = store.load("legacy")
+        progress.quiz_attempts = [
+            QuizAttempt(question_id=f"q{i}", knowledge_point_id="kp1", is_correct=True)
+            for i in range(3)
+        ]
+        progress.mastery_levels["kp1"] = 1.0
+        store.save(progress)
+        del point["first_pass_target"]
+        report = save()
+        assert not report["mastered"]
+        assert (report["first_pass_correct"], report["first_pass_target"]) == (3, 5)
+        point["first_pass_target"] = None
+        assert save()["mastered"]
+
     def test_init_basic(self, client):
         resp = client.post(
             "/api/mastery-paths/progress/init1/init-modules",

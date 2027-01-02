@@ -13,7 +13,7 @@
       "sha256": "ccf9d4db44b19a2899e38bf6452f47fc115910c75053c167c3db36ef767ae29e"
     },
     "auth.py": {
-      "sha256": "b03dc9f7c076d55a69c4c41b6452d02969c8fd2000ee9fbb0150efb0e2d6ff7e"
+      "sha256": "4e4fcc98b841eab15ddad3ddb29bf27235a5869e85050d88decffa81a437a8f2"
     },
     "book.py": {
       "sha256": "c36b9f352f37a23c4d6f04c8381479ac98e18eca87cd9f4a3d9e7f9b030019ea"
@@ -58,7 +58,10 @@
       "sha256": "0bfd755f683d67da9599096b6340068c01bc41a1ab60c252f8045a940e0e4b13"
     },
     "mastery_path.py": {
-      "sha256": "f3a93f5e3da8bcb4e9267ab3ff65ae8434c1dd5a5400e44048de595fa6acbf80"
+      "sha256": "f39eb294027ac71d821a43dc21cf1b4d08719b4d417e18bb89f63bd283769555"
+    },
+    "math_verify.py": {
+      "sha256": "a8cb48d60cbe2d2f8926ff432c9f7788268b68cd7cf4c199b0ac113978a505a6"
     },
     "mcp_settings.py": {
       "sha256": "4787a534650f000b20f15ba7749506c4579901f3ceff1f9a0a680033406d569e"
@@ -70,7 +73,7 @@
       "sha256": "83770b4c55edb92293a8a3e85067906b32cb0f999546fbc8d0c61f7e77b531ae"
     },
     "multi_user.py": {
-      "sha256": "5ed4b35fe41df61e9265399340b4fd41a4d13c758f08e17ff2f721b4aae36983"
+      "sha256": "f6af73898be52189ef8ccc206d187295e152777a2e8e10cdb82f01dcdca8464d"
     },
     "notebook.py": {
       "sha256": "ecfcfcea554f48da3be220d4031d46b4d257ba3bffd384fc236ce241eacd1848"
@@ -577,6 +580,102 @@
       {
         "path": "/users",
         "name": "multi_user_list_users",
+        "kind": "http",
+        "methods": [
+          "GET"
+        ]
+      },
+      {
+        "path": "/groups",
+        "name": "list_groups_endpoint",
+        "kind": "http",
+        "methods": [
+          "GET"
+        ]
+      },
+      {
+        "path": "/groups",
+        "name": "create_group_endpoint",
+        "kind": "http",
+        "methods": [
+          "POST"
+        ]
+      },
+      {
+        "path": "/groups/{group_id}",
+        "name": "get_group_endpoint",
+        "kind": "http",
+        "methods": [
+          "GET"
+        ]
+      },
+      {
+        "path": "/groups/{group_id}/members",
+        "name": "put_group_members",
+        "kind": "http",
+        "methods": [
+          "PUT"
+        ]
+      },
+      {
+        "path": "/groups/{group_id}/members/{username}/password",
+        "name": "reset_group_member_password",
+        "kind": "http",
+        "methods": [
+          "PUT"
+        ]
+      },
+      {
+        "path": "/groups/{group_id}/report",
+        "name": "group_report",
+        "kind": "http",
+        "methods": [
+          "GET"
+        ]
+      },
+      {
+        "path": "/groups/{group_id}",
+        "name": "delete_group_endpoint",
+        "kind": "http",
+        "methods": [
+          "DELETE"
+        ]
+      },
+      {
+        "path": "/groups/{group_id}/members",
+        "name": "create_group_member",
+        "kind": "http",
+        "methods": [
+          "POST"
+        ]
+      },
+      {
+        "path": "/groups/{group_id}/members/{username}",
+        "name": "remove_group_member",
+        "kind": "http",
+        "methods": [
+          "DELETE"
+        ]
+      },
+      {
+        "path": "/groups/{group_id}/members/{username}/grants",
+        "name": "put_group_member_grants",
+        "kind": "http",
+        "methods": [
+          "PUT"
+        ]
+      },
+      {
+        "path": "/groups/{group_id}/grantable",
+        "name": "group_grantable_resources",
+        "kind": "http",
+        "methods": [
+          "GET"
+        ]
+      },
+      {
+        "path": "/groups/{group_id}/members/{username}/grants",
+        "name": "get_group_member_grants",
         "kind": "http",
         "methods": [
           "GET"
@@ -1500,6 +1599,14 @@
       {
         "path": "/topics/draft",
         "name": "generate_topic_route",
+        "kind": "http",
+        "methods": [
+          "POST"
+        ]
+      },
+      {
+        "path": "/topics/reference-preview",
+        "name": "preview_prior_learning",
         "kind": "http",
         "methods": [
           "POST"
@@ -3605,6 +3712,24 @@
         "kind": "http",
         "methods": [
           "GET"
+        ]
+      }
+    ],
+    "deeptutor.api.routers.math_verify:router": [
+      {
+        "path": "/{session_id}/messages/{message_id}/math-verify",
+        "name": "get_message_math_verify",
+        "kind": "http",
+        "methods": [
+          "GET"
+        ]
+      },
+      {
+        "path": "/{session_id}/messages/{message_id}/math-verify",
+        "name": "trigger_message_math_verify",
+        "kind": "http",
+        "methods": [
+          "POST"
         ]
       }
     ],

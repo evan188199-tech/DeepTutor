@@ -86,12 +86,29 @@ class LearningStage(str, Enum):
         return cls(mapped) if mapped else None
 
 
-class KnowledgePoint(BaseModel):
+# Targets round-trip through the web editor as JavaScript numbers.
+MAX_FIRST_PASS_TARGET = 2**53 - 1
+
+
+class ObjectiveRequirements(BaseModel):
+    type: KnowledgeType
+    first_pass_target: StrictInt | None = Field(default=None, ge=1, le=MAX_FIRST_PASS_TARGET)
+
+    @model_validator(mode="after")
+    def _quantitative_target(self):
+        if self.first_pass_target is not None and self.type not in (
+            KnowledgeType.MEMORY,
+            KnowledgeType.PROCEDURE,
+        ):
+            raise ValueError("first_pass_target applies only to memory and procedure objectives")
+        return self
+
+
+class KnowledgePoint(ObjectiveRequirements):
     model_config = ConfigDict(extra="ignore")
 
     id: str
     name: str
-    type: KnowledgeType
     module_id: str
     # Required objectives, not a presentation order. Empty on legacy paths.
     prerequisite_ids: list[str] = Field(default_factory=list)
@@ -529,6 +546,9 @@ class MasteryInteraction(BaseModel):
     session_id: str = ""
     turn_id: str = ""
     user_answer: str = ""
+    #: Photos submitted with ``user_answer``: attachment-store references with
+    #: a SHA-256 digest of each image (see ``deeptutor.learning.answer_images``).
+    answer_images: list[dict[str, str]] = Field(default_factory=list)
     answers: dict[str, str] = Field(default_factory=dict)
     result: dict[str, Any] = Field(default_factory=dict)
     created_at: float = Field(default_factory=time.time)
@@ -656,6 +676,17 @@ class MasteryTopic(BaseModel):
     metadata: TopicMetadata
     folders: list[TopicFolder] = Field(default_factory=list)
     sources: list[TopicSource] = Field(default_factory=list)
+
+
+class PriorLearningReference(BaseModel):
+    """A learner-confirmed pointer to a workspace-local historical objective."""
+
+    path_id: str = Field(min_length=1, max_length=200)
+    knowledge_point_id: str = Field(min_length=1, max_length=200)
+    expected_revision: int = Field(ge=0)
+    # What the learner confirmed evidence about. Written by the server when the
+    # reference is saved; the revision above only fences that moment.
+    objective_fingerprint: str = Field(default="", max_length=128)
 
 
 class LearnerMasteryOverride(BaseModel):
@@ -863,6 +894,7 @@ class LearningProgress(BaseModel):
     # existed, and on any goal whose learner has not been asked yet — readers
     # treat both the same way, so no migration is needed.
     learner_profile: LearnerProfile | None = None
+    prior_learning_references: list[PriorLearningReference] = Field(default_factory=list)
     # The learner-facing name of this path. Empty means "never named": the
     # display name is then derived (``policy.path_display_name``), which is how
     # every path behaved before this field existed — so an aggregate persisted

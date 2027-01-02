@@ -187,6 +187,11 @@ class MasteryLoopCapability:
             elif tool_name == "mastery_grade":
                 state["quiz_awaiting_grade"] = False
                 state["quiz_graded"] = True
+                # Photos this turn's card answer carried. Set on every call so a
+                # model-supplied value never survives.
+                updated["_answer_images"] = list(
+                    context.metadata.get("mastery_card_answer_images") or []
+                )
 
                 def grade_recorded():
                     state["grade_uncommented"] = True
@@ -781,13 +786,19 @@ class MasteryLoopCapability:
                 )
             )
 
+        def first_pass(item):
+            target = item.get("first_pass_target")
+            if target is None:
+                return ""
+            return f"Independent correct answers: {item['first_pass_correct']}/{target}. "
+
         results = result.get("results")
         if isinstance(results, list) and results:
             parts = [
                 f"{item.get('question_id', '')}: "
                 f"{verdict(item)}; final={item.get('final', True)}; "
                 f"objective {item.get('knowledge_point_id', '')}; "
-                f"mastered={bool(item.get('mastered'))}; feedback={item.get('feedback', '')}"
+                f"mastered={bool(item.get('mastered'))}; {first_pass(item)}feedback={item.get('feedback', '')}"
                 for item in results
                 if isinstance(item, dict)
             ]
@@ -822,6 +833,7 @@ class MasteryLoopCapability:
         lines = [
             "[Mastery] The learner answered the open question on its card and the "
             f"engine reports: {outcome}" + (f' (they answered "{picked}")' if picked else "") + ".",
+            first_pass(grade).strip(),
             str(result.get("feedback") or ""),
         ]
         if result.get("final") is False or outcome == "ungraded":

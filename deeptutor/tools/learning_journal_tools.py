@@ -7,6 +7,16 @@ from typing import Any
 from deeptutor.core.tool_protocol import BaseTool, ToolDefinition, ToolParameter, ToolResult
 from deeptutor.tools.prompting import load_prompt_hints
 
+# Native tool calls show the model schemas and results, not the prompt hints,
+# so the boundary with scored progress has to be stated in both.
+_NOT_MASTERY_PROGRESS = (
+    "The journal is not the learner's system learning progress: Mastery Path progress "
+    "changes only inside a Study or Review session of that path, never from an ordinary "
+    "chat. When they ask to record or update that progress, say so and point them to such "
+    "a session (with a mastery_* hand-off card when those tools are available, otherwise "
+    "the Mastery Path page). It is not a missing permission."
+)
+
 
 class _PromptHintsMixin:
     def get_prompt_hints(self, language: str = "en"):
@@ -24,9 +34,8 @@ class LearningStatusTool(_PromptHintsMixin, BaseTool):
                 "last-session handoff, and recent learning records. The mission "
                 "and handoff are already in your context when a journal exists "
                 "— call this for the record history, or when the user asks to "
-                "continue learning and nothing was carried over. Not a "
-                "substitute for Mastery Path progress (use mastery_status for "
-                "scored curriculum)."
+                "continue learning and nothing was carried over. It holds no "
+                "Mastery Path progress."
             ),
             parameters=[],
         )
@@ -56,8 +65,7 @@ class LearningUpdateTool(_PromptHintsMixin, BaseTool):
                 "records the session and next focus, add_record stores one "
                 "durable insight (ADR-style). Record only takeaways "
                 "confirmed by the learner; "
-                "do not dump preferences here (use write_memory) and do "
-                "not replace Mastery Path gates."
+                "do not dump preferences here (use write_memory). " + _NOT_MASTERY_PROGRESS
             ),
             parameters=[
                 ToolParameter(
@@ -156,7 +164,12 @@ class LearningUpdateTool(_PromptHintsMixin, BaseTool):
             )
 
         return ToolResult(
-            content=result.message,
+            content=(
+                f"{result.message}\nSaved to the learning journal only; Mastery Path progress "
+                "and the Task Board are unchanged."
+                if result.accepted
+                else result.message
+            ),
             success=result.accepted,
             metadata={
                 "op": op,

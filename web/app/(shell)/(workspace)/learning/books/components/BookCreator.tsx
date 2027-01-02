@@ -490,6 +490,20 @@ export default function BookCreator({
             savedKbs={book?.knowledge_bases}
             savedSources={book?.sources}
           />
+          <label className="block space-y-1 text-sm">
+            <span>{t('Table of contents')} · {t('Optional')}</span>
+            <textarea
+              className="block w-full rounded-xl border bg-transparent p-3"
+              rows={3}
+              maxLength={6000}
+              disabled={confirmLoading}
+              placeholder={t('Chapter titles in order, one per line')}
+              value={currentProposal.source_chapter_titles ?? ''}
+              onChange={(event) => changeProposal({
+                ...currentProposal, source_chapter_titles: event.target.value,
+              })}
+            />
+          </label>
           <div className="flex flex-wrap justify-end gap-2">
             {editProposal && (
               <button
