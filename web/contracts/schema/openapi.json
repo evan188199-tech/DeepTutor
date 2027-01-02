@@ -478,6 +478,11 @@
             "title": "Rects",
             "type": "array"
           },
+          "resolution": {
+            "default": "resolved",
+            "title": "Resolution",
+            "type": "string"
+          },
           "selectors": {
             "items": {
               "additionalProperties": true,
@@ -523,6 +528,18 @@
             "default": "yellow",
             "title": "Color",
             "type": "string"
+          },
+          "expected_updated_at": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Updated At"
           },
           "kind": {
             "default": "highlight",
@@ -10240,6 +10257,11 @@
             },
             "title": "User Answer Images",
             "type": "array"
+          },
+          "user_reasoning": {
+            "default": "",
+            "title": "User Reasoning",
+            "type": "string"
           }
         },
         "required": [
@@ -11957,6 +11979,18 @@
             "default": "",
             "title": "User Answer",
             "type": "string"
+          },
+          "user_reasoning": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Reasoning"
           }
         },
         "required": [
@@ -13291,6 +13325,58 @@
           "profile_id"
         ],
         "title": "ServicePreviewPayload",
+        "type": "object"
+      },
+      "ServiceUsage": {
+        "description": "Calls paid for without being model calls, per service and provider.\n\n``units`` adds up what each kind of call used: tokens and items for\nembeddings, characters for speech, images, videos. ``billing`` is how the\nprovider is paid for: ``api`` (an API key), ``subscription``, ``local`` or\n``free``.",
+        "properties": {
+          "billing": {
+            "default": "",
+            "title": "Billing",
+            "type": "string"
+          },
+          "calls": {
+            "default": 0,
+            "title": "Calls",
+            "type": "integer"
+          },
+          "duration_seconds": {
+            "default": 0,
+            "title": "Duration Seconds",
+            "type": "number"
+          },
+          "failed_calls": {
+            "default": 0,
+            "title": "Failed Calls",
+            "type": "integer"
+          },
+          "model": {
+            "default": "",
+            "title": "Model",
+            "type": "string"
+          },
+          "provider": {
+            "default": "",
+            "title": "Provider",
+            "type": "string"
+          },
+          "service": {
+            "title": "Service",
+            "type": "string"
+          },
+          "units": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "default": {},
+            "title": "Units",
+            "type": "object"
+          }
+        },
+        "required": [
+          "service"
+        ],
+        "title": "ServiceUsage",
         "type": "object"
       },
       "SessionBranchBody": {
@@ -17369,6 +17455,18 @@
               }
             ],
             "title": "User Answer Images"
+          },
+          "user_reasoning": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Reasoning"
           }
         },
         "required": [
@@ -17419,11 +17517,27 @@
             "title": "Days",
             "type": "array"
           },
+          "measured_services": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Measured Services",
+            "type": "array"
+          },
           "models": {
             "items": {
               "$ref": "#/components/schemas/ModelUsage"
             },
             "title": "Models",
+            "type": "array"
+          },
+          "services": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ServiceUsage"
+            },
+            "title": "Services",
             "type": "array"
           },
           "sessions": {
@@ -56819,6 +56933,23 @@
             "schema": {
               "title": "Annotation Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "expected_updated_at",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Expected Updated At"
             }
           },
           {
