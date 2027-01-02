@@ -33,13 +33,13 @@ def test_legacy_and_new_standard_users_default_to_standard(seed_user):
 
 
 def test_learning_surface_routing_matches_complete_path_segments():
-    from deeptutor.api.routers.auth import _learning_surface_for_path
+    from deeptutor.api.learner_routes import learner_grant
 
-    assert _learning_surface_for_path("/api/reading/materials") == "reading"
-    assert _learning_surface_for_path("/api/courses/course/state") == "reading"
-    assert _learning_surface_for_path("/api/question-notebook/entries") == "chat"
-    assert _learning_surface_for_path("/api/reading-private") == ""
-    assert _learning_surface_for_path("/api/questions") == ""
+    assert learner_grant("GET", "/api/reading/materials") == "reading"
+    assert learner_grant("GET", "/api/courses/{course_id}/state") == "reading"
+    assert learner_grant("GET", "/api/question-notebook/entries") == "chat"
+    assert learner_grant("GET", "/api/reading-private") == ""
+    assert learner_grant("GET", "/api/questions") == ""
 
 
 @pytest.mark.parametrize("preset", ["standard", "custom"])

@@ -19,7 +19,13 @@ from typing import Any
 from deeptutor.services.config.model_catalog import ModelCatalogService
 from deeptutor.services.config.provider_links import resolve_profile_provider
 from deeptutor.services.model_selection import list_llm_options
-from deeptutor.services.model_selection.llm import declared_reasoning_levels
+from deeptutor.services.model_selection.llm import (
+    chat_request_limits,
+    reasoning_fields,
+    saved_window_fields,
+    uses_responses,
+    window_option,
+)
 
 from .context import get_current_user
 from .grants import load_grant
@@ -111,6 +117,7 @@ def redacted_model_access(user_id: str | None = None) -> dict[str, list[dict[str
                 "provider": effective.get("binding") or "",
                 "profile_name": effective.get("name") or profile_id,
                 "reasoning_effort": (model or {}).get("reasoning_effort"),
+                **saved_window_fields(model or {}),
                 **{
                     f"declared_{key}": value
                     for key, value in ((model or {}).get("capabilities") or {}).items()
@@ -119,13 +126,11 @@ def redacted_model_access(user_id: str | None = None) -> dict[str, list[dict[str
                 "source": "admin",
                 "available": model is not None,
             }
-            # Omit rather than emit null: the admin serializer does the same,
-            # and null made the composer crash for non-admin accounts (#2732).
-            levels = declared_reasoning_levels(
-                (model or {}).get("codex_supported_reasoning_levels")
-            )
-            if levels is not None:
-                option["supported_reasoning_efforts"] = levels
+            option.update(reasoning_fields(model or {}))
+            if uses_responses(effective):
+                option["wire_api"] = "responses"
+            elif effective.get("api_format") == "anthropic":
+                option["api_format"] = "anthropic"
             result["llm"].append(option)
     if user_id == user.id:
         # Only ever the caller's OWN personal models. An administrator
@@ -149,6 +154,7 @@ def allowed_llm_options() -> dict[str, Any]:
     active_profile_id = str(llm_service.get("active_profile_id") or "")
     active_model_id = str(llm_service.get("active_model_id") or "")
     options = []
+    global_window, output_target = chat_request_limits()
     for item in redacted_model_access(user.id).get("llm", []):
         if not item.get("available"):
             continue
@@ -172,13 +178,16 @@ def allowed_llm_options() -> dict[str, Any]:
             "label": item.get("name") or model_name or item.get("model_id"),
             "model": model_name,
             "provider": provider,
+            **window_option(item, output_target, global_window, binding=provider or None),
             **{key: item[key] for key in ("declared_reasoning", "declared_vision") if key in item},
             "reasoning_control": resolve_reasoning_control(
                 provider,
                 model_name,
                 supported_reasoning_efforts=supported_levels,
+                enabled_reasoning_efforts=item.get("enabled_reasoning_efforts"),
+                responses=item.get("wire_api") == "responses",
+                api_format=item.get("api_format"),
                 declared_reasoning=item.get("declared_reasoning"),
-                configured_effort=reasoning_effort,
             ),
             "source": item.get("source") or "admin",
             "is_active_default": (
@@ -188,6 +197,9 @@ def allowed_llm_options() -> dict[str, Any]:
         }
         # Omit rather than emit null when unset (#3053, #2845):
         # the admin serializer does the same and null crashed the composer.
+        enabled = item.get("enabled_reasoning_efforts")
+        if isinstance(enabled, list):
+            option["enabled_reasoning_efforts"] = enabled
         if reasoning_effort:
             option["reasoning_effort"] = reasoning_effort
         if isinstance(levels, list):

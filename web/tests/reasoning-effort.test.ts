@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  configuredReasoningLevels,
   dropUnvalidatedReasoningEffort,
   effectiveReasoningEffort,
   normalizeReasoningEffort,
@@ -24,6 +25,31 @@ test("MiniMax Flash exposes adaptive effort levels and preserves saved values", 
     assert.deepEqual(values(binding, "MiniMax-M3"), ["", "none", "adaptive"]);
     assert.equal(values(binding, "MiniMax-M3.1-Flash", "none").includes("none"), true);
   }
+});
+
+test("MiniMax M4 exposes five native levels and rejects invalid selections", () => {
+  for (const provider of ["minimax", "minimax_anthropic"]) {
+    const model = "MiniMax-M4";
+    assert.deepEqual(values(provider, model), ["", "low", "medium", "high", "xhigh", "max"]);
+    assert.deepEqual(supportedReasoningEffortValues({ provider, model }), ["low", "medium", "high", "xhigh", "max"]);
+    const option = { provider, model, enabled_reasoning_efforts: ["none", "minimal", "low", "max"] };
+    assert.deepEqual(supportedReasoningEffortValues(option), ["low", "max"]);
+    assert.equal(effectiveReasoningEffort(option, "none"), null);
+  }
+});
+
+test("explicit levels cannot override the backend-resolved restriction", () => {
+  const option = {
+    provider: "custom",
+    model: "test-model",
+    enabled_reasoning_efforts: ["low", "high", "max"],
+    reasoning_control: { mode: "levels" as const, levels: ["low", "high"] },
+  };
+  assert.deepEqual(supportedReasoningEffortValues(option), ["low", "high"]);
+  assert.equal(effectiveReasoningEffort(option, "max"), null);
+  assert.deepEqual(supportedReasoningEffortValues({
+    ...option, reasoning_control: { mode: "toggle", off_value: "none", on_value: "high" },
+  }), ["high"]);
 });
 
 test("MiniMax-M3 Thinking toggle sends a value the composer validation keeps", () => {
@@ -115,19 +141,48 @@ test("provider aliases resolve to the canonical adapter", () => {
     "high",
     "xhigh",
   ]);
-  assert.deepEqual(values("claude", "claude-opus-5"), ["", "none", "adaptive"]);
+  assert.deepEqual(values("claude", "claude-opus-5"), [
+    "",
+    "none",
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max",
+  ]);
 });
 
-test("effort-based Claude families offer adaptive, older ones do not", () => {
-  // Opus 4.7+ reject enabled+budget_tokens and every real level collapses to
-  // adaptive; the older families 400 on adaptive instead.
-  for (const model of ["claude-opus-4-7", "claude-opus-5", "claude-haiku-5", "claude-fable-5"]) {
-    assert.deepEqual(values("anthropic", model), ["", "none", "adaptive"]);
+test("Claude lists off only for the models that can stop thinking", () => {
+  const levels = ["low", "medium", "high", "xhigh", "max"];
+  for (const model of ["claude-opus-4-7", "claude-opus-5", "claude-haiku-5-5"]) {
+    assert.deepEqual(values("anthropic", model), ["", "none", ...levels]);
   }
-  assert.equal(
-    values("anthropic", "claude-opus-4-6").includes("adaptive"),
-    false,
-  );
+  for (const model of ["claude-fable-5", "claude-opus-5-6", "anthropic/claude-sonnet-5.6"]) {
+    assert.deepEqual(values("anthropic", model), ["", ...levels]);
+  }
+  // A level saved before the levels were listed stays visible.
+  assert.equal(values("anthropic", "claude-opus-5-6", "adaptive").includes("adaptive"), true);
+  assert.equal(values("anthropic", "claude-opus-4-6").includes("adaptive"), false);
+});
+
+test("current models list the levels their vendor documents", () => {
+  const levels = ["low", "medium", "high", "xhigh", "max"];
+  assert.deepEqual(values("openai", "gpt-6-luna"), ["", "none", ...levels]);
+  assert.deepEqual(values("openai", "gpt-6.2-sol"), ["", ...levels]);
+  assert.deepEqual(values("openrouter", "openai/gpt-6.3-astra"), ["", ...levels]);
+  assert.deepEqual(values("gemini", "gemini-helium"), [
+    "",
+    "minimal",
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+  ]);
+  assert.deepEqual(values("gemini", "models/gemini-4-carbon"), ["", "low", "medium", "high"]);
+  assert.deepEqual(values("moonshot", "kimi-k3.1-pro"), ["", "low", "high", "max"]);
+  assert.deepEqual(values("minimax", "MiniMax-M4"), ["", ...levels]);
+  // This gateway has its own on/off switch, so the vendor's levels do not apply.
+  assert.deepEqual(values("dashscope", "MiniMax-M4"), []);
 });
 
 test("Gemini 2.5 Flash can explicitly disable reasoning", () => {
@@ -614,4 +669,66 @@ test("supportedReasoningEffortValues and dropUnvalidatedReasoningEffort align wi
       ["", "none", "low", "medium", "high"],
     );
   }
+});
+
+test("built-in GPT-6 templates show documented defaults without constraining gateway aliases", () => {
+  assert.deepEqual(values("openai", "gpt-6.2-sol"), ["", "low", "medium", "high", "xhigh", "max"]);
+  assert.deepEqual(values("openai", "gpt-6-luna"), ["", "none", "low", "medium", "high", "xhigh", "max"]);
+  assert.deepEqual(values("anthropic", "claude-haiku-5-5"), ["", "none", "low", "medium", "high", "xhigh", "max"]);
+  assert.deepEqual(supportedReasoningEffortValues({
+    provider: "custom", model: "vendor/alias", supported_reasoning_efforts: ["low", "max"],
+  }), ["low", "max"]);
+});
+
+test("legacy custom settings match the composer's binary choices", () => {
+  assert.deepEqual(configuredReasoningLevels({ model: "private-model" }, "custom"), ["none", "high"]);
+});
+
+test("manual selections cannot advertise levels the adapter remaps", () => {
+  const enabled_reasoning_efforts = ["none", "medium", "high"];
+  for (const [provider, model, expected] of [
+    ["openrouter", "z-ai/glm-5.3", ["high"]],
+    ["openai", "gpt-6.2-sol", ["medium", "high"]],
+    ["custom", "private-alias", enabled_reasoning_efforts],
+  ] as const) {
+    const option = { provider, model, enabled_reasoning_efforts };
+    assert.deepEqual(configuredReasoningLevels(option, provider), expected);
+    assert.deepEqual(supportedReasoningEffortValues(option), expected);
+  }
+});
+
+test("managed Codex levels take precedence over native mapping", () => {
+  assert.deepEqual(supportedReasoningEffortValues({
+    provider: "openai_codex", model: "gpt-6.2-sol",
+    supported_reasoning_efforts: ["none", "low"],
+    enabled_reasoning_efforts: ["none", "high"],
+  }), ["none"]);
+});
+
+test("manual choices follow the conversation protocol for Qwen and MiniMax", () => {
+  const model = { model: "qwen3-test", enabled_reasoning_efforts: ["low", "medium", "high"] };
+  assert.deepEqual(configuredReasoningLevels(model, "custom"), ["high"]);
+  assert.deepEqual(configuredReasoningLevels(model, "custom", true), ["low", "medium", "high"]);
+  assert.deepEqual(configuredReasoningLevels({ ...model, model: "qwen3-instruct" }, "custom"), []);
+  assert.deepEqual(configuredReasoningLevels({ ...model, model: "MiniMax-M3" }, "minimax"), ["high"]);
+});
+
+test("custom R1 switches do not restrict Responses or DeepSeek V4 Pro", () => {
+  const model = { model: "deepseek-ai/DeepSeek-R1", enabled_reasoning_efforts: ["minimal", "high", "max"] };
+  assert.deepEqual(configuredReasoningLevels(model, "custom"), ["minimal", "high"]);
+  assert.deepEqual(configuredReasoningLevels(model, "custom", true), ["minimal", "high", "max"]);
+  assert.deepEqual(configuredReasoningLevels({ ...model, model: "deepseek-v4-pro" }, "custom"), ["minimal", "high", "max"]);
+});
+
+test("settings respect SiliconFlow binary and Responses transport limits", () => {
+  const model = { model: "deepseek-ai/DeepSeek-R1", enabled_reasoning_efforts: ["medium", "high"] };
+  assert.deepEqual(configuredReasoningLevels(model, "siliconflow"), ["high"]);
+  assert.deepEqual(configuredReasoningLevels(model, "siliconflow", true), ["medium", "high"]);
+  assert.ok(!configuredReasoningLevels({model: "qwen3-test"}, "custom", true).includes("none"));
+});
+
+test("budget models and SiliconFlow aliases exclude unsupported efforts", () => {
+  const enabled_reasoning_efforts = ["low", "medium", "high", "xhigh", "max"];
+  assert.deepEqual(configuredReasoningLevels({model:"vendor/r1", enabled_reasoning_efforts}, "siliconflow"), ["high"]);
+  assert.deepEqual(configuredReasoningLevels({model:"claude-sonnet-4-6", enabled_reasoning_efforts}, "anthropic"), ["low","medium","high"]);
 });

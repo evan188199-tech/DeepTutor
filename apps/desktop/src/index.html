@@ -10,6 +10,12 @@
 <body>
   <header class="titlebar">
     <nav class="titlebar-menus" id="titlebar-menus" aria-label="Application menu"></nav>
+    <button type="button" class="titlebar-menu-btn titlebar-tray-btn" id="minimize-to-tray" hidden>
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor"
+           stroke-width="1.15" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M4 4.5 8 8.5l4-4M2.5 10v2.5h11V10"/>
+      </svg>
+    </button>
     <span class="titlebar-name"><img class="brand-mono" src="../assets/mark.png" alt="" draggable="false">Open DeepTutor</span>
   </header>
   <main class="stage">
@@ -20,6 +26,16 @@
         <p class="tagline" id="tagline"></p>
       </section>
 
+      <section class="connection" id="connection" hidden>
+        <button type="button" id="local" class="primary"></button>
+        <form id="remote-form">
+          <label for="server" id="server-label"></label>
+          <input id="server" type="url" required autocomplete="off" spellcheck="false"
+                 placeholder="https://tutor.example.org" aria-describedby="invalid-server">
+          <p id="invalid-server" role="alert" hidden></p>
+          <button id="connect" class="ghost" type="submit"></button>
+        </form>
+      </section>
       <section class="loading" id="loading" aria-live="polite">
         <div
           class="track"
@@ -44,6 +60,7 @@
         <pre id="problem-detail"></pre>
         <div class="actions">
           <button type="button" id="retry" class="primary"></button>
+          <button type="button" id="choose" class="ghost"></button>
           <button type="button" id="logs" class="ghost"></button>
         </div>
       </section>

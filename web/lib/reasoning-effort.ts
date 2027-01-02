@@ -70,7 +70,7 @@ const DEEPSEEK_DEFAULT_ON = [
   "deepseek-flash",
 ];
 
-const QWEN_THINKING = ["qwen3", "qwen-3", "qwq", "qwen-plus"];
+const QWEN_THINKING = ["qwen4", "qwen3", "qwen-3", "qwq", "qwen-plus"];
 const TOGGLE_MODEL_HINTS = [
   "deepseek",
   "doubao",
@@ -79,6 +79,7 @@ const TOGGLE_MODEL_HINTS = [
   "glm-4",
   "glm-5",
   "kimi",
+  "ernie-5.1",
 ];
 
 const OPENAI_PROVIDERS = new Set([
@@ -100,6 +101,7 @@ const EXTRA_MINIMAL_OFF_PROVIDERS = new Set([
   "siliconflow",
   "zhipu",
   "moonshot",
+  "qianfan",
 ]);
 
 function norm(value: string | null | undefined): string {
@@ -110,22 +112,74 @@ function isMinimax(provider: string): boolean {
   return provider === "minimax" || provider === "minimax_anthropic";
 }
 
+export function nativeEffortLevels(
+  binding: string | null | undefined,
+  model: string | null | undefined,
+  responses = false,
+): readonly string[] | undefined {
+  const provider = canonicalProvider(binding);
+  if (provider === "openai_codex") return undefined;
+  const name = norm(model);
+  const levels = vendorLevels(provider, name);
+  if (levels.length) return levels;
+  if (responses) return [...VALID_REASONING_EFFORTS].filter(level => level !== "none");
+  if (isMinimaxM3(provider, name)) return ["none", "high"];
+  if (isQwenInstruct(name)) return [];
+  if (isAnthropic(provider)) return STD_LEVELS;
+  if (provider === "siliconflow" || includesAny(name, QWEN_THINKING) || (provider === "custom" && name.includes("deepseek-r1"))) {
+    return ["minimal", "high"];
+  }
+  return undefined;
+}
+
 function isAnthropic(provider: string): boolean {
   return provider === "anthropic" || provider === "custom_anthropic";
 }
 
-const FORCED_THINKING_GLM_MODELS = new Set([
-  "glm-5.3",
-  "glm-5.3-flash",
-  "glm-5.3-flashx",
-  "glm-5.3-flashx-legal",
-  "glm-5.3-prime",
-  "glm-5.4",
+const LOW_TO_MAX = [...NON_NONE_STD, "xhigh", "max"];
+
+/**
+ * The levels a model takes, as its vendor documents them. Mirrors
+ * `_VENDOR_LEVELS` in deeptutor/services/llm/thinking_levels.py, which holds
+ * the sources and is what requests are built from; change both together.
+ */
+const VENDOR_LEVELS: ReadonlyArray<readonly [RegExp, readonly string[]]> = [
+  [/(?:^|[^a-z0-9-])(?:gpt-6-(?:luna|sol)(?![a-z])|gpt-5\.6-sol)/, ["none", ...LOW_TO_MAX]],
+  [/(?:^|[^a-z0-9-])gpt-6(?![0-9])/, LOW_TO_MAX],
+  [
+    /(?:^|[^a-z0-9-])claude-(?:(?:fable|mythos)-5|(?:opus|sonnet)-5[.-][5-9](?![0-9]))/,
+    LOW_TO_MAX,
+  ],
+  [
+    /(?:^|[^a-z0-9-])claude-(?:opus-4[.-][78](?![0-9])|(?:opus|sonnet|haiku)-5)/,
+    ["none", ...LOW_TO_MAX],
+  ],
+  [/(?:^|[^a-z0-9-])gemini-helium/, ["minimal", ...NON_NONE_STD, "xhigh"]],
+  [/(?:^|[^a-z0-9-])gemini-4-(?:neon|hydrogen)/, [...NON_NONE_STD, "xhigh"]],
+  [/(?:^|[^a-z0-9-])gemini-4(?![0-9])/, NON_NONE_STD],
+  [
+    /(?:^|[^a-z0-9-])glm-5\.(?:3(?:-flash|-flashx|-flashx-legal|-prime)?|4)$/,
+    ["low", "high", "max"],
+  ],
+  [/(?:^|[^a-z0-9-])(?:kimi-)?k3\.2-flash/, LOW_TO_MAX],
+  [/(?:^|[^a-z0-9-])(?:kimi-)?k3(?:\.1)?(?![.0-9a-z])/, ["low", "high", "max"]],
+  [/(?:^|[^a-z0-9-])minimax-(?:m4(?:-highspeed)?|m3\.1-flash)$/, LOW_TO_MAX],
+];
+
+/** Gateways that put their own switch in front of the models they host. */
+const OWN_SWITCH_PROVIDERS = new Set([
+  "dashscope",
+  "siliconflow",
+  "volcengine",
+  "volcengine_coding_plan",
+  "byteplus",
+  "byteplus_coding_plan",
 ]);
 
-function isGlm53(modelName: string): boolean {
-  const modelId = modelName.slice(modelName.lastIndexOf("/") + 1);
-  return FORCED_THINKING_GLM_MODELS.has(modelId);
+function vendorLevels(provider: string, modelName: string): readonly string[] {
+  const name = modelName.slice(modelName.lastIndexOf("/") + 1);
+  if (OWN_SWITCH_PROVIDERS.has(provider) && !name.includes("glm")) return [];
+  return VENDOR_LEVELS.find(([pattern]) => pattern.test(name))?.[1] ?? [];
 }
 
 function isMinimalOffProvider(provider: string): boolean {
@@ -194,14 +248,11 @@ function tableReasoningEffortOptions(
 ): ReasoningEffortOption[] {
   const provider = canonicalProvider(binding);
   const modelName = norm(model);
+  const known = vendorLevels(provider, modelName);
+  if (known.length > 0) return options([...known], current);
 
-  if (isMinimax(provider)) {
-    if (modelName === "minimax-m3.1-flash") {
-      return options([...NON_NONE_STD, "xhigh", "max"], current);
-    }
-    if (modelName === "minimax-m3") {
-      return options(ADAPTIVE_LEVELS, current);
-    }
+  if (isMinimaxM3(provider, modelName)) {
+    return options(ADAPTIVE_LEVELS, current);
   }
 
   if (provider === "gemini" || modelName.includes("gemini")) {
@@ -222,24 +273,6 @@ function tableReasoningEffortOptions(
   }
 
   if (isAnthropic(provider) || modelName.includes("claude")) {
-    // Effort-based families (Opus 4.7 onward) take `thinking: {type:
-    // "adaptive"}` and reject enabled+budget_tokens; the older thinking
-    // families are the mirror image and 400 on adaptive. Keep the two lists
-    // aligned with _EFFORT_BASED_FAMILIES in
-    // deeptutor/services/llm/provider_core/anthropic_provider.py.
-    if (
-      includesAny(modelName, [
-        "opus-4-7",
-        "opus-4-8",
-        "opus-5",
-        "sonnet-5",
-        "haiku-5",
-        "fable-5",
-        "mythos-5",
-      ])
-    ) {
-      return options(ADAPTIVE_LEVELS, current);
-    }
     return options(
       includesAny(modelName, [
         "claude-3-7",
@@ -252,17 +285,6 @@ function tableReasoningEffortOptions(
         : [],
       current,
     );
-  }
-
-  if (
-    (OPENAI_PROVIDERS.has(provider) ||
-      provider === "custom" ||
-      provider === "zhipu") &&
-    isGlm53(modelName)
-  ) {
-    // GLM-5.3 always thinks; older GLM families have different controls.
-    // https://docs.bigmodel.cn/cn/guide/models/text/glm-5.3
-    return options(["low", "high", "max"], current);
   }
 
   if (provider === "custom") {
@@ -281,19 +303,6 @@ function tableReasoningEffortOptions(
   }
 
   if (OPENAI_PROVIDERS.has(provider)) {
-    // gpt-5.6-sol does not share the gpt-5 enum: it takes `none` at the bottom
-    // instead of `minimal`, and adds `max` above `xhigh`. It has to be matched
-    // before the generic branch, and the two lists stay separate because the
-    // other gpt-5.6 variants have not been confirmed to accept `max` — this
-    // table exists to keep a rejected level off the menu, so a guess here is
-    // the same bug in the other direction.
-    //
-    // Only the API-key `openai`/`azure_openai` bindings reach this; a managed
-    // Codex (OAuth) model is driven by the live
-    // `codex_supported_reasoning_levels` from the account catalog instead.
-    if (modelName.includes("gpt-5.6-sol")) {
-      return options([...STD_LEVELS, "xhigh", "max"], current);
-    }
     if (includesAny(modelName, ["gpt-5", "codex"])) {
       return options(["minimal", ...NON_NONE_STD, "xhigh"], current);
     }
@@ -339,10 +348,12 @@ export interface BackendReasoningControl {
 }
 
 export interface ReasoningEffortModelOption {
+  responses?: boolean;
   provider?: string | null;
   model?: string | null;
   reasoning_effort?: string | null;
   supported_reasoning_efforts?: string[] | null;
+  enabled_reasoning_efforts?: string[] | null;
   reasoning_control?: BackendReasoningControl | null;
   declared_reasoning?: boolean | null;
 }
@@ -374,6 +385,11 @@ function deriveToggleDefaultOn(
   if (isQwenInstruct(modelName)) return false;
   if (provider === "deepseek") return includesAny(modelName, DEEPSEEK_DEFAULT_ON);
   if (provider === "dashscope") return includesAny(modelName, QWEN_THINKING);
+  if (provider === "zhipu") return includesAny(modelName, ["glm-4.7", "glm-5"]);
+  if (provider === "moonshot") return modelName.includes("kimi-k2.6");
+  if (provider === "volcengine" || provider === "volcengine_coding_plan") {
+    return modelName.includes("doubao-seed-2");
+  }
   if (provider === "custom" || provider === "siliconflow") {
     return (
       includesAny(modelName, QWEN_THINKING) ||
@@ -433,7 +449,10 @@ function tableSupportedReasoningEffortValues(
         "",
         option.declared_reasoning,
       );
-  return validOptionValues(offered);
+  const nativeLevels = nativeEffortLevels(option.provider, option.model);
+  return validOptionValues(offered).filter(
+    (level) => !nativeLevels || nativeLevels.includes(level),
+  );
 }
 
 /**
@@ -452,6 +471,10 @@ export function supportedReasoningEffortValues(
   option: ReasoningEffortModelOption | null | undefined,
 ): string[] {
   if (!option || option.declared_reasoning === false) return [];
+  if (Array.isArray(option.enabled_reasoning_efforts)) {
+    const control = resolveReasoningControl(option);
+    return control.kind === "levels" ? validOptionValues(control.options) : [];
+  }
 
   if (
     !option.reasoning_control &&
@@ -469,7 +492,10 @@ export function supportedReasoningEffortValues(
     }
   }
 
-  const control = resolveReasoningControl(option);
+  return controlValues(resolveReasoningControl(option));
+}
+
+function controlValues(control: ReasoningControlMode): string[] {
   if (control.kind === "toggle") {
     return control.offValue === control.onValue
       ? [control.offValue]
@@ -520,6 +546,23 @@ export function dropUnvalidatedReasoningEffort<
   return rest as T;
 }
 
+/** Settings and chat must show the same choices before a legacy catalog is edited. */
+export function configuredReasoningLevels(model: {
+  model: string;
+  enabled_reasoning_efforts?: string[];
+  codex_supported_reasoning_levels?: string[];
+  capabilities?: { reasoning?: boolean | null };
+}, binding?: string, responses = false): string[] {
+  return controlValues(resolveReasoningControl({
+    model: model.model,
+    provider: binding,
+    responses,
+    enabled_reasoning_efforts: model.enabled_reasoning_efforts,
+    supported_reasoning_efforts: model.codex_supported_reasoning_levels,
+    declared_reasoning: model.capabilities?.reasoning,
+  }));
+}
+
 export type ReasoningControlMode =
   | { kind: "none" }
   | { kind: "toggle"; offValue: string; onValue: string; defaultOn: boolean }
@@ -529,8 +572,8 @@ export type ReasoningControlMode =
  * Auto-detect the chat composer's reasoning control mode for a selected model:
  * 0. Server-resolved `reasoning_control` (single source of truth).
  * 1. Live catalog `supported_reasoning_efforts` (e.g. Codex OAuth) -> multi-level menu.
- * 2. Known multi-level families (OpenAI GPT-5/o-series, Gemini 2.5/3, Claude 3.7/4+,
- *    GLM-5.3, MiniMax M3.1 Flash) -> multi-level menu.
+ * 2. Known multi-level families (`VENDOR_LEVELS`, OpenAI GPT-5/o-series, Gemini
+ *    2.5/3, Claude 3.7/4) -> multi-level menu.
  * 3. Binary thinking vendors & general/custom fallback -> simple Thinking on/off toggle.
  * 4. Models with no reasoning support -> hidden.
  */
@@ -539,6 +582,37 @@ export function resolveReasoningControl(
 ): ReasoningControlMode {
   if (!option || option.declared_reasoning === false) {
     return NONE_CONTROL;
+  }
+
+  if (option.responses && !option.reasoning_control && !Array.isArray(option.enabled_reasoning_efforts)) {
+    const limits = nativeEffortLevels(option.provider, option.model, true);
+    if (limits) {
+      const inferred = resolveReasoningControl({ ...option, responses: false });
+      return toLevelsControl(controlValues(inferred).filter(level => limits.includes(level)));
+    }
+  }
+
+  // Explicit user-selected levels override inferred defaults, but never a
+  // published provider capability restriction.
+  if (Array.isArray(option.enabled_reasoning_efforts)) {
+    const enabled = option.enabled_reasoning_efforts;
+    const declared = option.supported_reasoning_efforts;
+    const control = option.reasoning_control;
+    const nativeLevels = control ? undefined : nativeEffortLevels(option.provider, option.model, option.responses);
+    const serverLevels = control?.mode === "levels"
+      ? control.levels ?? []
+      : control?.mode === "toggle"
+        ? [control.off_value, control.on_value]
+        : undefined;
+    if (control?.mode === "none") return NONE_CONTROL;
+    return toLevelsControl(
+      [...VALID_REASONING_EFFORTS].filter(
+        (level) => enabled.includes(level)
+          && (!Array.isArray(declared) || declared.includes(level))
+          && (!nativeLevels || nativeLevels.includes(level))
+          && (!serverLevels || serverLevels.includes(level)),
+      ),
+    );
   }
 
   const provider = canonicalProvider(option.provider);
@@ -591,8 +665,7 @@ export function resolveReasoningControl(
     isAnthropic(provider) ||
     modelName.includes("gemini") ||
     modelName.includes("claude") ||
-    isGlm53(modelName) ||
-    (isMinimax(provider) && modelName === "minimax-m3.1-flash");
+    vendorLevels(provider, modelName).length > 0;
 
   if (isMultiLevelProvider && valid.length > 0) {
     return toLevelsControl(valid);
