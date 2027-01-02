@@ -25,6 +25,8 @@ async def execute_job(job: CronJob) -> tuple[str, str | None]:
     nothing reached the user) or ``error`` (running it again could repeat
     something, or cannot help). The scheduler may retry the middle two.
     """
+    if job.state.missed_on_restart and job.owner.kind != "chat":
+        return "error", "missed partner job requires manual action"
     if job.owner.kind == "partner":
         return await _execute_partner_job(job)
     return await _execute_chat_job(job)
@@ -213,6 +215,16 @@ async def _run_chat_turn(job: CronJob, prompt: str) -> tuple[str, str | None]:
         ):
             return "ok", None
     history = visible_branch(messages, session.get("preferences") or {})
+    if job.state.missed_on_restart:
+        # Use the existing idempotent store path, without a model or tool call.
+        due = job.schedule.at_ms or occurrence or 0
+        when = datetime.fromtimestamp(due / 1000).astimezone().strftime("%Y-%m-%d %H:%M %z")
+        text = (
+            f"错过了原定于 {when} 的提醒。未执行任何操作。"
+            if job.owner.language.lower().startswith("zh")
+            else f"Missed reminder scheduled for {when}. No action was taken."
+        )
+        return await _deliver_chat_reminder(store, job, history, job.message, text, metadata, True)
     context = UnifiedContext(
         session_id=job.owner.session_id,
         user_message=prompt,
@@ -255,6 +267,14 @@ async def _run_chat_turn(job: CronJob, prompt: str) -> tuple[str, str | None]:
         reason = errors[-1] if errors else "turn produced no answer"
         return ("undelivered" if can_rerun else "error"), reason
 
+    return await _deliver_chat_reminder(
+        store, job, history, prompt, final_text, metadata, can_rerun
+    )
+
+
+async def _deliver_chat_reminder(
+    store, job, history, prompt, final_text, metadata, can_rerun
+) -> tuple[str, str | None]:
     try:
         delivery = await store.append_chat_reminder(
             job.owner.session_id,

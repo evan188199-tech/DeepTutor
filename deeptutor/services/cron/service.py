@@ -88,6 +88,7 @@ class CronRunRecord:
 
 @dataclass
 class CronJobState:
+    missed_on_restart: bool = False
     next_run_at_ms: int | None = None
     last_run_at_ms: int | None = None
     # A run status, or for a one-shot "running" / "interrupted".
@@ -415,6 +416,13 @@ class CronService:
                 job.state.last_error = "stopped during the run; not run again"
                 logger.warning("One-shot cron job %s (%s) was interrupted", job.id, job.name)
             else:
+                # A missed action is informational. Never replay a partner turn.
+                if job.owner.kind != "chat":
+                    job.state.next_run_at_ms = None
+                    job.state.last_status = "interrupted"
+                    job.state.last_error = "missed while offline; manual action required"
+                    return asdict(job)
+                job.state.missed_on_restart = True
                 job.state.pending_occurrence_at_ms = (
                     job.state.pending_occurrence_at_ms
                     or job.state.next_run_at_ms

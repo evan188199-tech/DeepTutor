@@ -2898,6 +2898,8 @@ async def test_mastery_teaching_prose_streams_chunk_by_chunk(
     pieces = ["先", "看", "这", "一", "步", "：", "分", "母", "不", "能", "为", "零"]
     client = _ScriptedChatClient([[_llm_chunk(content=piece) for piece in pieces]])
     pipeline = AgenticChatPipeline(language="zh")
+    # Keep the full tutor prompt within budget even without a cached tokenizer.
+    pipeline.llm_config.context_window = 128_000
     pipeline.registry = _Registry()
     monkeypatch.setattr(pipeline, "_compose_enabled_tools", lambda _context: [])
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
@@ -5122,6 +5124,8 @@ async def test_mastery_objection_preserves_option_by_option_explanation(monkeypa
     )
     client = _ScriptedChatClient([[_llm_chunk(content=explanation)]])
     pipeline = AgenticChatPipeline(language="zh")
+    # Keep the full tutor prompt within budget even without a cached tokenizer.
+    pipeline.llm_config.context_window = 128_000
     pipeline.registry = _Registry()
     monkeypatch.setattr(pipeline, "_compose_enabled_tools", lambda _context: ["ask_user"])
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)

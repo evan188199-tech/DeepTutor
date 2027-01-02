@@ -116,6 +116,7 @@ type AnswerState = {
   submitted: boolean;
   images: AnswerImage[];
   restoredVerdict?: QuizVerdict | null;
+  restoredUngraded?: boolean;
   quizAttemptId?: string;
   submissionId?: string;
 };
@@ -231,6 +232,9 @@ function matchAnswer(question: QuizQuestion, answer: AnswerState): boolean | nul
   // Numeric keys also accept other notations ("1.250,50" for "1250.50").
   if (sameAnswerText(userAnswer, correct)) return true;
   const numeric = numericEquivalent(userAnswer, correct);
+  // Reopening an old attempt must not silently overturn its review or
+  // award credit for labels the original grader could not infer.
+  if (numeric.inferredLabels && (answer.restoredUngraded || answer.restoredVerdict)) return null;
   return numeric.unresolvedLabels ? null : numeric.correct;
 }
 
@@ -396,6 +400,7 @@ export default function QuizViewer({
               typed: entry.user_answer || "",
               images: persistedImages,
               restoredVerdict: storedVerdict,
+              restoredUngraded: entry.result === "ungraded",
               quizAttemptId: entry.quiz_attempt_id ?? undefined,
               submitted: true,
             };
@@ -675,7 +680,7 @@ export default function QuizViewer({
     // Reset typed/selected state but keep an attached image so the learner
     // doesn't have to re-upload it when retrying.
     updateAnswer({
-      selected: null, typed: "", submitted: false, restoredVerdict: null,
+      selected: null, typed: "", submitted: false, restoredVerdict: null, restoredUngraded: false,
       quizAttemptId: undefined, submissionId: undefined,
     });
     setJudgments((prev) => {
