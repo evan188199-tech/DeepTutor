@@ -776,6 +776,10 @@ def _fill_in_blank_template() -> QuizTemplate:
     )
 
 
+def _concept_template() -> QuizTemplate:
+    return QuizTemplate(question_id="q_1", topic="t", question_type="concept", difficulty="easy")
+
+
 def test_collect_issues_fill_in_blank_single_blank_passes() -> None:
     payload = {
         "question": "2 + 3 = ____",
@@ -4679,3 +4683,87 @@ def test_optional_blind_answer_check_repairs_then_rechecks(template, question, k
         assert qa.correct_answer == solved
     else:
         assert qa.metadata["issues"] == ["answer_key_unconfirmed"]
+
+
+_ABCD = dict(zip("ABCD", ("4", "5", "6", "7")))
+
+
+def _blind_check(template, question, key, solved, options=None) -> list[str]:
+    """Run the independent solve once against a stored key and return its issues."""
+    pipeline = _make_pipeline()
+    pipeline.runtime_config["verify_answer_keys"] = True
+    item = {"question": question, "correct_answer": key, "explanation": "See above."}
+    if options:
+        item["options"] = options
+    step = LabeledStepResult(label="FINISH", text=json.dumps({"correct_answer": solved}))
+    with patch.object(pipeline, "_run_labeled_step", AsyncMock(return_value=step)):
+        return asyncio.run(
+            pipeline._check_quiz(
+                template,
+                pipeline._normalize_quiz_payload(template, item),
+                _StubStreamBus(),
+                object(),
+            )
+        )
+
+
+@pytest.mark.parametrize(
+    "template,question,key,solved,options",
+    [
+        (_fill_in_blank_template(), "1 + 1 = ____", "2", "2", None),
+        (_fill_in_blank_template(), "1 divided by 2 is ____", "1/2", "0.5", None),
+        (_fill_in_blank_template(), "1 + 1 = ____", "2", "2.0", None),
+        (_fill_in_blank_template(), "2/3 is about ____", "0.67", "0.6667", None),
+        (_fill_in_blank_template(), "The capital of France is ____", "Paris", "paris", None),
+        (_choice_template(), "What is 2 + 3?", "B", "B. 5", _ABCD),
+        (_choice_template(), "What is 2 + 3?", "B", "(B)", _ABCD),
+        (_choice_template(), "What is 2 + 3?", "B", "5", _ABCD),
+        (_multiple_select_template(), "Which are even?", "B,D", "D、B", _ABCD),
+        (_concept_template(), "Two is even.", "true", "yes", None),
+        (_concept_template(), "Two is even.", "true", "True", None),
+    ],
+)
+def test_blind_answer_check_accepts_a_correct_key_written_another_way(
+    template, question, key, solved, options
+) -> None:
+    """The solver's answer is read like the key: same option / true-false
+    normalization, numbers by value, a case-only change in ordinary words.
+
+    A plain-text compare sent each of these to repair, and dropped the
+    question when the forms still differed.
+    """
+    assert _blind_check(template, question, key, solved, options) == []
+
+
+@pytest.mark.parametrize(
+    "template,question,key,solved,options",
+    [
+        (_fill_in_blank_template(), "1 + 1 = ____", "99", "2", None),
+        (_fill_in_blank_template(), "The capital of France is ____", "Paris", "London", None),
+        # Equal only under one reading: the rounding, the decimal mark or the
+        # sign is something the key cannot settle, so it is no confirmation.
+        (
+            _fill_in_blank_template(),
+            "3.4833 rounded to two decimals is ____",
+            "3.4833",
+            "3.48",
+            None,
+        ),
+        (
+            _fill_in_blank_template(),
+            "One thousand two hundred fifty is ____",
+            "1.250",
+            "1250",
+            None,
+        ),
+        (_fill_in_blank_template(), "The change is ____", "-1250", "1250", None),
+        (_choice_template(), "What is 2 + 3?", "B", "C", _ABCD),
+        (_choice_template(), "What is 2 + 3?", "B", "B. 6", _ABCD),
+        (_multiple_select_template(), "Which are even?", "B,D", "B", _ABCD),
+        (_concept_template(), "Two is even.", "true", "no", None),
+    ],
+)
+def test_blind_answer_check_keeps_a_mismatch_or_unsafe_reading_unconfirmed(
+    template, question, key, solved, options
+) -> None:
+    assert _blind_check(template, question, key, solved, options) == ["answer_key_unconfirmed"]

@@ -63,6 +63,7 @@ from deeptutor.core.trace import (
     merge_trace_metadata,
     new_call_id,
 )
+from deeptutor.learning.grading import numeric_equivalent, same_answer_text
 from deeptutor.runtime.agentic import (
     DispatchOutcome,
     LabeledStepResult,
@@ -289,6 +290,24 @@ def _parse_option_keys(raw: object) -> list[str]:
     if any(token not in _CHOICE_KEYS for token in tokens):
         return []
     return [key for key in _CHOICE_KEYS if key in tokens]
+
+
+def _solver_confirms_key(question_type: str, solved: str, key: str) -> bool:
+    """Whether an independent solve supports the stored key.
+
+    ``solved`` has been through ``_normalize_quiz_payload`` like the key, so
+    option letters and true/false spellings already agree. A blank is text:
+    equal numbers count as equal (``0.5`` for ``1/2``) and a case-only change
+    in ordinary words is accepted (``paris`` for ``Paris``). Anything else,
+    including a numeric match under one reading only, stays unconfirmed
+    rather than being waved through.
+    """
+    if question_type == QuestionType.FILL_IN_BLANK.value:
+        if same_answer_text(solved, key):
+            return True
+        verdict = numeric_equivalent(solved, key)
+        return verdict.comparable and verdict.correct and not verdict.ambiguous
+    return solved.upper() == key.upper()
 
 
 _FILL_IN_BLANK_TOKEN = "____"
@@ -1260,13 +1279,15 @@ class QuestionPipeline:
             or reply.get(_DUPLICATE_JSON_KEYS_FIELD)
         ):
             return ["answer_key_unconfirmed"]
-        expected = payload["correct_answer"].strip()
-        actual = answer.strip()
-        if template.question_type == QuestionType.MULTIPLE_SELECT.value:
-            actual = ",".join(_parse_option_keys(actual))
-        if template.question_type != QuestionType.FILL_IN_BLANK.value:
-            actual, expected = actual.upper(), expected.upper()
-        return [] if actual == expected else ["answer_key_unconfirmed"]
+        # Read the solver's answer as generously as the key itself, so a right
+        # answer written another way ("0.5" for "1/2", "B. 5" for "B", "yes"
+        # for "true") does not cost a repair or drop the question.
+        solved = self._normalize_quiz_payload(
+            template, {"correct_answer": answer, "options": payload.get("options")}
+        )["correct_answer"]
+        if _solver_confirms_key(template.question_type, solved, payload["correct_answer"]):
+            return []
+        return ["answer_key_unconfirmed"]
 
     async def _repair_quiz_payload(
         self,
