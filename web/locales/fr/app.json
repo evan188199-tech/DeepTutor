@@ -7662,5 +7662,19 @@
   "bankImport.restoreResults": "Banque de questions avec résultats",
   "bankImport.restoreHint": "Restaurez les réponses, les notes, le statut de résolution et les dates depuis un export DeepTutor. Les notes existantes sont conservées et les révisions replanifiées.",
   "Insert result {{result}}": "Insérer le résultat {{result}}",
-  "Copy result {{result}}": "Copier le résultat {{result}}"
+  "Copy result {{result}}": "Copier le résultat {{result}}",
+  "Search annotations…": "Rechercher des annotations…",
+  "No matching annotations": "Aucune annotation correspondante",
+  "Try a different word, or clear the search.": "Essayez un autre mot ou effacez la recherche.",
+  "Download annotated PDF": "Télécharger le PDF annoté",
+  "Download as Markdown": "Télécharger en Markdown",
+  "Annotated original when available, otherwise the marks": "L'original annoté si disponible, sinon les annotations",
+  "Change colour": "Changer la couleur",
+  "Document order": "Ordre du document",
+  "Select annotations": "Sélectionner des annotations",
+  "Filter by colour": "Filtrer par couleur",
+  "All colours": "Toutes les couleurs",
+  "Could not copy to the clipboard.": "Impossible de copier dans le presse-papiers.",
+  "Some annotations could not be removed.": "Certaines annotations n'ont pas pu être supprimées.",
+  "This annotation was removed. Copy your draft before closing.": "Cette annotation a été supprimée. Copiez votre brouillon avant de fermer."
 }
