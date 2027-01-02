@@ -18,6 +18,7 @@ import threading
 from typing import Any
 
 from deeptutor.partners.helpers import safe_filename
+from deeptutor.services.partners.turn_failure import present_saved_failure, saved_failure
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +45,25 @@ def conversation_scope(channel: str, chat_type: str) -> str:
     """Whether a conversation is a ``group`` chat, a ``direct`` one, or unknown."""
     return _CONVERSATION_SCOPES.get(channel.strip().lower(), {}).get(
         str(chat_type or "").strip().lower(), ""
+    )
+
+
+def _is_message_record(record: Any) -> bool:
+    if not isinstance(record, dict) or not record.get("role"):
+        return False
+    if record.get("content"):
+        return True
+    attachments = record.get("attachments")
+    return (
+        isinstance(record.get("content"), str)
+        and isinstance(attachments, list)
+        and any(
+            isinstance(item, dict)
+            and item.get("type") == "image"
+            and isinstance(item.get("filename"), str)
+            and bool(item["filename"])
+            for item in attachments
+        )
     )
 
 
@@ -142,6 +162,7 @@ class PartnerSessionStore:
         """Copy *source_key*'s full history into *new_key* and archive the source.
 
         Returns the new session's summary, or ``None`` if the source is empty.
+        Raises ``FileExistsError`` if the destination already exists.
         The new key keeps the conversation going with the same context while the
         original is preserved (archived) and still resumable.
         """
@@ -150,7 +171,7 @@ class PartnerSessionStore:
             return None
         dest = self._path(new_key)
         with self._write_lock:
-            with open(dest, "a", encoding="utf-8") as f:
+            with open(dest, "x", encoding="utf-8") as f:
                 for record in records:
                     f.write(json.dumps(record, ensure_ascii=False) + "\n")
         self.set_archived(source_key, True)
@@ -259,7 +280,8 @@ class PartnerSessionStore:
                         data = json.loads(line)
                     except json.JSONDecodeError:
                         continue
-                    if isinstance(data, dict) and data.get("role") and data.get("content"):
+                    if _is_message_record(data):
+                        present_saved_failure(data)
                         records.append(data)
         except OSError:
             logger.exception("Failed to read partner session %s", session_key)
@@ -273,7 +295,7 @@ class PartnerSessionStore:
         max_chars: int = _HISTORY_MAX_CHARS,
     ) -> list[dict[str, str]]:
         """Return trailing history in OpenAI message format, budget-capped."""
-        records = self._read_records(session_key)
+        records = [record for record in self._read_records(session_key) if record.get("content")]
         window = [
             {"role": str(r["role"]), "content": str(r["content"])}
             for r in records[-max_messages:]
@@ -324,11 +346,7 @@ class PartnerSessionStore:
                             record = json.loads(line)
                         except json.JSONDecodeError:
                             continue
-                        if (
-                            not isinstance(record, dict)
-                            or not record.get("role")
-                            or not record.get("content")
-                        ):
+                        if not _is_message_record(record):
                             continue
                         if cursor is None or total < cursor:
                             window.append(record)
@@ -338,6 +356,8 @@ class PartnerSessionStore:
         end = total if cursor is None else min(cursor, total)
         start = max(0, end - capped_limit)
         page = list(window)
+        for record in page:
+            present_saved_failure(record)
         redact_private_message_metadata(page)
         return {
             "messages": page,
@@ -412,6 +432,7 @@ class PartnerSessionStore:
             "message_count": len(records),
             "updated_at": datetime.fromtimestamp(path.stat().st_mtime).isoformat(),
             "last_message": str(last.get("content", ""))[:200],
+            **({"last_failure": failure} if (failure := saved_failure(last)) else {}),
             "archived": archived,
             **self._origin(records),
         }

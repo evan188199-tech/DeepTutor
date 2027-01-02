@@ -4,6 +4,7 @@ import asyncio
 from pathlib import Path
 import threading
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -105,6 +106,93 @@ def test_action_succeeds_when_activity_store_fails(material, monkeypatch):
     )
     assert response.status_code == 200
     assert response.json()["payload"]["body"] == "ok"
+
+
+def test_quiz_response_hides_answer_key_but_server_can_still_grade(
+    material, monkeypatch, sqlite_store
+):
+    monkeypatch.setattr("deeptutor.services.session.get_sqlite_session_store", lambda: sqlite_store)
+    question = {
+        "prompt": "Which phrase appears in the passage?",
+        "choices": ["invented phrase", "verified phrase"],
+        "correct_choice_index": 1,
+        "explanation": "The correct answer is verified phrase.",
+        "evidence": "verified phrase",
+        "can_answer": False,
+    }
+    extension = _extension(
+        lambda *_: ReadingExtensionResult(type="quiz", payload={"questions": [question]}),
+        result_types=("quiz",),
+    )
+    with _client(monkeypatch, extension) as client:
+        response = client.post(
+            f"/api/reading/materials/{material.material_id}/extensions/sample/actions/open",
+            json={"locator": 1},
+        )
+        assert response.status_code == 200, response.text
+        public_question = response.json()["payload"]["questions"][0]
+        assert public_question == {
+            "id": public_question["id"],
+            "prompt": question["prompt"],
+            "choices": question["choices"],
+            "can_answer": True,
+        }
+        pending = asyncio.run(sqlite_store.get_reading_quiz_pending(material.material_id, 1))
+        assert pending[public_question["id"]]["correct_choice_index"] == 1
+        assert asyncio.run(sqlite_store.list_notebook_entries())["total"] == 0
+
+        for selected_index, is_correct in [(0, False), (1, True)]:
+            graded = client.post(
+                f"/api/reading/materials/{material.material_id}/extensions/quiz/answers",
+                json={
+                    "locator": 1,
+                    "answers": [
+                        {"question_id": public_question["id"], "selected_index": selected_index}
+                    ],
+                },
+            )
+            assert graded.status_code == 200, graded.text
+            assert graded.json()["answers"] == [
+                {
+                    "question_id": public_question["id"],
+                    "is_correct": is_correct,
+                    "result": "correct" if is_correct else "incorrect",
+                }
+            ]
+
+
+@pytest.mark.parametrize("answer_key", [None, -1, 2, True, "1"])
+def test_quiz_without_valid_key_stays_display_only(material, monkeypatch, sqlite_store, answer_key):
+    monkeypatch.setattr("deeptutor.services.session.get_sqlite_session_store", lambda: sqlite_store)
+    question = {
+        "prompt": "A display-only question",
+        "choices": ["First", "Second"],
+        "can_answer": True,
+    }
+    if answer_key is not None:
+        question["correct_choice_index"] = answer_key
+    extension = _extension(
+        lambda *_: ReadingExtensionResult(type="quiz", payload={"questions": [question]}),
+        result_types=("quiz",),
+    )
+    with _client(monkeypatch, extension) as client:
+        response = client.post(
+            f"/api/reading/materials/{material.material_id}/extensions/sample/actions/open",
+            json={"locator": 1},
+        )
+        assert response.status_code == 200, response.text
+        public_question = response.json()["payload"]["questions"][0]
+        assert public_question["can_answer"] is False
+        assert "correct_choice_index" not in public_question
+        forced_submission = client.post(
+            f"/api/reading/materials/{material.material_id}/extensions/quiz/answers",
+            json={
+                "locator": 1,
+                "answers": [{"question_id": public_question["id"], "selected_index": 0}],
+            },
+        )
+        assert forced_submission.status_code == 409
+    assert asyncio.run(sqlite_store.list_notebook_entries())["total"] == 0
 
 
 def test_source_anchor_is_loaded_from_server_position(material, monkeypatch):
@@ -284,19 +372,27 @@ def test_async_reading_action_runs_on_its_event_loop(material, monkeypatch, use_
 @pytest.mark.parametrize("sync_wrapper", [False, True])
 def test_async_reading_action_can_be_retried_after_timeout(material, monkeypatch, sync_wrapper):
     calls = 0
+    timer = asyncio.Timeout(None)
 
     async def run(*_args):
         nonlocal calls
         calls += 1
         if calls == 1:
+            # Expire the real timeout only after the sync wrapper (if any)
+            # has returned the coroutine. A 10 ms deadline can fire earlier
+            # than the first worker handoff on a coarse Windows timer.
+            timer.reschedule(asyncio.get_running_loop().time())
             await asyncio.sleep(1)
         return ReadingExtensionResult(type="card")
 
     handler = (lambda *args: run(*args)) if sync_wrapper else run
-    monkeypatch.setattr(reading_extensions, "ACTION_TIMEOUT_S", 0.01)
     client = _client(monkeypatch, _extension(handler))
     url = f"/api/reading/materials/{material.material_id}/extensions/sample/actions/open"
-    assert client.post(url, json={"locator": 1}).status_code == 503
+    with patch.object(reading_extensions, "asyncio", wraps=asyncio) as router_asyncio:
+        router_asyncio.timeout.return_value = timer
+        assert client.post(url, json={"locator": 1}).status_code == 503
+        router_asyncio.timeout.assert_called_once_with(reading_extensions.ACTION_TIMEOUT_S)
+        assert timer.expired()
     assert client.post(url, json={"locator": 1}).status_code == 200
     assert calls == 2
 

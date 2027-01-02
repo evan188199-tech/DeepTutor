@@ -17,6 +17,8 @@ import shutil
 from typing import Any, Protocol
 import uuid
 
+from deeptutor.utils.process import no_window_kwargs
+
 _MAX_FRAME = 48 * 1024 * 1024
 _MAX_RUNS = 128
 _IDLE_WORKER_SECONDS = 30.0
@@ -76,6 +78,7 @@ class EngineClient:
                     for key in ("PATH", "SYSTEMROOT", "SystemRoot", "WINDIR")
                     if key in os.environ
                 },
+                **no_window_kwargs(),
             )
             self._reader = asyncio.create_task(
                 self._read(self._process), name="ts-chat-engine-reader"
@@ -231,6 +234,12 @@ class EngineClient:
                 if frame.get("kind") == "complete":
                     return frame["state"]
                 if frame.get("kind") == "failed":
+                    if frame.get("operationPaused"):
+                        from deeptutor.services.llm.exceptions import LLMOperationPaused
+
+                        raise LLMOperationPaused(
+                            "native provider operation is uncertain and retrieval is unsupported"
+                        )
                     raise EngineUnavailableError(str(frame.get("message") or "Native turn failed"))
                 if frame.get("kind") != "call":
                     raise EngineUnavailableError("Unknown native engine frame")
@@ -238,6 +247,8 @@ class EngineClient:
                 operations.add(task)
                 task.add_done_callback(operations.discard)
         except Exception as exc:
+            if getattr(exc, "retryable", None) is False:
+                raise
             # A failed native turn may already have visible text or committed
             # tool effects. Never let a partner backup model replay that turn.
             from deeptutor.services.llm.exceptions import LLMProviderTransportError

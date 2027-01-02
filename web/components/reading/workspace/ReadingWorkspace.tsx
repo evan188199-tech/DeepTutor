@@ -182,15 +182,30 @@ export function ReadingWorkspacePage() {
   } | null>(null);
   const prefillInputRef = useRef<((text: string) => void) | null>(null);
   const [isDesktopWide, setIsDesktopWide] = useState(false);
+  // Where each panel stops being a sheet over the document and takes its own
+  // column. Two thresholds, because the two panels dock at different widths:
+  // the navigator at `lg`, the companion at `xl` — the same two screens the
+  // grid's `lg:`/`xl:` classes use. The layout hook needs them as state rather
+  // than as CSS, since it reserves columns in pixels and must not do that while
+  // the panel it would size is still an overlay.
+  const [isDocked, setIsDocked] = useState(false);
   // The bar's place for the open document's title row (see ReaderPane).
   const [docSlot, setDocSlot] = useState<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    const mql = window.matchMedia("(min-width: 1280px)");
-    const update = () => setIsDesktopWide(mql.matches);
+    const docked = window.matchMedia("(min-width: 1024px)");
+    const wide = window.matchMedia("(min-width: 1280px)");
+    const update = () => {
+      setIsDocked(docked.matches);
+      setIsDesktopWide(wide.matches);
+    };
     update();
-    mql.addEventListener("change", update);
-    return () => mql.removeEventListener("change", update);
+    docked.addEventListener("change", update);
+    wide.addEventListener("change", update);
+    return () => {
+      docked.removeEventListener("change", update);
+      wide.removeEventListener("change", update);
+    };
   }, []);
   const [showSessions, setShowSessions] = useState(false);
   const [showLinker, setShowLinker] = useState(false);
@@ -238,9 +253,11 @@ export function ReadingWorkspacePage() {
     setNavigatorOpen,
   } = useReadingLearningMode(workspaceId);
   const { gridRef, ...panels } = useReadingPanelLayout({
-    enabled: isDesktopWide,
+    // The navigator owns a column from `lg`; the companion only from `xl`.
+    enabled: isDocked,
     navigatorOpen: preferredNavigatorOpen,
     companionOpen,
+    companionDocked: isDesktopWide,
   });
   const { navigatorOpen, exitFocus } = panels;
   const companionDocked = isDesktopWide && companionOpen;
@@ -252,7 +269,29 @@ export function ReadingWorkspacePage() {
     [exitFocus, setPreferredCompanionOpen],
   );
 
-  const [documentJump, setDocumentJump] = useState<JumpRequest | null>(null);
+  const readerSessionId = sessionIdParam ?? state.sessionId ?? null;
+  const readerMaterialId = material?.material_id;
+  const activeDocumentId = activeTab?.material.material_id;
+  const documentJumpNonce = useRef(0);
+  const [documentJump, setDocumentJump] = useState<(JumpRequest & {
+    materialId: string;
+    activeDocumentId: string | undefined;
+    sessionId: string | null;
+  }) | null>(null);
+  const jumpToDocument = useCallback((locator: number, quote?: string) => {
+    if (!readerMaterialId) return;
+    setDocumentJump({
+      locator, quote, nonce: ++documentJumpNonce.current,
+      materialId: readerMaterialId, activeDocumentId, sessionId: readerSessionId,
+    });
+  }, [readerMaterialId, activeDocumentId, readerSessionId]);
+  if (documentJump && (
+    documentJump.materialId !== readerMaterialId ||
+    documentJump.activeDocumentId !== activeDocumentId ||
+    documentJump.sessionId !== readerSessionId
+  )) {
+    setDocumentJump(null);
+  }
   const [pageHeadings, setPageHeadings] = useState<ReaderHeading[]>([]);
   const [activeHeadingId, setActiveHeadingId] = useState<string | null>(null);
   const [headingJump, setHeadingJump] = useState<{
@@ -381,7 +420,9 @@ export function ReadingWorkspacePage() {
     return (
       <div className="flex h-full flex-col items-center justify-center bg-[var(--background)] px-6 text-center dark:bg-[var(--background)]">
         <CircleAlert size={25} className="text-[var(--primary)]" />
-        <p className="mt-3 text-[13px] font-medium">{error}</p>
+        <p className="mt-3 text-[13px] font-medium">
+          {t("This collection could not be opened.")}
+        </p>
         <Link
           href={scopedUrl(READING_HOME)}
           className="mt-5 rounded-xl bg-[var(--primary)] px-4 py-2 text-[11px] font-semibold text-[var(--primary-foreground)]"
@@ -424,12 +465,13 @@ export function ReadingWorkspacePage() {
       onStart={() => toggleCompanion(true)}
     >
     <WorkspaceMenuContext.Provider value={menuHost}>
-    <main
+    <div
       ref={mainRef}
       data-learning={learning ? "true" : undefined}
       data-reading-workspace=""
       className="reading-v2 dt-reading-desk flex h-full min-h-0 flex-col overflow-hidden bg-[var(--background)] text-[var(--foreground)] dark:bg-[var(--background)] dark:text-[var(--foreground)]"
     >
+      <h1 className="sr-only">{workspace.title || t("Reading")}</h1>
 
       {/* One desk: the bar sits over the document columns only, and a docked
           companion runs the full height beside them as a sheet of its own. */}
@@ -512,13 +554,7 @@ export function ReadingWorkspacePage() {
           activeLocator={activeLocator}
           bookmarks={bookmarks}
           onRemoveBookmark={(bookmarkId) => void removeBookmark(bookmarkId)}
-          onOpenAnnotation={(locator, quote) =>
-            setDocumentJump((current) => ({
-              locator,
-              quote,
-              nonce: (current?.nonce ?? 0) + 1,
-            }))
-          }
+          onOpenAnnotation={jumpToDocument}
           annotationCount={annotations.length}
           unitCount={material?.unit_count ?? 0}
           open={navigatorOpen}
@@ -526,11 +562,7 @@ export function ReadingWorkspacePage() {
           onNavigate={(locator, quote) => {
             setActiveLocator(locator);
             reportViewport({ locator });
-            setDocumentJump((current) => ({
-              locator,
-              quote,
-              nonce: (current?.nonce ?? 0) + 1,
-            }));
+            jumpToDocument(locator, quote);
             if (quote) {
               setSelection({ quote, locator });
               setReadingViewport({ locator, selection: quote });
@@ -581,7 +613,7 @@ export function ReadingWorkspacePage() {
           ) : (
             <div className="h-full [&>div]:border-r-0">
               <ReaderPane
-                sessionId={state.sessionId ?? sessionIdParam}
+                sessionId={readerSessionId}
                 externalJump={documentJump}
                 onHeadingsChange={setPageHeadings}
                 onActiveHeadingChange={setActiveHeadingId}
@@ -743,7 +775,7 @@ export function ReadingWorkspacePage() {
           onClose={() => setOrganizedNotes(null)}
         />
       )}
-    </main>
+    </div>
     </WorkspaceMenuContext.Provider>
     </ReadingActionsProvider>
   );

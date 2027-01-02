@@ -24,6 +24,7 @@ const loading = () => (
 );
 const General = dynamic(() => import("./SettingsOverview"), { loading });
 const Usage = dynamic(() => import("@/features/settings/sections/UsageSettingsSection"), { loading });
+const LearningProgress = dynamic(() => import("@/features/settings/sections/LearningProgressSettingsSection"), { loading });
 const DataMigration = dynamic(() => import("@/features/settings/sections/DataMigrationSettingsSection"), { loading });
 const Status = dynamic(() => import("./SettingsRuntimePage"), { loading });
 const Appearance = dynamic(
@@ -70,9 +71,8 @@ const Guardian = dynamic(
     loading,
   },
 );
-const Connections = dynamic(
-  () =>
-    import("@/features/settings/sections/models/ConnectionsSettingsSection"),
+const QuickSetup = dynamic(
+  () => import("@/features/settings/sections/models/QuickSetupSettingsSection"),
   { loading },
 );
 const Llm = dynamic(
@@ -81,8 +81,8 @@ const Llm = dynamic(
     loading,
   },
 );
-const Task = dynamic(
-  () => import("@/features/settings/sections/models/TaskModelsSettingsSection"),
+const ModelConfig = dynamic(
+  () => import("@/features/settings/sections/models/ModelConfigSettingsSection"),
   { loading },
 );
 const Embedding = dynamic(
@@ -123,15 +123,15 @@ const VideoLearning = dynamic(
   () => import("@/features/settings/sections/VideoLearningSettingsSection"),
   { loading },
 );
+const Mastery = dynamic(
+  () => import("@/features/settings/sections/MasterySettingsSection"),
+  { loading },
+);
 const Tools = dynamic(
   () => import("@/features/settings/sections/ToolsSettingsSection"),
   {
     loading,
   },
-);
-const Capabilities = dynamic(
-  () => import("@/features/settings/sections/CapabilitiesSettingsSection"),
-  { loading },
 );
 const Starters = dynamic(
   () => import("@/features/settings/sections/StartersSettingsSection"),
@@ -182,11 +182,12 @@ const PAGES: Record<string, React.ComponentType> = {
   knowledge: Knowledge,
   memory: Memory,
   about: About,
+  progress: LearningProgress,
   "learner-profile": Learner,
   guardian: Guardian,
-  connections: Connections,
+  "quick-setup": QuickSetup,
   llm: Llm,
-  "task-models": Task,
+  "model-config": ModelConfig,
   embedding: Embedding,
   search: Search,
   tts: Tts,
@@ -194,8 +195,8 @@ const PAGES: Record<string, React.ComponentType> = {
   imagegen: Image,
   videogen: Video,
   "video-learning": VideoLearning,
+  mastery: Mastery,
   tools: Tools,
-  capabilities: Capabilities,
   starters: Starters,
   attachments: Attachments,
 };
@@ -205,6 +206,7 @@ const AGENTS = {
   "agent-grok": "grok",
   "agent-antigravity": "antigravity",
   "agent-kimi": "kimi",
+  "agent-mcode": "mcode",
   "agent-opencode": "opencode",
   "agent-mimo": "mimo",
   "agent-hermes": "hermes",
@@ -214,7 +216,7 @@ const AGENTS = {
 } as const;
 
 export default function SettingsPageContent({ section }: { section: string }) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const router = useRouter();
   const access = useSettingsAccess();
   const { settingsLoading, saving, applying } = useSettings();
@@ -224,7 +226,6 @@ export default function SettingsPageContent({ section }: { section: string }) {
   const family = settingsPageFamily(key).flatMap((member) =>
     pages.filter((item) => item.key === member),
   );
-  const zh = i18n.language?.toLowerCase().startsWith("zh");
   useEffect(() => {
     if (key !== section)
       router.replace(settingsAnchorHref(key) + window.location.search, {
@@ -261,7 +262,7 @@ export default function SettingsPageContent({ section }: { section: string }) {
               aria-current={item.key === key ? "page" : undefined}
               className={`rounded-lg px-3 py-2 text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] ${item.key === key ? "bg-[var(--accent)] font-medium" : "text-[var(--muted-foreground)] hover:bg-[var(--accent)]/50"}`}
             >
-              {zh ? item.label.zh : t(item.label.en)}
+              {t(item.label)}
             </Link>
           ))}
         </nav>

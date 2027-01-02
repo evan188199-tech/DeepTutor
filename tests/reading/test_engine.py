@@ -30,12 +30,14 @@ from deeptutor.reading import (
     verify_quote,
 )
 from deeptutor.reading.extract import (
+    SECTION_HARD_CHARS,
     SECTION_TARGET_CHARS,
     extract_material,
     first_line_label,
     split_into_sections,
+    split_markdown_by_headings,
 )
-from deeptutor.reading.models import parse_text_selectors
+from deeptutor.reading.models import MAX_TEXT_SELECTOR_CHARS, parse_text_selectors
 from deeptutor.reading.search import normalise, search_units, terms_of
 from deeptutor.utils.document_images import MAX_INLINE_IMAGE_EDGE
 from tests.docx_math_fixture import (
@@ -359,6 +361,51 @@ def test_pptx_slides_become_units_when_the_extractor_marks_them(tmp_path: Path) 
     assert "First slide body" in extraction.units[0]
 
 
+@pytest.mark.parametrize("raw_xml", [False, True], ids=["python-pptx", "raw-xml"])
+@pytest.mark.parametrize(
+    "contents",
+    [
+        ("Introduction", "", "Conclusion"),
+        ("", "Introduction\n--- Slide 9 ---\nBody", "", "", "Conclusion", ""),
+    ],
+    ids=["middle-blank", "edge-blanks-and-literal-separator"],
+)
+def test_pptx_text_fallback_preserves_reading_locators(
+    tmp_path: Path, monkeypatch, raw_xml: bool, contents: tuple[str, ...]
+) -> None:
+    pytest.importorskip("pptx")
+    from pptx import Presentation
+    from pptx.util import Inches
+
+    from deeptutor.reading import extract
+    from deeptutor.utils import document_extractor
+
+    def fail_rich(*args, **kwargs):
+        raise RuntimeError("force the PowerPoint text fallback")
+
+    monkeypatch.setattr(extract, "extract_pptx_rich", fail_rich)
+    monkeypatch.setattr(document_extractor, "extract_pptx_rich", fail_rich)
+    if raw_xml:
+        monkeypatch.setattr(document_extractor, "PptxPresentation", None)
+
+    deck = Presentation()
+    for text in contents:
+        slide = deck.slides.add_slide(deck.slide_layouts[6])
+        if text:
+            slide.shapes.add_textbox(Inches(1), Inches(1), Inches(5), Inches(1)).text = text
+    path = tmp_path / "fallback.pptx"
+    deck.save(path)
+
+    store = ReadingStore(tmp_path / "materials")
+    manifest = store.ingest(path)
+    assert manifest.unit == "slide"
+    assert tuple(text for _, text in store.iter_units(manifest.material_id)) == contents
+    locator = contents.index("Conclusion") + 1
+    citation = verify_quote(store, manifest.material_id, 1, "Conclusion")
+    assert citation.verified
+    assert citation.found_locator == locator
+
+
 def _large_noise_jpeg(size: tuple[int, int] = (2000, 1200)) -> bytes:
     """A noisy JPEG past the inline long-edge bound, well inside byte budgets."""
     import random
@@ -419,6 +466,67 @@ def test_empty_and_unreadable_sources_raise_reading_error(tmp_path: Path) -> Non
         extract_material(blank)
 
 
+def _fence_lines(unit: str) -> int:
+    return sum(1 for line in unit.splitlines() if line.lstrip().startswith("```"))
+
+
+def test_markdown_sections_never_cut_a_fenced_block_at_a_blank_line() -> None:
+    prose = "Attention weights come from queries and keys. " * 50
+    code = "\n\n".join(f"def step_{i}(x):\n    return x + {i}" for i in range(30))
+    markdown = (
+        "# Intro\n\nHello.\n\n## Example\n\n"
+        f"{prose}\n\n```python\n{code}\n```\n\nAfter the code.\n\n## End\n\nBye."
+    )
+
+    units, _ = split_markdown_by_headings(markdown)
+
+    code_units = [unit for unit in units if "def step_" in unit]
+    assert len(code_units) == 1
+    assert code + "\n```" in code_units[0]
+    assert all(_fence_lines(unit) % 2 == 0 for unit in units)
+    assert any(unit.startswith("After the code.") for unit in units)
+
+
+def test_markdown_sections_reopen_an_oversized_fence_in_every_piece() -> None:
+    code = "\n".join(f"    value_{i} = compute({i})  # step" for i in range(200))
+    markdown = f"# A\n\nIntro.\n\n## B\n\n~~~~python\n{code}\n~~~~\n\nTail prose.\n\n## C\n\nEnd."
+
+    units, _ = split_markdown_by_headings(markdown)
+
+    code_units = [unit for unit in units if "compute(" in unit]
+    assert len(code_units) > 1
+    for unit in code_units:
+        body = unit.removeprefix("## B\n\n")
+        assert body.startswith("~~~~python\n") and body.endswith("\n~~~~")
+        assert len(body) <= SECTION_HARD_CHARS
+    pieces = [
+        unit.removeprefix("## B\n\n")[len("~~~~python\n") : -len("\n~~~~")] for unit in code_units
+    ]
+    assert "\n".join(pieces) == code
+
+
+def test_markdown_splits_minified_code_within_the_unit_budget() -> None:
+    code = "x" * (2 * SECTION_HARD_CHARS + 1)
+    markdown = f"Intro\n\n```js\n{code}\n```\n\nAfter."
+    units, _ = split_markdown_by_headings(markdown)
+    assert all(len(unit) <= SECTION_HARD_CHARS for unit in units)
+    assert all(_fence_lines(unit) in (0, 2) for unit in units)
+    assert (
+        "".join(unit.split("```js\n")[1].split("\n```")[0] for unit in units if "```js" in unit)
+        == code
+    )
+    assert units[-1].endswith("After.")
+
+
+def test_fence_lines_do_not_join_plain_text_or_an_unclosed_fence() -> None:
+    paragraphs = "\n\n".join(["Plain prose after a stray fence line. " * 20] * 6)
+    text = f"```\n{paragraphs}"
+
+    # Plain text and a fence that never closes keep their paragraph cuts.
+    assert len(split_into_sections(text + "\n```")) > 1
+    assert split_into_sections(text, markdown=True) == split_into_sections(text)
+
+
 def test_a_single_enormous_line_is_still_split(tmp_path: Path) -> None:
     path = tmp_path / "minified.txt"
     path.write_text("x" * (SECTION_TARGET_CHARS * 4), encoding="utf-8")
@@ -433,6 +541,11 @@ def test_first_line_label_prefers_a_markdown_heading() -> None:
     assert first_line_label("## Attention\n\nbody text") == "Attention"
     assert first_line_label("plain first line\nsecond") == "plain first line"
     assert first_line_label("\n\n") == ""
+
+
+def test_first_line_label_keeps_a_trailing_hash_in_the_title() -> None:
+    assert first_line_label("# Intro to C#\nbody") == "Intro to C#"
+    assert first_line_label("## Closed heading ##\nbody") == "Closed heading"
 
 
 # ---------------------------------------------------------------------------
@@ -883,6 +996,120 @@ def test_quote_and_position_selectors_must_identify_the_same_text(
         )
 
 
+def _markdown_store(store: ReadingStore, unit: str) -> str:
+    store.ingest_units(
+        "abcdef0123456789",
+        filename="notes.md",
+        units=[unit],
+        content_format="web_markdown",
+    )
+    return "abcdef0123456789"
+
+
+def test_markdown_positions_are_measured_against_the_rendered_text(
+    store: ReadingStore,
+) -> None:
+    material_id = _markdown_store(
+        store, "A **bold** claim and $x^2$ growth, then a plain tail word."
+    )
+    # What the browser shows, and what rangeToSelector measures against.
+    rendered = "A bold claim and x² growth, then a plain tail word."
+    start = rendered.index("plain tail")
+
+    saved = store.save_annotation(
+        material_id,
+        Annotation(
+            annotation_id="",
+            locator=1,
+            selectors=(
+                TextQuoteSelector(
+                    exact="plain tail",
+                    prefix="then a ",
+                    suffix=" word",
+                ),
+                TextPositionSelector(start=start, end=start + len("plain tail")),
+            ),
+        ),
+    )
+
+    assert saved.quote == "plain tail"
+    assert [selector.to_dict() for selector in store.annotations(material_id)[0].selectors] == [
+        {
+            "type": "TextQuoteSelector",
+            "exact": "plain tail",
+            "prefix": "then a ",
+            "suffix": " word",
+        },
+        {"type": "TextPositionSelector", "start": start, "end": start + len("plain tail")},
+    ]
+
+
+def test_markdown_quote_crossing_inline_formatting_is_stored_verbatim(
+    store: ReadingStore,
+) -> None:
+    # "Some bold text" is the rendered wording of "Some **bold** text" — it
+    # cannot occur in the raw unit, yet it is exactly what the reader selected.
+    material_id = _markdown_store(store, "Some **bold** text follows.")
+
+    saved = store.save_annotation(
+        material_id,
+        Annotation(
+            annotation_id="",
+            locator=1,
+            selectors=(
+                TextQuoteSelector(exact="Some bold text", suffix=" follows"),
+                TextPositionSelector(start=0, end=len("Some bold text")),
+            ),
+        ),
+    )
+
+    assert saved.quote == "Some bold text"
+    stored_quote = next(
+        selector
+        for selector in store.annotations(material_id)[0].selectors
+        if isinstance(selector, TextQuoteSelector)
+    )
+    assert stored_quote.exact == "Some bold text"
+
+
+def test_markdown_position_selector_without_quote_keeps_the_client_quote(
+    store: ReadingStore,
+) -> None:
+    material_id = _markdown_store(
+        store, "A **bold** claim and $x^2$ growth, then a plain tail word."
+    )
+    rendered = "A bold claim and x² growth, then a plain tail word."
+    start = rendered.index("plain tail")
+
+    saved = store.save_annotation(
+        material_id,
+        Annotation(
+            annotation_id="",
+            locator=1,
+            quote="plain tail",
+            selectors=(TextPositionSelector(start=start, end=start + len("plain tail")),),
+        ),
+    )
+
+    assert saved.quote == "plain tail"
+
+
+def test_markdown_position_selector_span_ceiling_still_applies(
+    store: ReadingStore,
+) -> None:
+    material_id = _markdown_store(store, "A plain unit of markdown text.")
+
+    with pytest.raises(ReadingError, match="too long"):
+        store.save_annotation(
+            material_id,
+            Annotation(
+                annotation_id="",
+                locator=1,
+                selectors=(TextPositionSelector(start=0, end=MAX_TEXT_SELECTOR_CHARS + 1),),
+            ),
+        )
+
+
 def test_saving_the_same_id_updates_in_place_and_keeps_created_at(
     store: ReadingStore, pdf_path: Path
 ) -> None:
@@ -963,6 +1190,28 @@ def test_search_tolerates_line_wrapped_quotes() -> None:
     assert result.hits[0].locator == 1
 
 
+@pytest.mark.parametrize(
+    ("passage", "query"),
+    [
+        # Wrapped mid-phrase in the document.
+        ("the powerhouse of the\ncell", "the powerhouse of the cell"),
+        # Quoted with curly quotes the document does not have.
+        ("the powerhouse of the cell", "“the powerhouse of the cell”"),
+        ("细胞的能量\n工厂，是线粒体", "细胞的能量 工厂是线粒体"),
+    ],
+)
+def test_a_tolerant_match_shows_the_passage_it_matched(passage: str, query: str) -> None:
+    # The query's first word also opens the page, far from the passage.
+    intro = "  The cell — “İ” — is the unit of life; 细胞很小。\n\n" + "Plants store starch. " * 30
+    text = f"{intro}{passage} and more follows. " + "Later chapters return to it. " * 30
+
+    result = search_units([(12, text)], query)
+
+    assert result.mode == "normalised"
+    assert result.hits[0].offset == text.index(passage)
+    assert " ".join(passage.split()) in result.hits[0].snippet
+
+
 def test_term_ranking_is_the_fallback_and_prefers_more_matches() -> None:
     units = [
         (1, "positional encoding only"),
@@ -989,6 +1238,44 @@ def test_cjk_queries_are_bigram_expanded_so_they_match_partially() -> None:
     result = search_units(units, "注意力机制的推导")
 
     assert result.hits[0].locator == 1
+
+
+@pytest.mark.parametrize(
+    ("query", "terms"),
+    [
+        ("ChatGPT如何训练", ("chatgpt", "t如", "如何", "何训", "训练")),
+        ("GPT4模型", ("gpt4", "4模", "模型")),
+        ("用Python和Java", ("python", "java", "用p", "n和", "和j")),
+        ("Python入門", ("python", "n入", "入門")),
+        # Digits are not words: "第3章" and "第12章" are labels, matched in pairs.
+        ("第3章", ("第3", "3章")),
+        ("第12章", ("第1", "12", "2章")),
+        # A lone letter is too short to be a term of its own.
+        ("维生素C缺乏", ("维生", "生素", "素c", "c缺", "缺乏")),
+    ],
+)
+def test_words_written_next_to_cjk_stay_whole(query: str, terms: tuple[str, ...]) -> None:
+    assert terms_of(query) == terms
+
+
+def test_a_short_word_ranks_the_page_that_has_it_next_to_the_same_character() -> None:
+    # "ph" alone is also inside "photograph"; "h值" tells the pages apart.
+    units = [(1, "a photograph of the lab"), (5, "溶液的pH值为7")]
+
+    result = search_units(units, "pH值是多少")
+
+    assert [hit.locator for hit in result.hits] == [5, 1]
+
+
+def test_a_mixed_query_does_not_rank_unrelated_latin_text_first() -> None:
+    units = [
+        (1, "The chapter that might catch the path at the top, what a match."),
+        (2, "训练模型需要大量数据，并且要反复验证。"),
+    ]
+
+    result = search_units(units, "ChatGPT如何训练模型")
+
+    assert [hit.locator for hit in result.hits] == [2]
 
 
 def test_normalise_softens_quotes_and_whitespace() -> None:
@@ -1289,3 +1576,61 @@ def test_state_written_before_the_split_is_still_read(store: ReadingStore, pdf_p
 
     notes = sorted(row.note for row in store.annotations(manifest.material_id))
     assert notes == ["written after the split", "written by the old reader"]
+
+
+@pytest.mark.parametrize("with_selector", [False, True])
+def test_markdown_annotations_reject_fabricated_quotes(
+    store: ReadingStore, with_selector: bool
+) -> None:
+    material_id = _markdown_store(store, "Some **bold** text follows.")
+    selectors = (TextPositionSelector(start=0, end=22),)
+    if with_selector:
+        selectors = (TextQuoteSelector(exact="quantum flux capacitor"), *selectors)
+    with pytest.raises(ReadingError, match="reading unit"):
+        store.save_annotation(
+            material_id,
+            Annotation(
+                annotation_id="",
+                locator=1,
+                quote="quantum flux capacitor",
+                selectors=selectors,
+            ),
+        )
+    assert store.annotations(material_id) == []
+
+
+def test_markdown_annotation_context_is_checked_against_rendered_source(
+    store: ReadingStore,
+) -> None:
+    material_id = _markdown_store(store, "A **bold** phrase follows.")
+    with pytest.raises(ReadingError, match="reading unit"):
+        store.save_annotation(
+            material_id,
+            Annotation(
+                annotation_id="",
+                locator=1,
+                selectors=(TextQuoteSelector(exact="bold phrase", prefix="Invented "),),
+            ),
+        )
+    saved = store.save_annotation(
+        material_id,
+        Annotation(
+            annotation_id="",
+            locator=1,
+            selectors=(TextQuoteSelector(exact="bold phrase", prefix="A ", suffix=" follows"),),
+        ),
+    )
+    assert saved.quote == "bold phrase"
+
+
+def test_markdown_position_only_requires_a_grounded_quote(store: ReadingStore) -> None:
+    material_id = _markdown_store(store, "Some **bold** text follows.")
+    with pytest.raises(ReadingError, match="require a quote"):
+        store.save_annotation(
+            material_id,
+            Annotation(
+                annotation_id="",
+                locator=1,
+                selectors=(TextPositionSelector(start=0, end=3),),
+            ),
+        )

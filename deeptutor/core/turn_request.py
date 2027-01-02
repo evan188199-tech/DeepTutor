@@ -7,6 +7,7 @@ import warnings
 
 from pydantic import BaseModel, ConfigDict, Field, StrictStr, field_validator, model_validator
 
+from deeptutor.core.reasoning_efforts import VALID_REASONING_EFFORTS, normalize_reasoning_effort
 from deeptutor.core.response_languages import validate_reply_language_override
 
 _LEGACY_RUNTIME_CONFIG_KEYS: dict[str, str] = {
@@ -29,6 +30,26 @@ class LLMSelection(BaseModel):
 
     profile_id: str
     model_id: str
+    # Per-conversation reasoning-effort override (#641). ``None``/omitted
+    # keeps the profile/model default; the wire vocabulary lives in
+    # ``deeptutor.core.reasoning_efforts`` (values only) so this validator
+    # never reaches into the service layer.
+    reasoning_effort: str | None = None
+
+    @field_validator("reasoning_effort", mode="before")
+    @classmethod
+    def _validate_reasoning_effort(cls, value: Any) -> Any:
+        # Same normalization as the service layer: trim, lowercase, and
+        # treat a blank string as "no override".
+        normalized = normalize_reasoning_effort(value)
+        if normalized is None:
+            return None
+        if normalized not in VALID_REASONING_EFFORTS:
+            raise ValueError(
+                "reasoning_effort must be one of "
+                f"{', '.join(VALID_REASONING_EFFORTS)} (got {normalized!r})"
+            )
+        return normalized
 
 
 class OutgoingAttachment(BaseModel):
@@ -206,11 +227,20 @@ class TurnRequest(BaseModel):
     reading_viewport: ReadingViewport | None = None
     timed_media_id: str | None = None
     timed_media_viewport: TimedMediaViewport | None = None
-    parent_message_id: int | None = None
+    # SQLite rowid (int) or PocketBase opaque record id (str).
+    parent_message_id: int | str | None = None
+    # A successful edit chooses its new branch for later readers.
+    select_branch_on_success: bool = False
 
     # Runtime options are explicit and never passed to a capability schema.
     persist_user_message: bool = True
     regenerate: bool = False
+    # Binds a confirmed research run to the saved outline message it executes,
+    # so the store admits one run at a time for that outline, on any device.
+    # Once an attempt has been admitted, another must name the latest one in
+    # ``research_restart_of``; a late or stale request cannot, and is refused.
+    research_outline_message_id: int | None = Field(default=None, ge=1)
+    research_restart_of: str | None = Field(default=None, min_length=1, max_length=100)
     # A saved failed-turn Resend repeats the old request without changing the
     # conversation's current settings for future turns.
     preserve_session_preferences: bool = False
@@ -273,6 +303,27 @@ class TurnRequest(BaseModel):
                 stacklevel=3,
             )
         return result
+
+    @model_validator(mode="after")
+    def _check_research_attempt(self) -> TurnRequest:
+        if self.research_outline_message_id is None:
+            if self.research_restart_of:
+                raise ValueError("A research restart requires research_outline_message_id")
+            return self
+        if (
+            self.capability != "deep_research"
+            or not self.client_submission_id
+            or not self.session_id
+            or self.persist_user_message
+            or self.regenerate
+        ):
+            raise ValueError(
+                "research_outline_message_id requires a hidden deep_research request "
+                "with a session and a submission ID"
+            )
+        if self.research_restart_of == self.client_submission_id:
+            raise ValueError("A research restart requires a new submission ID")
+        return self
 
     def to_payload(self) -> dict[str, Any]:
         """Return an execution payload while preserving omitted-field semantics."""

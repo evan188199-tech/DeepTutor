@@ -135,6 +135,9 @@ rules_mermaid: |
     hand-draw them in SVG.
   - Keep labels short and readable; check the diagram type keyword matches the
     structure you're describing.
+  - For `mindmap` diagrams: use one root node with consistent indentation, and
+    do NOT emit flowchart styling statements (`classDef`, `class`, `style`,
+    `linkStyle`) or inline `:::class` annotations.
 
 rules_mindmap: |
   Render type: Mermaid mind map. Output valid Mermaid `mindmap` DSL only:
@@ -142,7 +145,8 @@ rules_mindmap: |
   - Use one root node, then indent each hierarchy level consistently. Include at
     least one child branch and no sibling roots.
   - Prefer short noun labels and no more than three levels. Do not use Markdown
-    fences, flowchart arrows, or diagram syntax from another Mermaid type.
+    fences, flowchart arrows, flowchart styling statements (`classDef`, `class`,
+    `style`, `linkStyle`), or inline `:::class` annotations.
 
 rules_html: |
   Render type: HTML. Output one complete, self-contained single-file HTML page
@@ -153,6 +157,10 @@ rules_html: |
     these CDNs only — cdn.jsdelivr.net, cdnjs.cloudflare.com, unpkg.com — anything
     else is blocked. KaTeX is auto-injected (`$...$` / `$$...$$`). Good picks:
     Chart.js for charts, d3 + topojson for data viz / maps.
+  - The sandbox blocks form submission before submit handlers run. For local
+    grading, use `<button type="button">` with a click handler. Validate inputs
+    and keep controls keyboard accessible.
+    Avoid `type="submit"` and `form.submit()`.
   - Geographic maps: fetch real topology, never hand-invent coordinates. US
     states: `cdn.jsdelivr.net/npm/us-atlas@3/states-10m.json` (d3.geoAlbersUsa).
     World: `cdn.jsdelivr.net/npm/world-atlas@2/countries-110m.json`
@@ -165,8 +173,15 @@ rules_html: |
   - For a cyclic or staged process, build a stepper: one panel per stage, dots or
     pills showing position, a Next button that wraps from the last stage back to
     the first. Each panel owns its own content so nothing collides.
-  - Within these constraints, choose layout, color, and interaction freely to
-    make the page clear, beautiful, and easy to learn from.
+  - The page is themed by the host: if you do not declare a `color-scheme`
+    yourself, the host injects one matching the app's palette. Use
+    theme-aware colors — CSS system colors (`Canvas` / `CanvasText`), or
+    `light-dark()` / `@media (prefers-color-scheme)` — or always pair an
+    explicit text color with an explicit background. Never rely on the
+    canvas being white (dark text on no background disappears in dark themes).
+  - Within these constraints, choose layout and interaction freely, and pick
+    color per the themed-page rule above to make the page clear, beautiful,
+    and easy to learn from.
 
 user_template: |
   User request:

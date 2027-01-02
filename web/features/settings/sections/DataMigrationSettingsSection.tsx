@@ -6,6 +6,8 @@ import { Download, FolderInput, RefreshCw } from 'lucide-react'
 import { apiFetch, apiUrl } from '@/lib/api'
 import { useChatWorkspaces } from '@/hooks/useChatWorkspaces'
 import { activeWorkspaceId } from '@/lib/workspace-scope'
+import { useSettingsAccess } from '@/features/settings/navigation/SettingsAccessProvider'
+import DataImportPanel from './DataImportPanel'
 
 type Feature = {
   feature: string
@@ -32,6 +34,7 @@ type Operation = {
   error?: string
   download_url?: string
   recovery_path?: string
+  kind?: string
 }
 const endpoint = '/api/settings/workspace/data'
 const labels: Record<string, [string, string]> = {
@@ -73,10 +76,12 @@ async function request<T>(path: string, body?: object): Promise<T> {
 
 export default function DataMigrationSettingsSection() {
   const { t, i18n } = useTranslation()
+  const access = useSettingsAccess()
+  const showPhysicalPaths = access.resolved && !access.hideAdminOnly
+  const visibleError = (message: string) => !showPhysicalPaths && /[/\\]/.test(message) ? t('Unavailable') : message
   const zh = i18n.language.startsWith('zh')
-  const text = (en: string, cn: string) => (zh ? cn : t(en))
-  const counted = (count: number, en: string, cn: string) =>
-    zh ? `${count} ${cn}` : t(en, { count })
+  const text = (en: string, _cn: string) => t(en)
+  const counted = (count: number, en: string, _cn: string) => t(en, { count })
   const { workspaces } = useChatWorkspaces()
   const [source, setSource] = useState(activeWorkspaceId)
   const [target, setTarget] = useState('')
@@ -87,6 +92,7 @@ export default function DataMigrationSettingsSection() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [historical, setHistorical] = useState(false)
+  const [conversationIds, setConversationIds] = useState('')
   const label = (key: string) => (labels[key] ? text(...labels[key]) : key)
   const statusLabel = (key: string) => ({
     preparing: text('Preparing', '准备中'), copying: text('Copying', '复制中'),
@@ -101,10 +107,11 @@ export default function DataMigrationSettingsSection() {
     target_workspace_id: target,
     features: selected,
     include_historical: historical,
+    ...(selected.includes('chat') && conversationIds.trim() ? { session_ids: conversationIds.trim().split(/[\s,]+/) } : {}),
   }
   useEffect(() => {
     setPreview(null)
-  }, [source, target, selected])
+  }, [source, target, selected, conversationIds])
   useEffect(() => {
     let alive = true
     const timer = window.setInterval(() => {
@@ -123,6 +130,7 @@ export default function DataMigrationSettingsSection() {
     let alive = true
     setDiscovery(null)
     setSelected([])
+    setConversationIds('')
     setError('')
     request<Discovery>(`/discover?source_workspace_id=${encodeURIComponent(source)}`)
       .then(value => {
@@ -232,6 +240,12 @@ export default function DataMigrationSettingsSection() {
             </select>
           </label>
         </div>
+        {selected.includes('chat') && <label className="block space-y-2 text-sm">
+          <span>{text('Conversation IDs (optional)', '指定对话 ID（可选）')}</span>
+          <input value={conversationIds} onChange={event => setConversationIds(event.target.value)}
+            className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] p-2" />
+          <p className="text-[var(--muted-foreground)]">{text('Leave empty to select all conversations. Separate IDs with commas; preview includes their dependencies. Export still includes the complete feature bundle.', '留空选择全部对话；多个 ID 用逗号分隔。预览包含关联依赖。导出仍包含完整功能数据。')}</p>
+        </label>}
         <div className="divide-y divide-[var(--border)] rounded-xl border border-[var(--border)]">
           {!discovery ? (
             <p className="p-4 text-sm" aria-busy="true">
@@ -262,9 +276,11 @@ export default function DataMigrationSettingsSection() {
                     {counted(row.files, '{{count}} files', '个文件')} · {(row.bytes / 1024 / 1024).toFixed(1)}{' '}
                     MB
                   </span>
-                  <span className="mt-1 block break-all text-[11px] text-[var(--muted-foreground)]">
-                    {row.error || row.path}
-                  </span>
+                  {(row.error || (showPhysicalPaths && row.path)) && (
+                    <span className="mt-1 block break-all text-[11px] text-[var(--muted-foreground)]">
+                      {row.error ? visibleError(row.error) : row.path}
+                    </span>
+                  )}
                 </span>
               </label>
             ))
@@ -281,7 +297,7 @@ export default function DataMigrationSettingsSection() {
                 '可在导出中包含这些历史目录，便于检查和恢复。'
               )}
             </p>
-            {discovery.historical.map(row => (
+            {showPhysicalPaths && discovery.historical.filter(row => row.path.trim()).map(row => (
               <p key={row.path} className="break-all text-xs">
                 {row.path}
               </p>
@@ -334,7 +350,7 @@ export default function DataMigrationSettingsSection() {
             ) : null}
             {preview.blockers.map((reason, i) => (
               <p key={i} className="text-sm text-[var(--destructive)]">
-                {reason}
+                {visibleError(reason)}
               </p>
             ))}
             <button
@@ -348,6 +364,14 @@ export default function DataMigrationSettingsSection() {
           </div>
         ) : null}
       </fieldset>
+      <DataImportPanel
+        label={label}
+        onImported={() =>
+          void request<{ operations: Operation[] }>('/operations')
+            .then(value => setOperations(value.operations))
+            .catch(() => {})
+        }
+      />
       {busy ? (
         <p role="status" className="text-sm">
           {text(
@@ -358,7 +382,7 @@ export default function DataMigrationSettingsSection() {
       ) : null}
       {error ? (
         <p role="alert" className="text-sm text-[var(--destructive)]">
-          {error}
+          {visibleError(error)}
         </p>
       ) : null}
       {operations.length ? (
@@ -370,9 +394,13 @@ export default function DataMigrationSettingsSection() {
               className="space-y-1 rounded-lg border border-[var(--border)] p-3 text-xs"
             >
               <p>
-                {statusLabel(row.status)} · {new Date(row.created_at).toLocaleString()}
+                {row.kind === 'import' ? `${text('ZIP import', 'ZIP 导入')} · ` : ''}
+                {row.kind === 'import' && row.status === 'failed'
+                  ? text('Failed; nothing was imported', '失败，未导入任何数据')
+                  : statusLabel(row.status)}{' '}
+                · {new Date(row.created_at).toLocaleString()}
               </p>
-              {row.error ? <p className="text-[var(--destructive)]">{row.error}</p> : null}
+              {row.error ? <p className="text-[var(--destructive)]">{visibleError(row.error)}</p> : null}
               {row.download_url ? (
                 <a
                   href={apiUrl(row.download_url)}
@@ -391,7 +419,7 @@ export default function DataMigrationSettingsSection() {
                   {text('Recover migration', '恢复迁移')}
                 </button>
               ) : null}
-              {row.recovery_path ? (
+              {showPhysicalPaths && row.recovery_path ? (
                 <p className="break-all text-[var(--muted-foreground)]">
                   {text('Recovery copy', '恢复副本')}: {row.recovery_path}
                 </p>

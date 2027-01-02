@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  ATTACHMENT_ACCEPT,
+  CHAT_ATTACHMENT_ACCEPT,
   classifyFile,
   docIconFor,
   formatBytes,
@@ -19,6 +21,12 @@ function makeFile(name: string, type = "", size = 0): File {
 test("classifyFile: image via MIME", () => {
   assert.equal(classifyFile(makeFile("x.png", "image/png")), "image");
   assert.equal(classifyFile(makeFile("x.jpg", "image/jpeg")), "image");
+  assert.equal(classifyFile(makeFile("IMG_1234.HEIC", "image/heic")), "image");
+});
+
+test("classifyFile: HEIC/HEIF accepted as image when MIME is empty", () => {
+  assert.equal(classifyFile(makeFile("IMG_1234.HEIC")), "image");
+  assert.equal(classifyFile(makeFile("photo.heif")), "image");
 });
 
 test("classifyFile: doc via MIME", () => {
@@ -42,6 +50,7 @@ test("classifyFile: doc via extension fallback when MIME empty", () => {
 test("classifyFile: accepts text & code", () => {
   assert.equal(classifyFile(makeFile("notes.txt", "text/plain")), "doc");
   assert.equal(classifyFile(makeFile("README.md", "text/markdown")), "doc");
+  assert.equal(classifyFile(makeFile("guide.mdx")), "doc");
   assert.equal(classifyFile(makeFile("main.py", "text/x-python")), "doc");
   // Empty MIME (common for code files) still accepted via extension
   assert.equal(classifyFile(makeFile("script.js")), "doc");
@@ -66,6 +75,11 @@ test("isSvgFilename: case-insensitive extension check", () => {
 test("docIconFor: SVG gets its own label", () => {
   assert.equal(docIconFor("logo.svg").label, "SVG");
   assert.ok(docIconFor("logo.svg").tint.includes("teal"));
+});
+
+test("only the chat composer offers ZIP archives", () => {
+  assert.ok(CHAT_ATTACHMENT_ACCEPT.split(",").includes(".zip"));
+  assert.ok(!ATTACHMENT_ACCEPT.split(",").includes(".zip"));
 });
 
 test("classifyFile: rejects unsupported", () => {
@@ -114,12 +128,22 @@ test("docIconFor: json/config/data/markup categories", () => {
   assert.ok(docIconFor("run.sh").tint.includes("slate"));
   assert.ok(docIconFor("table.csv").tint.includes("emerald"));
   assert.ok(docIconFor("doc.md").tint.includes("sky"));
+  assert.ok(docIconFor("guide.mdx").tint.includes("sky"));
   assert.ok(docIconFor("style.css").tint.includes("pink"));
 });
 
 test("docIconFor: fallback for unknown extension", () => {
   assert.equal(docIconFor("mystery.bin").label, "BIN");
   assert.equal(docIconFor("noext").label, "FILE");
+});
+
+test("classifyFile: EPUB is accepted by MIME and extension", () => {
+  assert.equal(
+    classifyFile(makeFile("book.epub", "application/epub+zip")),
+    "doc",
+  );
+  assert.equal(classifyFile(makeFile("book.epub")), "doc");
+  assert.equal(docIconFor("book.epub").label, "EPUB");
 });
 
 // Limits sanity check -------------------------------------------------------

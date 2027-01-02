@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import closing
 import errno
 import json
 from pathlib import Path
@@ -89,14 +90,18 @@ def test_sqlite_store_migrates_legacy_chat_history_db(tmp_path: Path) -> None:
         service._user_data_dir = tmp_path / "data" / "user"
         legacy_db = tmp_path / "data" / "chat_history.db"
         legacy_db.parent.mkdir(parents=True, exist_ok=True)
-        with sqlite3.connect(legacy_db) as conn:
+        # A transaction context alone leaves the database open and blocks a move on Windows.
+        with closing(sqlite3.connect(legacy_db)) as conn:
             conn.execute("CREATE TABLE legacy (id INTEGER PRIMARY KEY)")
+            conn.execute("INSERT INTO legacy VALUES (42)")
             conn.commit()
 
         store = SQLiteSessionStore()
 
         assert store.db_path.exists()
         assert not legacy_db.exists()
+        with closing(sqlite3.connect(store.db_path)) as migrated:
+            assert migrated.execute("SELECT id FROM legacy").fetchall() == [(42,)]
     finally:
         service._project_root = original_root
         service._user_data_dir = original_user_dir
@@ -362,6 +367,48 @@ def test_upsert_notebook_entries_persists_all(store: SQLiteSessionStore) -> None
     result = asyncio.run(store.list_notebook_entries())
     assert result["total"] == 3
     assert all(e["session_title"] == "Test" for e in result["items"])
+
+
+def test_notebook_navigation_names_each_entrys_session(store: SQLiteSessionStore) -> None:
+    """Navigation can collapse one practice session's questions into a row.
+
+    Each identity row carries the session its entry was recorded in — the
+    durable grouping id — while an entry without a session keeps ``None`` so
+    it stays an individual row. No answers travel with them.
+    """
+    session = asyncio.run(store.create_session(title="Physics set", session_id="set-1"))
+    asyncio.run(
+        store.upsert_notebook_entries(
+            session["id"],
+            _make_items(("q1", "Q1?", False), ("q2", "Q2?", True)),
+        )
+    )
+    asyncio.run(
+        store.upsert_notebook_entries(
+            None,
+            [
+                {
+                    "origin_type": "external_import",
+                    "origin_ref": "import-a",
+                    "question_id": "i1",
+                    "question": "Imported?",
+                    "question_type": "choice",
+                    "user_answer": "A",
+                    "correct_answer": "B",
+                    "is_correct": False,
+                }
+            ],
+        )
+    )
+
+    rows = {row["id"]: row for row in asyncio.run(store.list_notebook_navigation())}
+    set_rows = [row for row in rows.values() if row["session_id"] == "set-1"]
+    assert sorted(row["question"] for row in set_rows) == ["Q1?", "Q2?"]
+    assert all(row["session_title"] == "Physics set" for row in set_rows)
+    loose = next(row for row in rows.values() if row["question"] == "Imported?")
+    assert loose["session_id"] is None
+    assert loose["session_title"] == ""
+    assert not any("correct_answer" in row or "user_answer" in row for row in rows.values())
 
 
 def test_list_notebook_entries_intersects_session_filters(
@@ -1324,3 +1371,44 @@ def test_windows_schema_lock_raises_other_lock_errors(tmp_path, monkeypatch) -> 
 
     assert exc_info.value.errno == errno.EACCES
     assert calls == [1]
+
+
+@pytest.mark.asyncio
+async def test_source_projection_skips_ui_trace_and_preserves_branch_and_snapshot(
+    tmp_path, monkeypatch
+):
+    from deeptutor.services.session.source_inventory import load_source_user_messages
+
+    store = SQLiteSessionStore(tmp_path / "sources.db")
+    sid = (await store.create_session())["id"]
+    snapshot = {"historyReferences": ["history"], "data": "café"}
+    attachments = [{"mime_type": "text/plain", "extracted_text": "source"}]
+    root = await store.add_message(
+        sid,
+        "user",
+        "first",
+        attachments=attachments,
+        metadata={"request_snapshot": snapshot, "other": "not needed"},
+    )
+    answer = await store.add_message(sid, "assistant", "answer", parent_message_id=root)
+    turn = await store.begin_turn(sid)
+    await store.link_turn_message(turn["id"], answer)
+    sibling = await store.add_message(sid, "user", "sibling", parent_message_id=answer)
+    leaf = await store.add_message(sid, "user", "edit", parent_message_id=answer)
+    with store._connect() as conn:
+        conn.execute("UPDATE messages SET metadata_json='' WHERE id=?", (leaf,))
+
+    def reject_trace(*args):
+        pytest.fail("source preparation must not load UI trace previews")
+
+    monkeypatch.setattr(store, "_canonical_trace_preview_sync", reject_trace)
+    branch = await load_source_user_messages(store, sid, leaf)
+    assert [row["id"] for row in branch] == [root, leaf]
+    assert branch[0]["attachments"] == attachments
+    assert branch[0]["metadata"] == {"request_snapshot": snapshot}
+    assert not branch[1]["metadata"].get("request_snapshot")
+    assert [row["id"] for row in await load_source_user_messages(store, sid, None)] == [
+        root,
+        sibling,
+        leaf,
+    ]

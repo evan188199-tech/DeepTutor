@@ -198,13 +198,58 @@ async def test_build_inventory_fresh_attachments_only() -> None:
             {"id": "img", "type": "image", "filename": "p.png", "extracted_text": ""},  # skipped
         ],
         fresh_notebook_records=[],
-        fresh_book_context_text="",
-        fresh_book_references=[],
+        fresh_book_sections={},
         fresh_history_session_ids=[],
         fresh_question_entry_ids=[],
     )
     assert [e.sid for e in inv.entries] == ["at-a1"]
     assert inv.entries[0].fresh is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("historical", [False, True], ids=["current", "follow-up"])
+@pytest.mark.parametrize("with_document", [False, True], ids=["card-only", "mixed"])
+async def test_inline_answers_are_not_document_sources(historical, with_document) -> None:
+    from deeptutor.capabilities.explore_context import ExploreContextCapability
+    from deeptutor.core.context import UnifiedContext
+    from deeptutor.services.session.answer_attachments import read_answers, with_answers
+
+    card = {
+        "id": "card",
+        "type": "answer",
+        "filename": "answer-q1.json",
+        "mime_type": "application/json",
+        "extracted_text": '{"question_id":"q1","question":"2 + 2?","answer":"4"}',
+    }
+    # A real JSON file can have the same name and content as a card.
+    document = {**card, "id": "file", "type": "file"}
+    records = [card, document] if with_document else [card]
+    answers = read_answers(records)
+    prior = [{"id": 1, "role": "user", "attachments": records}] if historical else []
+    inv = await build_inventory(
+        FakeStore(messages=prior),
+        session_id="s1",
+        leaf_message_id=1 if historical else None,
+        current_turn_ordinal=2 if historical else 1,
+        fresh_attachment_records=[] if historical else records,
+        fresh_notebook_records=[],
+        fresh_book_sections={},
+        fresh_history_session_ids=[],
+        fresh_question_entry_ids=[],
+    )
+    manifest, index = render_manifest(inv)
+    assert "at-card" not in manifest
+    assert index == ({"at-file": document["extracted_text"]} if with_document else {})
+    message = "What's next?" if historical else with_answers("Check this.", answers)
+    context = UnifiedContext(
+        session_id="s1",
+        user_message=message,
+        source_manifest=manifest,
+        metadata={"source_index": index},
+    )
+    assert ExploreContextCapability().is_active(context) is with_document
+    if not historical:
+        assert context.user_message.count("Answer: 4") == 1
 
 
 @pytest.mark.asyncio
@@ -233,8 +278,7 @@ async def test_partner_group_reference_is_a_structured_bounded_source(monkeypatc
         current_turn_ordinal=1,
         fresh_attachment_records=[],
         fresh_notebook_records=[],
-        fresh_book_context_text="",
-        fresh_book_references=[],
+        fresh_book_sections={},
         fresh_history_session_ids=[],
         fresh_question_entry_ids=[],
         fresh_partner_group_references=[
@@ -301,7 +345,13 @@ async def test_build_inventory_historical_attachment_visible_to_next_turn() -> N
                     "filename": "year1-1.pdf",
                     "extracted_text": "lecture notes",
                     "mime_type": "application/pdf",
-                }
+                },
+                {
+                    "id": "img-1",
+                    "type": "image",
+                    "filename": "shot.png",
+                    "url": "/files/attachments/s1/img-1/shot.png",
+                },
             ],
             "metadata": {"request_snapshot": {}},
         },
@@ -322,8 +372,7 @@ async def test_build_inventory_historical_attachment_visible_to_next_turn() -> N
         current_turn_ordinal=2,
         fresh_attachment_records=[],
         fresh_notebook_records=[],
-        fresh_book_context_text="",
-        fresh_book_references=[],
+        fresh_book_sections={},
         fresh_history_session_ids=[],
         fresh_question_entry_ids=[],
     )
@@ -398,8 +447,7 @@ async def test_build_inventory_branch_isolated() -> None:
         current_turn_ordinal=3,
         fresh_attachment_records=[],
         fresh_notebook_records=[],
-        fresh_book_context_text="",
-        fresh_book_references=[],
+        fresh_book_sections={},
         fresh_history_session_ids=[],
         fresh_question_entry_ids=[],
     )
@@ -439,8 +487,7 @@ async def test_build_inventory_fresh_shadows_historical_on_same_sid() -> None:
             }
         ],
         fresh_notebook_records=[],
-        fresh_book_context_text="",
-        fresh_book_references=[],
+        fresh_book_sections={},
         fresh_history_session_ids=[],
         fresh_question_entry_ids=[],
     )
@@ -474,8 +521,7 @@ async def test_build_inventory_adds_server_resolved_reading_units(
         current_turn_ordinal=1,
         fresh_attachment_records=[],
         fresh_notebook_records=[],
-        fresh_book_context_text="",
-        fresh_book_references=[],
+        fresh_book_sections={},
         fresh_history_session_ids=[],
         fresh_question_entry_ids=[],
         fresh_reading_references=[
@@ -539,8 +585,7 @@ async def test_historical_reading_units_are_re_resolved_from_snapshot(
         current_turn_ordinal=2,
         fresh_attachment_records=[],
         fresh_notebook_records=[],
-        fresh_book_context_text="",
-        fresh_book_references=[],
+        fresh_book_sections={},
         fresh_history_session_ids=[],
         fresh_question_entry_ids=[],
     )
@@ -757,6 +802,44 @@ async def test_collect_prior_images_returns_branch_images_most_recent_first() ->
 
 
 @pytest.mark.asyncio
+async def test_collect_prior_images_marks_records_historical_with_source_message() -> None:
+    """#2632: re-injected records must carry their origin so the multimodal
+    layer can tell the model they came from an earlier message."""
+    messages = [
+        {
+            "id": 131,
+            "role": "user",
+            "content": "look at this",
+            "parent_message_id": None,
+            "attachments": [
+                {
+                    "id": "img-131",
+                    "type": "image",
+                    "filename": "plot.png",
+                    "mime_type": "image/png",
+                    "url": "/files/attachments/s1/img-131/plot.png",
+                }
+            ],
+        },
+        {"id": 132, "role": "assistant", "content": "ok", "parent_message_id": 131},
+        {
+            "id": 227,
+            "role": "user",
+            "content": "and then?",
+            "parent_message_id": 132,
+            "attachments": [],
+        },
+    ]
+    store = FakeStore(messages=messages)
+
+    collected = await collect_prior_image_attachments(store, session_id="s1", leaf_message_id=227)
+
+    assert [entry["id"] for entry in collected] == ["img-131"]
+    assert collected[0]["historical"] is True
+    assert collected[0]["source_message_id"] == "131"
+
+
+@pytest.mark.asyncio
 async def test_collect_prior_images_skips_non_images_and_url_less_entries() -> None:
     messages = [
         {
@@ -765,6 +848,13 @@ async def test_collect_prior_images_skips_non_images_and_url_less_entries() -> N
             "content": "first",
             "parent_message_id": None,
             "attachments": [
+                {
+                    "type": "image",  # A conflicting type must not override a PDF MIME.
+                    "id": "conflict",
+                    "filename": "handout.pdf",
+                    "mime_type": "application/pdf",
+                    "url": "/files/attachments/s1/conflict/handout.pdf",
+                },
                 {
                     "id": "doc-1",
                     "filename": "notes.pdf",
@@ -912,8 +1002,7 @@ async def test_fresh_attachment_without_extracted_text_shows_a_reason() -> None:
             }
         ],
         fresh_notebook_records=[],
-        fresh_book_context_text="",
-        fresh_book_references=[],
+        fresh_book_sections={},
         fresh_history_session_ids=[],
         fresh_question_entry_ids=[],
     )
@@ -956,8 +1045,7 @@ async def test_historical_attachment_without_extracted_text_shows_a_reason() -> 
         current_turn_ordinal=2,
         fresh_attachment_records=[],
         fresh_notebook_records=[],
-        fresh_book_context_text="",
-        fresh_book_references=[],
+        fresh_book_sections={},
         fresh_history_session_ids=[],
         fresh_question_entry_ids=[],
     )
