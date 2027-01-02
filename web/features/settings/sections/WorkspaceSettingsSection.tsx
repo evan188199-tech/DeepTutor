@@ -3,21 +3,25 @@
 import Tooltip from "@/shared/ui/Tooltip";
 import { useCallback, useEffect, useId, useState } from 'react'
 import Link from 'next/link'
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import dynamic from 'next/dynamic'
-import { Archive, ArchiveRestore, ChevronDown, FileText, Folder, FolderInput, Globe2, Pencil, Plus, Settings2, FolderOpen } from 'lucide-react'
+import { Archive, ArchiveRestore, ChevronDown, FileText, Folder, FolderInput, Globe2, Pencil, Plus, Settings2, FolderOpen, FolderMinus } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { SettingSection, SettingsPageHeader, inputClass, subPanelClass } from '@/components/settings/shared'
 import { WorkspaceResourcePicker } from '@/components/workspaces/WorkspaceResourcePicker'
 import { WorkspaceInstructionsField } from '@/components/workspaces/WorkspaceInstructionsField'
+import { WorkspaceChatDefaultsFields } from '@/components/workspaces/WorkspaceChatDefaultsFields'
 import { WorkspaceFileManager } from '@/components/workspaces/WorkspaceFileManager'
 import { SystemWorkspaceSnapshot } from '@/components/workspaces/SystemWorkspaceSnapshot'
 import { useSettingsAccess } from '@/features/settings/navigation/SettingsAccessProvider'
 import { useWorkspaceAccount } from '@/hooks/useWorkspaceAccount'
 import { recoveryPrincipal } from '@/lib/recovery-principal'
-import { onWorkspaceArchived } from '@/lib/workspace-scope'
+import { activeWorkspaceId, onWorkspaceArchived } from '@/lib/workspace-scope'
 import {
   getWorkspaceCatalog, saveWorkspace, migrateWorkspace, workspaceChatHref, inheritedWorkspaceResources,
+  previewWorkspaceRemoval, removeWorkspace, type WorkspaceRemovalPreview,
   type WorkspaceCatalog, type WorkspaceCapabilities, type ChatWorkspaceRegistration,
+  type WorkspaceChatDefaults,
 } from '@/lib/workspaces-api'
 
 type RunAction = (action: () => Promise<unknown>) => Promise<boolean>
@@ -31,6 +35,7 @@ function WorkspaceRow({ row, run, busy, capabilities }: { row: ChatWorkspaceRegi
   const [instructionsOpen, setInstructionsOpen] = useState(false)
   const [instructions, setInstructions] = useState(row.instructions ?? '')
   const [resources, setResources] = useState(row.resources ?? inheritedWorkspaceResources())
+  const [defaults, setDefaults] = useState<WorkspaceChatDefaults | null>(null)
   const [editing, setEditing] = useState(false)
   const [name, setName] = useState(row.display_name)
   const [moving, setMoving] = useState(false)
@@ -56,6 +61,12 @@ function WorkspaceRow({ row, run, busy, capabilities }: { row: ChatWorkspaceRegi
           {row.kind !== 'system' && capabilities.manage_files && <button type="button" className={actionClass} onClick={() => setFilesOpen(true)}><FolderOpen size={14} />{t('Manage files')}</button>}
           {row.kind !== 'system' && capabilities.manage_resources && <button type="button" className={actionClass} onClick={() => { setResources(row.resources ?? inheritedWorkspaceResources()); setResourcesOpen(!resourcesOpen) }}><Settings2 size={14} />{t('Assigned resources')}</button>}
           {row.kind !== 'system' && capabilities.manage_workspaces && <button type="button" className={actionClass} aria-expanded={instructionsOpen} onClick={() => { setInstructions(row.instructions ?? ''); setInstructionsOpen(!instructionsOpen) }}><FileText size={14} />{t('Workspace instructions')}</button>}
+          {row.kind !== 'system' && capabilities.manage_resources && capabilities.manage_workspaces && (
+            <button type="button" className={actionClass} aria-expanded={!!defaults}
+              onClick={() => setDefaults(defaults ? null : row.chat_defaults ?? {})}>
+              <Settings2 size={14} />{t('workspaceDefaults.title')}
+            </button>
+          )}
           {custom && capabilities.manage_workspaces && <Tooltip label={t('Rename workspace')} side="top">
             <button type="button" className={actionClass} aria-label={t('Rename workspace')} onClick={() => { setName(row.display_name); setEditing(!editing); setMoving(false) }}><Pencil size={14} /></button>
           </Tooltip>}
@@ -85,6 +96,18 @@ function WorkspaceRow({ row, run, busy, capabilities }: { row: ChatWorkspaceRegi
             <WorkspaceResourcePicker value={resources} onChange={setResources} workspaceId={row.workspace_id} />
             <p className="text-xs text-[var(--muted-foreground)]">{t('Changes apply to subsequent turns. Existing conversations and files are kept.')}</p>
             <div className="flex gap-2"><button type="submit" className={primaryClass}>{t('Save')}</button><button type="button" className={actionClass} onClick={() => setResourcesOpen(false)}>{t('Cancel')}</button></div>
+          </form>
+        )}
+        {defaults && capabilities.manage_workspaces && capabilities.manage_resources && (
+          <form className={`${subPanelClass} mt-3 space-y-3 p-4`} onSubmit={async event => {
+            event.preventDefault()
+            if (await run(() => saveWorkspace({ chat_defaults: defaults }, row.workspace_id))) setDefaults(null)
+          }}>
+            <WorkspaceChatDefaultsFields value={defaults} onChange={setDefaults} resources={row.resources} />
+            <div className="flex gap-2">
+              <button type="submit" className={primaryClass}>{t('Save')}</button>
+              <button type="button" className={actionClass} onClick={() => setDefaults(null)}>{t('Cancel')}</button>
+            </div>
           </form>
         )}
         {editing && capabilities.manage_workspaces && (
@@ -117,6 +140,54 @@ function WorkspaceRow({ row, run, busy, capabilities }: { row: ChatWorkspaceRegi
   )
 }
 
+function ArchivedWorkspaceRemoval({ row, run }: { row: ChatWorkspaceRegistration; run: RunAction }) {
+  const { t } = useTranslation()
+  const [removal, setRemoval] = useState<WorkspaceRemovalPreview | null>(null)
+  const [previewing, setPreviewing] = useState(false)
+  const [previewError, setPreviewError] = useState('')
+  const previewRemoval = async () => {
+    setPreviewing(true)
+    setPreviewError('')
+    try {
+      setRemoval(await previewWorkspaceRemoval(row.workspace_id))
+    } catch (err) {
+      setPreviewError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setPreviewing(false)
+    }
+  }
+  return (
+    <>
+      <button type="button" className={actionClass} disabled={previewing} aria-busy={previewing} onClick={previewRemoval}>
+        <FolderMinus size={14} />{t('Remove workspace')}
+      </button>
+      {previewError && <p role="alert" className="mt-2 text-xs text-[var(--destructive)]">{previewError}</p>}
+      {removal && (
+        <ConfirmDialog
+          open
+          title={t('Remove workspace')}
+          confirmLabel={t('Remove')}
+          tone="danger"
+          busy={previewing}
+          onCancel={() => setRemoval(null)}
+          onConfirm={() => {
+            setRemoval(null)
+            void run(() => removeWorkspace(row.workspace_id, removal))
+          }}
+        >
+          <p className="break-words font-medium text-[var(--foreground)]">{removal.display_name}</p>
+          <p className="mt-1 max-h-28 select-all overflow-auto break-all font-mono text-xs">{removal.path}</p>
+          <dl className="my-3 grid grid-cols-[1fr_auto] gap-x-2">
+            <dt>{t('Conversations')}</dt><dd>{removal.conversations}</dd>
+            <dt>{t('Files')}</dt><dd>{removal.files}</dd>
+          </dl>
+          <p>{t('The folder and its files stay on disk. You will no longer be able to open these conversations in DeepTutor, including from History or Archive.')}</p>
+        </ConfirmDialog>
+      )}
+    </>
+  )
+}
+
 function ArchivedWorkspaces({ rows, run, capabilities }: { rows: ChatWorkspaceRegistration[]; run: RunAction; capabilities: WorkspaceCapabilities }) {
   const { t } = useTranslation()
   const [expanded, setExpanded] = useState(false)
@@ -140,6 +211,9 @@ function ArchivedWorkspaces({ rows, run, capabilities }: { rows: ChatWorkspaceRe
                 <h3 className="min-w-0 flex-1 break-words text-[14px] font-medium">{row.display_name}</h3>
               </div>
               {capabilities.manage_workspaces && <button type="button" className={actionClass} onClick={() => void run(() => saveWorkspace({ archived: false }, row.workspace_id))}><ArchiveRestore size={14} />{t('Restore workspace')}</button>}
+              {capabilities.manage_workspaces && capabilities.manage_storage && activeWorkspaceId() !== row.workspace_id && (
+                <ArchivedWorkspaceRemoval row={row} run={run} />
+              )}
             </div>
             <div className="mt-1.5 min-w-0 sm:pl-[30px]">
               {capabilities.manage_storage && <p className="select-all break-all font-mono text-[11.5px] leading-relaxed text-[var(--muted-foreground)]">{row.path}</p>}
@@ -165,6 +239,8 @@ function WorkspaceSettings() {
   const root = rootDraft ?? catalog?.root ?? ''
   const [busy, setBusy] = useState(false)
   const [creating, setCreating] = useState(false)
+  const [chatDefaults, setChatDefaults] = useState<WorkspaceChatDefaults>({})
+  const [showDefaults, setShowDefaults] = useState(false)
   const [browsing, setBrowsing] = useState(false)
   const [resources, setResources] = useState(inheritedWorkspaceResources)
   const [instructions, setInstructions] = useState('')
@@ -229,7 +305,24 @@ function WorkspaceSettings() {
             {creating && capabilities.manage_workspaces && (
               <form className={`${subPanelClass} my-4 space-y-3 p-4 sm:p-5`} onSubmit={async event => {
                 event.preventDefault()
-                if (await run(() => saveWorkspace({ name: name.trim(), ...(capabilities.manage_resources ? { resources } : {}), ...(instructions.trim() ? { instructions } : {}), ...(capabilities.manage_storage && path.trim() ? { path: path.trim() } : {}) }))) { setName(''); setPath(''); setInstructions(''); setResources(inheritedWorkspaceResources()); setCreating(false) }
+                const created = await run(() => saveWorkspace({
+                  name: name.trim(),
+                  ...(capabilities.manage_resources ? { resources } : {}),
+                  ...(capabilities.manage_resources && Object.keys(chatDefaults).length
+                    ? { chat_defaults: chatDefaults }
+                    : {}),
+                  ...(instructions.trim() ? { instructions } : {}),
+                  ...(capabilities.manage_storage && path.trim() ? { path: path.trim() } : {}),
+                }))
+                if (created) {
+                  setName('')
+                  setPath('')
+                  setInstructions('')
+                  setResources(inheritedWorkspaceResources())
+                  setChatDefaults({})
+                  setShowDefaults(false)
+                  setCreating(false)
+                }
               }}>
                 <label className="block text-sm">{t('Workspace name')}<input autoFocus className={`${inputClass} mt-1`} value={name} onChange={event => setName(event.target.value)} required maxLength={100} placeholder={t('e.g. Probability')} /></label>
                 {capabilities.manage_storage && <>
@@ -238,7 +331,13 @@ function WorkspaceSettings() {
                   <p className="text-xs leading-relaxed text-[var(--muted-foreground)]">{t('Place files in the folder for the agent to read. Generated files go into outputs/.')}</p>
                 </>}
                 <WorkspaceInstructionsField value={instructions} onChange={setInstructions} />
-                {capabilities.manage_resources && <WorkspaceResourcePicker value={resources} onChange={setResources} />}
+                {capabilities.manage_resources && <>
+                  <WorkspaceResourcePicker value={resources} onChange={setResources} />
+                  <details onToggle={event => setShowDefaults(event.currentTarget.open)}>
+                    <summary className="cursor-pointer text-sm">{t('workspaceDefaults.title')}</summary>
+                    {showDefaults && <WorkspaceChatDefaultsFields value={chatDefaults} onChange={setChatDefaults} resources={resources} />}
+                  </details>
+                </>}
                 <div className="flex gap-2"><button type="submit" disabled={!name.trim()} className={primaryClass}>{t('Create workspace')}</button><button type="button" className={actionClass} onClick={() => setCreating(false)}>{t('Cancel')}</button></div>
               </form>
             )}

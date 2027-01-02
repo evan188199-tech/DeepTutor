@@ -118,13 +118,13 @@ async def test_active_review_objective_is_prepared_first(monkeypatch):
     prepare = AsyncMock()
     monkeypatch.setattr(lesson_evidence, "prepare_lesson", prepare)
     await lesson_prewarm.prewarm_lessons(store, "p", CONFIGS[1], active=active)
-    assert [call.args[2] for call in prepare.await_args_list] == ["review", "a", "b"]
+    assert [call.args[2] for call in prepare.await_args_list] == ["review"]
 
 
 class Runtime(PostTurnPreparation):
     def __init__(self, build):
         self._accepting_turns = True
-        self._background, self._condensing = set(), {}
+        self._background, self._condensing, self._warming = set(), {}, {}
         self.builder = SimpleNamespace(build=build)
 
     def _create_context_builder(self, *, tutoring=False):
@@ -145,6 +145,10 @@ async def test_next_turn_joins_condensation_and_shutdown_cancels(monkeypatch):
 
     runtime = Runtime(build)
     start = dict(session_id="s", leaf_message_id=7, path_id="", llm_config=None, language="de")
+    monkeypatch.delenv("DEEPTUTOR_MASTERY_PREWARM", raising=False)
+    runtime._start_post_turn_preparation(**start)
+    assert not runtime._background
+    monkeypatch.setenv("DEEPTUTOR_MASTERY_PREWARM", "1")
     runtime._start_post_turn_preparation(**start)
     waiting = asyncio.create_task(runtime._await_condensation("s"))
     await asyncio.sleep(0)

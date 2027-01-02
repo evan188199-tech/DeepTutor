@@ -20,7 +20,7 @@ from deeptutor.learning.policy import (
 
 logger = logging.getLogger(__name__)
 
-MAX_PREWARM_OBJECTIVES = 2
+MAX_PREWARM_OBJECTIVES = 1
 _FAILURE_BACKOFF_SECONDS = 30 * 60
 _failures: dict[tuple[str, str, str], float] = {}
 
@@ -87,8 +87,10 @@ async def prewarm_lessons(
                 pass  # Stale evidence; prepare_lesson re-checks access itself.
             await prepare_lesson(store, path_id, kp_id, config, language=language, background=True)
             _failures.pop(key, None)
+            return
         except Exception as exc:
             if len(_failures) >= 256:
                 _failures.clear()
             _failures[key] = time.monotonic() + _FAILURE_BACKOFF_SECONDS
             logger.info("Lesson prewarm skipped for %s (%s)", kp_id, type(exc).__name__)
+            return

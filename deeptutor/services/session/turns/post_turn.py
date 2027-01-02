@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import os
 from typing import TYPE_CHECKING, Any
 
 logger = logging.getLogger(__name__)
@@ -18,6 +19,7 @@ class PostTurnPreparation:
     if TYPE_CHECKING:
         # Provided by the sibling services TurnRuntimeManager is composed of.
         _accepting_turns: bool
+        _warming: dict[str, asyncio.Task[None]]
         _background: set[asyncio.Task[None]]
         _condensing: dict[str, asyncio.Task[None]]
         _create_context_builder: Any
@@ -37,26 +39,30 @@ class PostTurnPreparation:
         active_objective: str = "",
     ) -> None:
         """Condense history and prepare upcoming lessons in detached tasks."""
-        if not self._accepting_turns:
+        if not self._accepting_turns or os.getenv("DEEPTUTOR_MASTERY_PREWARM") != "1":
             return
         condense = asyncio.create_task(
             self._condense_history(session_id, leaf_message_id, llm_config, language)
         )
         self._condensing[session_id] = condense
         self._track_background(condense)
+        previous = self._warming.pop(session_id, None)
+        if previous is not None:
+            previous.cancel()
         if path_id:
-            # Overlapping runs are cheap: prepare_lesson shares work in flight.
-            self._track_background(
-                asyncio.create_task(
-                    self._prewarm_path(path_id, llm_config, language, active_objective)
-                )
+            task = asyncio.create_task(
+                self._prewarm_path(path_id, llm_config, language, active_objective)
             )
+            self._warming[session_id] = task
+            self._track_background(task)
 
     def _track_background(self, task: asyncio.Task[None]) -> None:
         self._background.add(task)
 
         def finished(done: asyncio.Task[None]) -> None:
             self._background.discard(done)
+            for key in [k for k, value in self._warming.items() if value is done]:
+                del self._warming[key]
             for key in [k for k, value in self._condensing.items() if value is done]:
                 del self._condensing[key]
 
