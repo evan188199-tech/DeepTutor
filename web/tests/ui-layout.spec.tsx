@@ -6,6 +6,7 @@ import { applyExtensionPayload } from '@/lib/settings-extensions'
 import { UI_LAYOUT_STORAGE_KEY, writeStoredUiLayout } from '@/lib/ui-layout'
 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
+vi.mock('@/features/ui-layout/classic/ClassicSidebarFrame', () => ({ ClassicSidebarFrame: () => null }))
 vi.mock('@/features/ui-layout/classic/ClassicSidebarShell', () => ({ ClassicSidebarShell: () => <nav>classic sidebar</nav> }))
 vi.mock('@/features/ui-layout/focus/FocusSidebarShell', () => ({ FocusSidebarShell: () => <nav>focus sidebar</nav> }))
 vi.mock('@/features/ui-layout/focus/FocusSidebarFrame', () => ({ FocusSidebarFrame: () => null }))
@@ -36,7 +37,7 @@ it('opens in the focus layout when nothing was picked, and keeps an earlier pick
   expect(screen.getByText('modern sidebar')).toBeInTheDocument()
 })
 
-it('switches slots and tokens together', () => {
+it('switches slots and tokens together', async () => {
   writeStoredUiLayout('modern')
   render(<><LayoutSidebarShell /><Labels /></>)
   expect(screen.getByText('modern sidebar')).toBeInTheDocument()
@@ -44,7 +45,7 @@ it('switches slots and tokens together', () => {
 
   act(() => writeStoredUiLayout('classic'))
 
-  expect(screen.getByText('classic sidebar')).toBeInTheDocument()
+  expect(await screen.findByText('classic sidebar')).toBeInTheDocument()
   expect(screen.queryByText('modern sidebar')).not.toBeInTheDocument()
   expect(screen.getByText('Learning Space / Chat / Deep Solve')).toBeInTheDocument()
   expect(document.documentElement).toHaveAttribute('data-ui-layout', 'classic')
