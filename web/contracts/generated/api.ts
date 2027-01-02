@@ -13555,6 +13555,11 @@ export interface components {
       readonly quote: string;
       /** Rects */
       readonly rects: readonly (readonly number[])[];
+      /**
+       * Resolution
+       * @default resolved
+       */
+      readonly resolution: string;
       /** Selectors */
       readonly selectors?: readonly {
         readonly [key: string]: unknown;
@@ -13587,6 +13592,8 @@ export interface components {
        * @default yellow
        */
       readonly color: string;
+      /** Expected Updated At */
+      readonly expected_updated_at?: number | null;
       /**
        * Kind
        * @default highlight
@@ -17967,6 +17974,11 @@ export interface components {
        * @default []
        */
       readonly user_answer_images: readonly components["schemas"]["AnswerImageItem"][];
+      /**
+       * User Reasoning
+       * @default
+       */
+      readonly user_reasoning: string;
     };
     /** NotebookEntryListResponse */
     readonly NotebookEntryListResponse: {
@@ -18744,6 +18756,8 @@ export interface components {
        * @default
        */
       readonly user_answer: string;
+      /** User Reasoning */
+      readonly user_reasoning?: string | null;
     };
     /** QuizResultsRequest */
     readonly QuizResultsRequest: {
@@ -21056,6 +21070,8 @@ export interface components {
       /** User Answer Images */
       readonly user_answer_images?:
         readonly components["schemas"]["AnswerImageUpload"][] | null;
+      /** User Reasoning */
+      readonly user_reasoning?: string | null;
     };
     /** UrlImportRequest */
     readonly UrlImportRequest: {
@@ -40672,7 +40688,9 @@ export interface operations {
   };
   readonly delete_annotation_api_reading_materials__material_id__annotations__annotation_id__delete: {
     readonly parameters: {
-      readonly query?: never;
+      readonly query?: {
+        readonly expected_updated_at?: number | null;
+      };
       readonly header?: {
         readonly Authorization?: string | null;
       };

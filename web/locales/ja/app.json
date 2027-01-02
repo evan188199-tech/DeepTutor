@@ -7659,5 +7659,19 @@
   "bankImport.restoreResults": "問題集（解答結果を復元）",
   "bankImport.restoreHint": "DeepTutor のエクスポートから解答、採点結果、解決済みの状態、日付を復元します。既存の成績は変更せず、復習日程は新しく設定します。",
   "Insert result {{result}}": "結果 {{result}} を挿入",
-  "Copy result {{result}}": "結果 {{result}} をコピー"
+  "Copy result {{result}}": "結果 {{result}} をコピー",
+  "Search annotations…": "注釈を検索…",
+  "No matching annotations": "一致する注釈はありません",
+  "Try a different word, or clear the search.": "別の言葉を試すか、検索をクリアしてください。",
+  "Download annotated PDF": "注釈付き PDF をダウンロード",
+  "Download as Markdown": "Markdown としてダウンロード",
+  "Annotated original when available, otherwise the marks": "可能なら注釈付きの元ファイル、なければ注釈のみ",
+  "Change colour": "色を変更",
+  "Document order": "文書順",
+  "Select annotations": "注釈を選択",
+  "Filter by colour": "色で絞り込む",
+  "All colours": "すべての色",
+  "Could not copy to the clipboard.": "クリップボードにコピーできませんでした。",
+  "Some annotations could not be removed.": "一部の注釈を削除できませんでした。",
+  "This annotation was removed. Copy your draft before closing.": "この注釈は削除されました。閉じる前に下書きをコピーしてください。"
 }

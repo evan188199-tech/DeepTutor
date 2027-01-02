@@ -10,6 +10,8 @@ from deeptutor.core.stream import StreamEvent, StreamEventType
 from deeptutor.core.trace import build_trace_metadata
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+
     from deeptutor.learning.storage import MasteryPathLease
     from deeptutor.services.session.protocol import SessionStoreProtocol
 
@@ -29,6 +31,8 @@ class LearningTurnAdapter:
             self,
             execution: _TurnExecution,
             event: StreamEvent,
+            *,
+            persist_terminal: Callable[[dict[str, Any]], Awaitable[dict[str, Any]]] | None = None,
         ) -> dict[str, Any]: ...
 
         async def cancel_turn(self, turn_id: str) -> bool: ...

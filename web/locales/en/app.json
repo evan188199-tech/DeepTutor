@@ -7659,5 +7659,19 @@
   "bankImport.restoreResults": "Question Bank with results",
   "bankImport.restoreHint": "Restore answers, grades, resolved status and dates from a DeepTutor export. Existing grades stay unchanged. Review schedules start fresh.",
   "Insert result {{result}}": "Insert result {{result}}",
-  "Copy result {{result}}": "Copy result {{result}}"
+  "Copy result {{result}}": "Copy result {{result}}",
+  "Search annotations…": "Search annotations…",
+  "No matching annotations": "No matching annotations",
+  "Try a different word, or clear the search.": "Try a different word, or clear the search.",
+  "Download annotated PDF": "Download annotated PDF",
+  "Download as Markdown": "Download as Markdown",
+  "Annotated original when available, otherwise the marks": "Annotated original when available, otherwise the marks",
+  "Change colour": "Change colour",
+  "Document order": "Document order",
+  "Select annotations": "Select annotations",
+  "Filter by colour": "Filter by colour",
+  "All colours": "All colours",
+  "Could not copy to the clipboard.": "Could not copy to the clipboard.",
+  "Some annotations could not be removed.": "Some annotations could not be removed.",
+  "This annotation was removed. Copy your draft before closing.": "This annotation was removed. Copy your draft before closing."
 }
