@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useId, useState } from 'react'
+import { AttentionProject } from './AttentionProject'
 import {
   AlertCircle,
   Brain,
@@ -90,6 +91,7 @@ export function GoalStep({
           className="mt-2 w-full resize-none rounded-lg border border-[var(--input)] bg-[var(--background)] px-3.5 py-3 text-sm leading-6 outline-none transition focus:border-[var(--ring)] focus:ring-2 focus:ring-[var(--ring)]/15"
         />
       </label>
+      {!goal.trim() && <AttentionProject onUse={onGoal} />}
       <fieldset className="mt-5">
         <legend className="text-xs font-medium text-[var(--foreground)]">{t('Goal emblem')}</legend>
         <div className="mt-2 flex flex-wrap gap-2">
