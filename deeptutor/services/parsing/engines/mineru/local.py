@@ -19,8 +19,9 @@ from uuid import uuid4
 
 from deeptutor.services.file_io import atomic_write_json
 from deeptutor.services.parsing.cache import load_ir
+from deeptutor.utils.process import no_window_kwargs
 
-from ._process import cli_process
+from ._process import ProcessTreeNotSettled, cli_process
 from .formats import MINERU_SUPPORTED_FORMATS
 
 # Minimum seconds between on_output callbacks. MinerU's CLI emits tqdm-style
@@ -63,6 +64,12 @@ class LocalParseReason(StrEnum):
     NONZERO_EXIT = "nonzero_exit"
     NO_ARTIFACTS = "no_artifacts"
     EXCEPTION = "exception"
+    #: The parse produced artifacts but its process tree did not settle within
+    #: the deadline, so the attempt is not safe to treat as finished (#2426).
+    #: Kept apart from ``EXCEPTION`` because a caller deciding whether to retry
+    #: needs to tell a wedged teardown apart from a parser crash: the work may
+    #: already be good and only the cleanup in doubt.
+    CLEANUP_FAILED = "cleanup_failed"
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,6 +106,7 @@ def check_mineru_installed():
             capture_output=True,
             text=True,
             shell=False,
+            **no_window_kwargs(),
         )
         if result.returncode == 0:
             return "mineru"
@@ -113,6 +121,7 @@ def check_mineru_installed():
             capture_output=True,
             text=True,
             shell=False,
+            **no_window_kwargs(),
         )
         if result.returncode == 0:
             return "magic-pdf"
@@ -128,6 +137,7 @@ def parse_document_with_mineru_result(
     on_output: Callable[[str], None] | None = None,
     cli_command: str | None = None,
     extra_env: dict[str, str] | None = None,
+    parse_options: list[str] | None = None,
 ) -> LocalParseResult:
     """Parse with MinerU and report *why* a failure happened.
 
@@ -147,6 +157,7 @@ def parse_document_with_mineru_result(
         extra_env: Env vars merged over os.environ for the subprocess (e.g.
             MINERU_MODEL_SOURCE / HF_ENDPOINT so a lazy first-parse model
             download honors the configured source and mirror).
+        parse_options: Flags selected by the backend for this CLI version.
 
     Returns:
         LocalParseResult: Whether parsing succeeded, and why it failed.
@@ -218,6 +229,8 @@ def parse_document_with_mineru_result(
     result = LocalParseResult.failure(LocalParseReason.EXCEPTION, "parse interrupted")
     try:
         cmd = [mineru_cmd, "-p", str(source_file), "-o", str(temp_output)]
+        if parse_options:
+            cmd.extend(parse_options)
 
         print(f"🔧 Executing command: {' '.join(cmd)}")
 
@@ -375,6 +388,17 @@ def parse_document_with_mineru_result(
         result = LocalParseResult.success()
         return result
 
+    except ProcessTreeNotSettled as e:
+        # The tree outlived the deadline, so whatever it wrote may still be
+        # changing. Publication is withheld either way — the rename sits above
+        # this handler — but the outcome is reported as its own reason rather
+        # than folded into the generic exception bucket (#2426).
+        print(f"✗ MinerU process tree did not settle: {e!s}")
+        result = LocalParseResult.failure(
+            LocalParseReason.CLEANUP_FAILED,
+            f"{type(e).__name__}: {e}",
+        )
+        return result
     except Exception as e:
         print(f"✗ Error occurred during parsing: {e!s}")
         import traceback

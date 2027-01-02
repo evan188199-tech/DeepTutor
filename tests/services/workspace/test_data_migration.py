@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import closing
 import json
 from pathlib import Path
 import re
@@ -482,17 +483,17 @@ def test_initialized_empty_feature_can_receive_migration(account):
     target = account.create_workspace("Empty initialized")["workspace_id"]
     source = get_path_service().get_workspace_dir() / "reading"
     source.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(source / "_catalog.sqlite3") as conn:
+    with closing(sqlite3.connect(source / "_catalog.sqlite3")) as conn, conn:
         conn.execute("CREATE TABLE materials(id TEXT PRIMARY KEY)")
         conn.execute("INSERT INTO materials VALUES ('material')")
     with workspace_context(target):
         destination = get_path_service().get_workspace_dir() / "reading"
         destination.mkdir(parents=True, exist_ok=True)
-        with sqlite3.connect(destination / "_catalog.sqlite3") as conn:
+        with closing(sqlite3.connect(destination / "_catalog.sqlite3")) as conn, conn:
             conn.execute("CREATE TABLE materials(id TEXT PRIMARY KEY)")
     assert not preview("", target, ["reading"])["blockers"]
     assert migrate_data("", target, ["reading"])["status"] == "completed"
-    with sqlite3.connect(destination / "_catalog.sqlite3") as conn:
+    with closing(sqlite3.connect(destination / "_catalog.sqlite3")) as conn:
         assert conn.execute("SELECT id FROM materials").fetchone() == ("material",)
 
 
@@ -551,7 +552,8 @@ async def test_corrupt_book_manifest_and_feature_json_are_skipped_with_warnings(
         books = get_path_service().get_book_dir()
         corrupt_book = books / "book_corrupt"
         corrupt_book.mkdir(parents=True, exist_ok=True)
-        (corrupt_book / "manifest.json").write_text("{corrupt manifest payload")
+        manifest = corrupt_book / "manifest.json"
+        manifest.write_text("{corrupt manifest payload")
         good_book = books / "book_good"
         good_book.mkdir(parents=True, exist_ok=True)
         (good_book / "inputs.json").write_text(
@@ -582,11 +584,11 @@ async def test_corrupt_book_manifest_and_feature_json_are_skipped_with_warnings(
         assert "notebook" in features
         assert cited["id"] in ids
         assert notebook_chat["id"] in ids
-        assert any("book_corrupt/manifest.json" in message for message in warnings)
+        assert any(str(manifest) in message for message in warnings)
         assert any(str(notebook_dir / "corrupt.json") in message for message in warnings)
         assert not any("payload" in message for message in warnings)
         logged = [record.getMessage() for record in caplog.records]
-        assert any("book_corrupt/manifest.json" in message for message in logged)
+        assert any(str(manifest) in message for message in logged)
         assert any(str(notebook_dir / "corrupt.json") in message for message in logged)
 
 
@@ -624,10 +626,11 @@ def test_migration_preview_returns_skip_warnings(account):
         books = get_path_service().get_book_dir()
         corrupt_book = books / "book_corrupt"
         corrupt_book.mkdir(parents=True, exist_ok=True)
-        (corrupt_book / "manifest.json").write_text("{corrupt")
+        manifest = corrupt_book / "manifest.json"
+        manifest.write_text("{corrupt")
     plan = preview("", target, ["book"])
     assert "warnings" in plan
-    assert any("book_corrupt/manifest.json" in message for message in plan["warnings"])
+    assert any(str(manifest) in message for message in plan["warnings"])
 
 
 @pytest.mark.parametrize(
@@ -753,3 +756,70 @@ async def test_book_manifest_with_cjk_title_survives_non_utf8_locale(account, mo
     assert "book" in features
     assert cited["id"] in ids
     assert not any("book_cjk_title" in message for message in warnings)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("same_origin", [True, False])
+async def test_move_one_chat_reuses_only_the_same_assigned_knowledge_catalog(account, same_origin):
+    from deeptutor.multi_user.knowledge_access import current_kb_manager, resolve_kb
+    from deeptutor.services.workspace.knowledge import qualified_kb_id
+    from deeptutor.services.workspace.session_move import move_chat
+
+    current_kb_manager().register_connected_entry(
+        "notes", {"type": "obsidian", "vault_path": "/unused"}
+    )
+    origin = resolve_kb("notes").base_dir
+    target = account.create_workspace("Target")["workspace_id"]
+    if not same_origin:
+        with workspace_context(target):
+            current_kb_manager().register_connected_entry(
+                "notes", {"type": "obsidian", "vault_path": "/different"}
+            )
+    account.update_workspace(
+        target,
+        resources={"knowledge_bases": [qualified_kb_id("notes", "" if same_origin else target)]},
+    )
+    store = get_sqlite_session_store()
+    selected = await store.create_session("Selected")
+    await store.update_session_preferences(selected["id"], {"knowledge_bases": ["notes"]})
+    retained = await store.create_session("Unrelated")
+    await store.update_session_preferences(retained["id"], {"knowledge_bases": ["notes"]})
+    plan = preview("", target, ["chat"], session_ids={selected["id"]})
+    if not same_origin:
+        assert "knowledge_bases" in plan["features"]
+        with pytest.raises(WorkspaceError):
+            move_chat(selected["id"], target)
+        assert await store.get_session(selected["id"])
+        return
+    assert plan["blockers"] == []
+    assert plan["session_ids"] == [selected["id"]]
+    assert "knowledge_bases" not in plan["features"]
+    move_chat(selected["id"], target)
+    assert await store.get_session(retained["id"])
+    assert not await store.get_session(selected["id"])
+    with workspace_context(target):
+        moved = await get_sqlite_session_store().get_session(selected["id"])
+        assert moved["preferences"]["knowledge_bases"] == ["notes"]
+        assert resolve_kb("notes").base_dir == origin
+    assert origin.exists()
+
+
+@pytest.mark.asyncio
+async def test_preview_reports_turn_identity_conflict_without_copying(account):
+    target = account.create_workspace("Target")["workspace_id"]
+    store = get_sqlite_session_store()
+    source_session = await store.create_session()
+    turn = await store.create_turn(source_session["id"])
+    await store.update_turn_status(turn["id"], "completed")
+    with workspace_context(target):
+        other = get_sqlite_session_store()
+        other_session = await other.create_session()
+        other_turn = await other.create_turn(other_session["id"])
+        await other.update_turn_status(other_turn["id"], "completed")
+        with sqlite3.connect(get_path_service().get_chat_history_db()) as conn:
+            conn.execute("UPDATE turns SET id=? WHERE id=?", (turn["id"], other_turn["id"]))
+    plan = preview("", target, ["chat"], session_ids={source_session["id"]})
+    assert any("turns" in item and turn["id"] in item for item in plan["blockers"])
+    with pytest.raises(WorkspaceError, match="turns"):
+        migrate_data("", target, ["chat"], session_ids={source_session["id"]})
+    assert await store.get_session(source_session["id"])

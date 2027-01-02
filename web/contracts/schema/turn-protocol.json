@@ -226,6 +226,18 @@
         "profile_id": {
           "title": "Profile Id",
           "type": "string"
+        },
+        "reasoning_effort": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reasoning Effort"
         }
       },
       "required": [
@@ -452,6 +464,16 @@
     "ProtocolErrorEvent": {
       "additionalProperties": false,
       "properties": {
+        "blocking_submission_id": {
+          "default": "",
+          "title": "Blocking Submission Id",
+          "type": "string"
+        },
+        "blocking_turn_id": {
+          "default": "",
+          "title": "Blocking Turn Id",
+          "type": "string"
+        },
         "error_code": {
           "minLength": 1,
           "title": "Error Code",
@@ -467,6 +489,19 @@
           "title": "Protocol Version",
           "type": "string"
         },
+        "rejection_reason": {
+          "default": "",
+          "enum": [
+            "",
+            "active_turn_conflict",
+            "research_outline_active",
+            "research_outline_restart_required",
+            "research_outline_unconfirmed",
+            "research_outline_unsupported"
+          ],
+          "title": "Rejection Reason",
+          "type": "string"
+        },
         "retryable": {
           "default": false,
           "title": "Retryable",
@@ -475,6 +510,11 @@
         "session_id": {
           "default": "",
           "title": "Session Id",
+          "type": "string"
+        },
+        "submission_id": {
+          "default": "",
+          "title": "Submission Id",
           "type": "string"
         },
         "turn_id": {
@@ -1130,6 +1170,9 @@
               "type": "integer"
             },
             {
+              "type": "string"
+            },
+            {
               "type": "null"
             }
           ],
@@ -1276,6 +1319,38 @@
           ],
           "default": null,
           "title": "Reply Language Override"
+        },
+        "research_outline_message_id": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Research Outline Message Id"
+        },
+        "research_restart_of": {
+          "anyOf": [
+            {
+              "maxLength": 100,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Research Restart Of"
+        },
+        "select_branch_on_success": {
+          "default": false,
+          "title": "Select Branch On Success",
+          "type": "boolean"
         },
         "selection_tutor_context": {
           "anyOf": [

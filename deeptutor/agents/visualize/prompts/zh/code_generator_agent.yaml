@@ -112,13 +112,16 @@ rules_mermaid: |
   - 数据库模式 / ERD 用 `erDiagram`；类结构用 `classDiagram`。这些布局问题
     Mermaid 会自动解决——不要在 SVG 里手画。
   - 标签简短可读；核对图表类型关键词与你描述的结构一致。
+  - 绘制 `mindmap` 时：只保留一个根节点并保持一致缩进，绝不要输出流程图样式语句
+    （`classDef`、`class`、`style`、`linkStyle`）或行内 `:::class` 标注。
 
 rules_mindmap: |
   渲染类型：Mermaid 思维导图。只输出有效的 Mermaid `mindmap` DSL：
   - 第一个非空行必须是 `mindmap`。
   - 只有一个根节点，层级缩进保持一致；至少包含一个子分支，不能出现多个根。
-  - 优先使用简短名词标签，层级不超过三层。不要输出 Markdown 围栏、流程图箭头
-    或其他 Mermaid 图表语法。
+  - 优先使用简短名词标签，层级不超过三层。不要输出 Markdown 围栏、流程图箭头、
+    流程图样式语句（`classDef`、`class`、`style`、`linkStyle`）或行内 `:::class`
+    标注。
 
 rules_html: |
   渲染类型：HTML。输出一个完整、自包含的单文件 HTML 页面，用于交互式讲解、分步
@@ -129,6 +132,9 @@ rules_html: |
     cdn.jsdelivr.net、cdnjs.cloudflare.com、unpkg.com，其它一律被拦截。KaTeX 由
     宿主自动注入（`$...$` / `$$...$$`）。推荐：Chart.js 做图表，d3 + topojson 做
     数据可视化 / 地图。
+  - 沙箱会在触发 submit 事件前阻止表单提交。本地判题等操作使用
+    `<button type="button">` 和点击事件，校验输入并保留键盘操作。
+    避免使用 `type="submit"` 和 `form.submit()`。
   - 地理地图：拉取真实拓扑数据，绝不手编坐标。美国各州：
     `cdn.jsdelivr.net/npm/us-atlas@3/states-10m.json`（d3.geoAlbersUsa）。
     世界：`cdn.jsdelivr.net/npm/world-atlas@2/countries-110m.json`
@@ -139,7 +145,13 @@ rules_html: |
     投到对话输入框。用在学习者自然会想深入的地方。
   - 对循环或分阶段流程，构建 stepper：每个阶段一个面板，用圆点 / 药丸显示位置，
     Next 按钮从最后一个阶段绕回第一个。每个面板自带内容，互不碰撞。
-  - 在以上约束内自由决定布局、配色和交互，让页面清晰、美观、易学。
+  - 页面由宿主按应用主题着色：如果你自己没有声明 `color-scheme`，宿主会注入
+    与应用配色一致的一条。请使用主题感知的颜色——CSS 系统颜色（`Canvas` /
+    `CanvasText`）、`light-dark()` 或 `@media (prefers-color-scheme)`——或者
+    让显式文字颜色始终搭配显式背景。绝不要默认画布是白色（深色主题下，
+    无背景的深色文字会消失）。
+  - 在以上约束内自由决定布局和交互，配色遵循上面的主题页面规则，让页面
+    清晰、美观、易学。
 
 user_template: |
   用户请求：
