@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import builtins
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -29,6 +30,7 @@ def test_known_engines() -> None:
         "pymupdf4llm",
         "liteparse",
         "tika",
+        "paddle",
     }
 
 
@@ -42,6 +44,7 @@ def test_list_engines_reports_metadata_and_availability() -> None:
         "pymupdf4llm",
         "liteparse",
         "tika",
+        "paddle",
     }
     assert engines["text_only"]["available"] is True
     assert engines["text_only"]["needs_local_models"] is False
@@ -54,6 +57,9 @@ def test_list_engines_reports_metadata_and_availability() -> None:
     assert engines["liteparse"]["needs_local_models"] is False
     assert engines["tika"]["available"] is True
     assert engines["tika"]["needs_local_models"] is False
+    # PaddleOCR is a cloud backend — always available, no local models.
+    assert engines["paddle"]["available"] is True
+    assert engines["paddle"]["needs_local_models"] is False
 
 
 def test_get_parser_unknown_raises() -> None:
@@ -155,6 +161,9 @@ def test_mineru_advertises_current_document_and_image_formats() -> None:
     assert MIN_MINERU_VERSION == "3.4.5"
     assert mineru_version_is_current("mineru, version 3.4.5") is True
     assert mineru_version_is_current("MinerU 3.5.0") is True
+    assert mineru_version_is_current("mineru, version 3.4.5rc1") is False
+    assert mineru_version_is_current("mineru, version 3.4.5-unknown") is False
+    assert mineru_version_is_current("mineru, version 4.0.0") is False
     assert mineru_version_is_current("magic-pdf, version 1.3.12") is False
 
 
@@ -274,7 +283,10 @@ def test_mineru_cloud_readiness_needs_token() -> None:
     assert mineru_readiness(MinerUConfig(mode="cloud", api_token="tok")).ready is True
 
 
-def test_docling_signature_distinguishes_local_and_remote() -> None:
+def test_docling_signature_distinguishes_local_and_remote(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "deeptutor.services.parsing.engines.docling.remote.remote_version", lambda _: "server-test"
+    )
     parser = factory.get_parser("docling")
     from deeptutor.services.parsing.engines.docling.config import DoclingConfig
 
@@ -289,15 +301,15 @@ def test_docling_signature_distinguishes_local_and_remote() -> None:
 
 def test_docling_advertises_complete_current_upstream_formats() -> None:
     from deeptutor.services.parsing.engines.docling.formats import (
-        DOCLING_2_123_1_FORMATS,
+        DOCLING_2_148_0_FORMATS,
         MIN_DOCLING_VERSION,
         docling_supported_formats,
         docling_version_is_current,
     )
 
-    assert MIN_DOCLING_VERSION == "2.123.1"
-    assert len(DOCLING_2_123_1_FORMATS) == 74
-    assert DOCLING_2_123_1_FORMATS <= docling_supported_formats()
+    assert MIN_DOCLING_VERSION == "2.148.0"
+    assert len(DOCLING_2_148_0_FORMATS) == 88
+    assert DOCLING_2_148_0_FORMATS <= docling_supported_formats()
     assert {
         ".pdf",
         ".doc",
@@ -310,14 +322,14 @@ def test_docling_advertises_complete_current_upstream_formats() -> None:
         ".dclg.xml",
         ".tar.gz",
     } <= factory.get_parser("docling").supported_formats()
-    assert docling_version_is_current("2.123.1") is True
-    assert docling_version_is_current("2.124.0") is True
+    assert docling_version_is_current("2.148.0") is True
+    assert docling_version_is_current("2.149.0") is True
     assert docling_version_is_current("2.122.9") is False
 
 
 def test_docling_format_discovery_never_imports_the_runtime(monkeypatch) -> None:
     from deeptutor.services.parsing.engines.docling.formats import (
-        DOCLING_2_123_1_FORMATS,
+        DOCLING_2_148_0_FORMATS,
         docling_supported_formats,
     )
 
@@ -330,7 +342,7 @@ def test_docling_format_discovery_never_imports_the_runtime(monkeypatch) -> None
 
     monkeypatch.setattr(builtins, "__import__", guarded_import)
 
-    assert docling_supported_formats() == DOCLING_2_123_1_FORMATS
+    assert docling_supported_formats() == DOCLING_2_148_0_FORMATS
 
 
 def test_docling_remote_readiness_needs_no_local_package() -> None:
@@ -355,7 +367,7 @@ def test_docling_local_readiness_requires_current_package(monkeypatch) -> None:
 
     assert report.ready is False
     assert report.reason == "update_required"
-    assert "2.123.1" in report.message
+    assert "2.148.0" in report.message
 
 
 def test_docling_local_parse_runs_in_isolated_worker(tmp_path, monkeypatch) -> None:
@@ -684,6 +696,49 @@ def test_mineru_local_model_download_gate(monkeypatch: pytest.MonkeyPatch) -> No
     assert no_cli.reason == "cli_missing"
 
 
+@pytest.mark.parametrize("allow_local_model_download", [False, True])
+def test_mineru_readiness_warns_for_installed_legacy_cli(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, allow_local_model_download: bool
+) -> None:
+    from deeptutor.services.parsing.engines.mineru import backend
+    from deeptutor.services.parsing.engines.mineru import readiness as rd
+    from deeptutor.services.parsing.engines.mineru.config import MinerUConfig
+
+    cli = tmp_path / "mineru.exe"
+    cli.touch(mode=0o700)
+    monkeypatch.setattr(backend, "local_cli_version", lambda _command: "mineru, version 4.0.0")
+    monkeypatch.setattr(rd, "mineru_models_ready", lambda _source: True)
+
+    report = rd.mineru_readiness(
+        MinerUConfig(local_cli_path=str(cli), allow_local_model_download=allow_local_model_download)
+    )
+
+    assert report.ready is True
+    assert report.reason == "ready"
+    assert "4.0.0" in report.message
+    assert "MinerU >=3.4.5,<4" in report.message
+
+    incompatible = rd.mineru_readiness(
+        MinerUConfig(
+            local_cli_path=str(cli),
+            model_version="vlm-engine",
+            allow_local_model_download=allow_local_model_download,
+        )
+    )
+    assert incompatible.ready is False
+    assert incompatible.reason == "unsupported_backend"
+
+    unsupported_options = rd.mineru_readiness(
+        MinerUConfig(
+            local_cli_path=str(cli),
+            is_ocr=True,
+            allow_local_model_download=allow_local_model_download,
+        )
+    )
+    assert unsupported_options.ready is False
+    assert unsupported_options.reason == "unsupported_parse_options"
+
+
 def test_pymupdf4llm_signature_tracks_image_knobs() -> None:
     parser = factory.get_parser("pymupdf4llm")
     from deeptutor.services.parsing.engines.pymupdf4llm.config import PyMuPDF4LLMConfig
@@ -750,6 +805,38 @@ def test_pymupdf4llm_readiness_requires_current_package(monkeypatch) -> None:
     assert report.ready is False
     assert report.reason == "update_required"
     assert "1.28.2" in report.message
+
+
+def test_pymupdf4llm_retries_epub_without_pdf_ocr(tmp_path, monkeypatch) -> None:
+    parser = factory.get_parser("pymupdf4llm")
+    calls = []
+
+    def convert(path, **kwargs):
+        calls.append(kwargs)
+        if kwargs.get("use_ocr", True):
+            raise ValueError("is no PDF")
+        return "EPUB content"
+
+    monkeypatch.setattr(parser, "_resolve_to_markdown", lambda: convert)
+    parser.parse(tmp_path / "lesson.EPUB", tmp_path, config=parser.resolve_config())
+
+    assert (tmp_path / "lesson.md").read_text(encoding="utf-8") == "EPUB content"
+    first, retry = calls
+    assert "use_ocr" not in first
+    assert retry == {**first, "use_ocr": False}
+
+
+@pytest.mark.parametrize(("suffix", "message"), [(".pdf", "is no PDF"), (".epub", "bad file")])
+def test_pymupdf4llm_preserves_other_conversion_errors(tmp_path, monkeypatch, suffix, message):
+    parser = factory.get_parser("pymupdf4llm")
+
+    def convert(path, **kwargs):
+        assert "use_ocr" not in kwargs
+        raise ValueError(message)
+
+    monkeypatch.setattr(parser, "_resolve_to_markdown", lambda: convert)
+    with pytest.raises(ParserError, match=message):
+        parser.parse(tmp_path / f"lesson{suffix}", tmp_path, config=parser.resolve_config())
 
 
 def test_pymupdf4llm_parses_pdf_and_extracts_images(tmp_path) -> None:
@@ -904,10 +991,17 @@ def _install_fake_liteparse(monkeypatch, *, image_names: tuple[str, ...] = ()) -
         def __init__(self, name: str) -> None:
             self.name = name
 
+    class _FakePage:
+        def __init__(self, page_num: int, markdown: str) -> None:
+            self.page_num = page_num
+            self.markdown = markdown
+            self.text = markdown
+
     class _FakeResult:
         def __init__(self, text: str, images: list) -> None:
             self.text = text
             self.images = images
+            self.pages = [_FakePage(1, text)]
 
     class _FakeLiteParse:
         def __init__(self, **kwargs) -> None:
@@ -953,6 +1047,8 @@ def test_liteparse_pins_markdown_output_and_images_dir(tmp_path, monkeypatch) ->
     markdown = (workdir / "paper.md").read_text(encoding="utf-8")
     # Bare ``![](img_p1_1.png)`` is invalid once the file lands in images/.
     assert "![](images/img_p1_1.png)" in markdown
+    content_list = json.loads((workdir / "paper_content_list.json").read_text(encoding="utf-8"))
+    assert content_list == [{"type": "text", "text": markdown, "page_idx": 0}]
     assert (workdir / "images" / "img_p1_1.png").exists()
 
 
@@ -1000,8 +1096,8 @@ def test_install_manager_spec_allowlist() -> None:
     assert ENGINE_PIP_SPECS["pymupdf4llm"] == ["pymupdf4llm>=1.28.2"]
     assert ENGINE_PIP_SPECS["liteparse"] == ["liteparse>=2.14.2"]
     assert ENGINE_PIP_SPECS["docling"] == [
-        "docling[xbrl]>=2.123.1",
-        "docling-slim[format-iwork,format-opendocument]>=2.123.1",
+        "docling[xbrl]>=2.148.0",
+        "docling-slim[format-iwork,format-opendocument]>=2.148.0",
     ]
     assert "text_only" not in ENGINE_PIP_SPECS
     assert "mineru" not in ENGINE_PIP_SPECS
@@ -1170,3 +1266,39 @@ def test_docling_models_dir_honors_cache_env(monkeypatch, tmp_path) -> None:
     models.mkdir(parents=True)
     (models / "model.bin").write_bytes(b"x")
     assert docling_engine._docling_models_ready() is True
+
+
+def test_docling_enrichments_and_server_build_change_the_cache_key(monkeypatch):
+    from deeptutor.services.parsing.engines.docling import remote
+    from deeptutor.services.parsing.engines.docling.config import DoclingConfig
+    from deeptutor.services.parsing.engines.docling.engine import DoclingParser
+
+    parser = DoclingParser()
+    base = parser.signature(DoclingConfig()).hash()
+    for key in ("do_formula_enrichment", "do_picture_classification", "do_picture_description"):
+        assert parser.signature(DoclingConfig(**{key: True})).hash() != base
+    monkeypatch.setattr(remote, "remote_version", lambda _: "server-A")
+    before = parser.signature(DoclingConfig(mode="remote")).hash()
+    monkeypatch.setattr(remote, "remote_version", lambda _: "server-B")
+    assert parser.signature(DoclingConfig(mode="remote")).hash() != before
+
+
+def test_docling_remote_version_uses_both_components_and_auth(monkeypatch):
+    from deeptutor.services.parsing.engines.docling import remote
+    from deeptutor.services.parsing.engines.docling.config import DoclingConfig
+
+    original = httpx.Client
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        return httpx.Response(200, json={"docling-serve": "1.0", "docling": "2.148.0"})
+
+    monkeypatch.setattr(
+        remote.httpx,
+        "Client",
+        lambda **kwargs: original(transport=httpx.MockTransport(handler), **kwargs),
+    )
+    value = remote.remote_version(DoclingConfig(mode="remote", api_token="synthetic-key"))
+    assert "2.148.0" in value and "1.0" in value
+    assert requests[0].headers["X-Api-Key"] == "synthetic-key"

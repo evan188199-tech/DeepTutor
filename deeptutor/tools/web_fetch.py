@@ -7,6 +7,13 @@ The chat pipeline calls it via the thin ``WebFetchTool`` wrapper in
 ``deeptutor/tools/builtin/__init__.py``; no internal global state, no
 hidden side-effects — easy to test by passing a mock httpx client.
 
+Since issue #2448 the HTTP+extract step is pluggable: ``backend="local"``
+(the default, unchanged in-process path) or a registered remote backend
+such as ``deepseek`` from ``deeptutor/services/fetch/providers``. The
+safety gate below always runs first, retryable backend failures fall back
+to local, and the crawler stays on the local path — see
+:mod:`deeptutor.services.fetch`.
+
 Security stance (kept tight on purpose because the model decides
 arguments, not a human):
 
@@ -14,7 +21,10 @@ arguments, not a human):
 * IP literals and hostnames resolving to **any private / loopback / link-local**
   address are rejected up front. The strict-host check happens both
   pre-flight (against the parsed URL) and post-redirect (against the
-  final resolved URL) so a redirect to ``127.0.0.1`` can't slip past.
+  final resolved URL) so a redirect to ``127.0.0.1`` can't slip past. The one
+  exception is an operator-declared Fake-IP range for a *hostname* answer
+  (:mod:`deeptutor.services.net_policy`); IP literals and loopback stay
+  rejected.
 * Response size is hard-capped at ``MAX_RESPONSE_BYTES``; we stop reading
   once the body grows past this even before the server finishes.
 * Extracted text is truncated to ``max_chars`` (default 50 000 chars,
@@ -23,6 +33,7 @@ arguments, not a human):
 
 from __future__ import annotations
 
+import asyncio
 import codecs
 from dataclasses import dataclass
 import ipaddress
@@ -33,6 +44,13 @@ from typing import Any
 from urllib.parse import urljoin, urlparse, urlsplit
 
 import httpx
+
+from deeptutor.services.net_policy import (
+    NetPolicy,
+    current_policy,
+    is_always_refused,
+    is_synthetic_answer,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -79,15 +97,32 @@ async def fetch_url_as_markdown(
     user_agent: str = DEFAULT_USER_AGENT,
     client_factory: Any = None,
     host_validator: Any = None,
+    backend: str | None = None,
 ) -> FetchOutcome:
     """Fetch ``url`` and extract readable text.
+
+    ``backend`` selects the fetch backend (issue #2448): ``"local"`` (the
+    default in-process httpx + extractor path) or a registered remote backend
+    such as ``"deepseek"``. ``None`` means "whatever the deployment default
+    says" — ``DEEPTUTOR_FETCH_BACKEND``, else the persisted
+    ``web_fetch_backend`` system setting (``web_fetch.backend`` in the
+    settings spec), else local — so existing installs behave exactly as
+    before. A remote backend replaces
+    only the HTTP+extract step — the scheme/SSRF gate below runs *first*,
+    so a private/loopback URL is never handed to a third party. Retryable
+    backend failures (auth, balance, throttle, network) fall back to the
+    local extractor; 400/404/413 and an empty body are a hard failure. The
+    site crawler (``services/web_source/crawler.py``) never routes through
+    this dispatcher's remote backends.
 
     ``client_factory`` accepts a no-arg callable returning an
     ``httpx.AsyncClient``-compatible context manager. ``host_validator``
     is a ``(host: str) -> bool`` that returns ``True`` iff the host
     should be **rejected** as private/loopback — defaults to
-    :py:func:`_is_disallowed_host`. Both default to real production
-    behaviour; tests inject stubs to bypass DNS or network I/O.
+    :py:func:`_is_disallowed_host`, which resolves DNS and therefore runs in a
+    worker thread (``asyncio.to_thread``) so a slow resolver cannot stall the
+    loop. Both default to real production behaviour; tests inject stubs to
+    bypass DNS or network I/O.
     """
     url_clean = (url or "").strip().strip("`\"'")
     parsed = urlparse(url_clean)
@@ -100,6 +135,53 @@ async def fetch_url_as_markdown(
     if not host:
         return FetchOutcome(ok=False, error="URL is missing a host.")
     validator = host_validator or _is_disallowed_host
+    default_validator = host_validator is None
+
+    async def rejected(host_value: str) -> bool:
+        """The SSRF gate, without blocking the event loop on a DNS answer.
+
+        The default validator resolves the hostname (``socket.getaddrinfo``), and
+        this runs once per request plus once per redirect hop. Inline, a slow or
+        dead resolver stalls every other task on the loop — the same reason
+        :func:`deeptutor.services.mcp.network.validate_mcp_url_async` exists. A
+        caller-supplied validator is used as given: tests pass stubs precisely to
+        avoid DNS, and a stub that blocks is the caller's own choice.
+        """
+        if not default_validator:
+            return bool(validator(host_value))
+        return await asyncio.to_thread(validator, host_value)
+
+    backend_name = _resolve_backend_name(backend)
+    if backend_name is None:
+        from deeptutor.services.config import supported_fetch_providers_hint
+
+        return FetchOutcome(
+            ok=False,
+            error=(
+                f"Unknown fetch backend: {backend!r}. "
+                f"Available: {supported_fetch_providers_hint()}."
+            ),
+        )
+    if backend_name != "local":
+        # The SSRF gate must stay in front of any remote backend: a backend
+        # replaces the HTTP+extract step, never the decision of whether the
+        # URL is safe to contact — otherwise a private URL would be handed
+        # to a third party.
+        if await rejected(host):
+            return FetchOutcome(
+                ok=False,
+                error=f"Refusing to fetch private/loopback host: {host}.",
+            )
+        remote = await _fetch_via_backend(
+            backend_name,
+            url_clean,
+            max_chars=max_chars,
+            timeout_s=timeout_s,
+            user_agent=user_agent,
+        )
+        if remote is not None:
+            return remote
+        # Retryable backend failure — fall through to the local extractor.
 
     factory = client_factory or _default_client_factory
     current_url = url_clean
@@ -114,7 +196,7 @@ async def fetch_url_as_markdown(
                 current_host = (current.hostname or "").strip()
                 if current.scheme.lower() not in ALLOWED_SCHEMES or not current_host:
                     return FetchOutcome(ok=False, error="Redirect target is not a valid HTTP URL.")
-                if validator(current_host):
+                if await rejected(current_host):
                     return FetchOutcome(
                         ok=False,
                         error=(
@@ -146,6 +228,7 @@ async def fetch_url_as_markdown(
                             error=f"HTTP {response.status_code} from {final_url}.",
                         )
                     raw = await _bounded_read(response, MAX_RESPONSE_BYTES)
+                    content_type = response.headers.get("content-type", "")
                     break
             else:  # pragma: no cover — the loop returns at its redirect limit
                 return FetchOutcome(ok=False, error="Too many HTTP redirects.")
@@ -154,7 +237,10 @@ async def fetch_url_as_markdown(
     except Exception as exc:  # pragma: no cover — defensive
         return FetchOutcome(ok=False, error=f"Unexpected fetch failure: {exc}")
 
-    title, body = _extract_readable(raw, base_url=final_url)
+    if _is_plain_text(content_type):
+        title, body = "", raw.strip("\r\n")
+    else:
+        title, body = _extract_readable(raw, base_url=final_url)
     truncated = False
     if len(body) > max_chars:
         body = body[:max_chars].rstrip() + "\n…[truncated]"
@@ -165,6 +251,95 @@ async def fetch_url_as_markdown(
 # ---------------------------------------------------------------------------
 # Internals
 # ---------------------------------------------------------------------------
+
+
+def _resolve_backend_name(backend: str | None) -> str | None:
+    """Map the ``backend`` argument to a registered fetch-backend name.
+
+    ``None`` means "whatever the deployment default says"
+    (``DEEPTUTOR_FETCH_BACKEND``, else the persisted system setting, else
+    local). Unknown names return ``None`` so the caller can surface a hard
+    error — an explicit per-call override naming a backend that doesn't
+    exist must not silently become local.
+    """
+    from deeptutor.services.config import SUPPORTED_FETCH_PROVIDERS
+
+    if backend is None:
+        from deeptutor.services.fetch import resolve_fetch_backend
+
+        return resolve_fetch_backend()
+    name = backend.strip().lower()
+    return name if name in SUPPORTED_FETCH_PROVIDERS else None
+
+
+async def _fetch_via_backend(
+    backend_name: str,
+    url: str,
+    *,
+    max_chars: int,
+    timeout_s: float,
+    user_agent: str,
+) -> FetchOutcome | None:
+    """Run a remote fetch backend; ``None`` means "fall back to local".
+
+    Failure semantics split by what can be retried: a retryable backend
+    error (auth, balance, throttle, network — see
+    :class:`~deeptutor.services.fetch.base.FetchProviderError`) answers
+    ``None`` so the local extractor still serves the call, while hard
+    failures (400/404/413, an empty body, or a non-retryable provider
+    error) come back as a failing outcome — the same meaning as today's
+    ``HTTP >= 400`` branch. A crashing adapter is treated as retryable so
+    a broken backend never takes ``web_fetch`` down.
+    """
+    from deeptutor.services.fetch import get_fetch_provider
+    from deeptutor.services.fetch.base import FetchProviderError, redact_fetch_error
+
+    try:
+        provider = get_fetch_provider(backend_name)
+        outcome = await provider.fetch(
+            url, max_chars=max_chars, timeout_s=timeout_s, user_agent=user_agent
+        )
+    except FetchProviderError as exc:
+        if not exc.retryable:
+            return FetchOutcome(ok=False, url=url, error=exc.message)
+        # Exception text can echo Authorization headers / API keys back, so
+        # only the redacted form is ever logged.
+        logger.warning(
+            "Fetch backend %r unavailable (%s); falling back to local extraction.",
+            backend_name,
+            redact_fetch_error(exc),
+        )
+        return None
+    except Exception as exc:  # pragma: no cover — defensive
+        logger.warning(
+            "Fetch backend %r raised (%s); falling back to local extraction.",
+            backend_name,
+            redact_fetch_error(exc),
+        )
+        return None
+
+    if not outcome.ok:
+        return outcome
+    markdown = outcome.markdown or ""
+    if not markdown.strip():
+        return FetchOutcome(
+            ok=False,
+            url=url,
+            error=f"Fetch backend {backend_name!r} returned no content.",
+        )
+    truncated = False
+    if len(markdown) > max_chars:
+        markdown = markdown[:max_chars].rstrip() + "\n…[truncated]"
+        truncated = True
+    # Remote backends can't report the post-redirect final URL, so the
+    # requested URL is what citations get (documented trade-off).
+    return FetchOutcome(
+        ok=True,
+        markdown=markdown,
+        url=outcome.url or url,
+        title=outcome.title,
+        truncated=truncated,
+    )
 
 
 def _default_client_factory(*, timeout: float, user_agent: str) -> httpx.AsyncClient:
@@ -182,11 +357,20 @@ def _is_disallowed_host(host: str) -> bool:
     names. Every resolved address must be public because the HTTP client later
     connects by hostname and may select any answer. DNS failures and malformed
     answer rows are treated as disallowed so validation fails closed.
+
+    Two operator opt-ins relax that, both from
+    :mod:`deeptutor.services.net_policy`: a Fake-IP proxy synthesises private
+    addresses for public hostnames (#2739, #2889), so a *hostname* answer inside
+    a declared range is not counted as private; and
+    ``ssrf_protection_enabled=false`` drops the RFC1918/ULA layer for
+    self-hosted LAN targets. Loopback, link-local and metadata answers stay
+    refused under both.
     """
 
+    policy = current_policy()
     candidate = host.strip("[]")
     try:
-        return _is_disallowed_ip(ipaddress.ip_address(candidate))
+        return _is_disallowed_ip(ipaddress.ip_address(candidate), policy=policy)
     except ValueError:
         pass
     lower = candidate.lower()
@@ -205,20 +389,30 @@ def _is_disallowed_host(host: str) -> bool:
             ip = ipaddress.ip_address(info[4][0])
         except (IndexError, TypeError, ValueError):
             return True
-        if _is_disallowed_ip(ip):
-            return True
+        if not _is_disallowed_ip(ip, policy=policy):
+            continue
+        # A synthetic answer for a hostname is the proxy's own bookmark; every
+        # other disallowed answer for the same name still fails the gate.
+        if is_synthetic_answer(ip, host=candidate, policy=policy):
+            continue
+        return True
     return False
 
 
-def _is_disallowed_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
-    return (
-        ip.is_private
-        or ip.is_loopback
-        or ip.is_link_local
-        or ip.is_multicast
-        or ip.is_reserved
-        or ip.is_unspecified
-    )
+def _is_disallowed_ip(
+    ip: ipaddress.IPv4Address | ipaddress.IPv6Address,
+    *,
+    policy: NetPolicy | None = None,
+) -> bool:
+    # Loopback, link-local, metadata and unassigned space: never allowed, not
+    # even when the private-network layer is switched off.
+    if is_always_refused(ip):
+        return True
+    if ip.is_multicast or ip.is_unspecified:
+        return True
+    if not (policy or current_policy()).protection_enabled:
+        return False
+    return ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved
 
 
 async def _bounded_read(response: httpx.Response, limit: int) -> str:
@@ -308,6 +502,17 @@ def _detect_encoding(body: bytes, content_type: str) -> str:
     if sniffed and not sniffed.startswith("utf-16"):
         return sniffed
     return "utf-8"
+
+
+def _is_plain_text(content_type: str) -> bool:
+    """Whether the server labelled the body as text without markup.
+
+    Source files, YAML and CSV must keep their indentation and any ``<...>``.
+    """
+    mime = content_type.partition(";")[0].strip().lower()
+    if "html" in mime or "xml" in mime:
+        return False
+    return mime.startswith("text/") or mime.endswith(("json", "yaml"))
 
 
 def _extract_readable(html_or_text: str, base_url: str = "") -> tuple[str, str]:

@@ -8,6 +8,7 @@ Covers three fixes:
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import pytest
@@ -32,6 +33,32 @@ def test_base_url_trailing_v1_is_not_doubled() -> None:
 def test_base_url_without_v1_is_preserved() -> None:
     provider = _provider(api_base="https://proxy.example.com/anthropic")
     assert str(provider._client.base_url).rstrip("/") == "https://proxy.example.com/anthropic"
+
+
+def test_tool_ids_from_other_providers_are_made_valid_and_stay_paired() -> None:
+    """Codex history stores ``call_id|item_id``, which the API rejects."""
+    _, messages = _provider()._convert_messages(
+        [
+            {"role": "user", "content": "look it up"},
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": "call_abc|fc_def",
+                        "type": "function",
+                        "function": {"name": "rag", "arguments": "{}"},
+                    }
+                ],
+            },
+            {"role": "tool", "tool_call_id": "call_abc|fc_def", "content": "found"},
+        ]
+    )
+
+    tool_use = next(b for b in messages[1]["content"] if b["type"] == "tool_use")
+    tool_result = messages[2]["content"][0]
+    assert tool_use["id"] == tool_result["tool_use_id"]
+    assert re.fullmatch(r"[a-zA-Z0-9_-]+", tool_use["id"])
 
 
 def _kwargs(provider: AnthropicProvider, model: str) -> dict[str, Any]:
@@ -165,25 +192,55 @@ def test_effort_based_families_map_real_effort_to_adaptive_thinking() -> None:
         assert kwargs["max_tokens"] == 1024, model  # no budget headroom inflation
 
 
-@pytest.mark.parametrize(
-    "model",
-    [
-        "claude-opus-4-7",
-        "claude-opus-4-8",
-        "claude-opus-5",
-        "claude-sonnet-5",
-        "claude-haiku-5",
-        "claude-fable-5",
-        "claude-mythos-5",
-    ],
-)
+# https://platform.claude.com/docs/en/build-with-claude/thinking/reference/configuration
 @pytest.mark.parametrize("effort", ["none", "minimal", "minimum"])
-def test_effort_based_families_omit_thinking_for_off_sentinels(model: str, effort: str) -> None:
-    provider = _provider()
-    kwargs = _kwargs_with_effort(provider, model, effort)
-    assert "thinking" not in kwargs
+@pytest.mark.parametrize(
+    "model", ["claude-opus-4-8", "claude-opus-5", "claude-sonnet-5", "claude-haiku-5-5"]
+)
+def test_off_is_sent_to_models_that_can_stop_thinking(model: str, effort: str) -> None:
+    """Opus 5, Sonnet 5 and Haiku 5.5 think when the field is left out."""
+    kwargs = _kwargs_with_effort(_provider(), model, effort)
+    assert kwargs["thinking"] == {"type": "disabled"}
+    assert "output_config" not in kwargs
     assert "temperature" not in kwargs
     assert "temperature" not in kwargs.get("extra_body", {})
+
+
+@pytest.mark.parametrize("effort", ["none", "minimal", "minimum"])
+@pytest.mark.parametrize("model", ["claude-fable-5-1", "claude-opus-5-6", "claude-sonnet-5-5"])
+def test_off_becomes_the_lowest_level_on_models_that_always_think(model: str, effort: str) -> None:
+    kwargs = _kwargs_with_effort(_provider(), model, effort)
+    assert kwargs["thinking"] == {"type": "adaptive"}
+    assert kwargs["output_config"] == {"effort": "low"}
+
+
+@pytest.mark.parametrize("effort", ["low", "medium", "high", "xhigh", "max"])
+def test_the_chosen_level_reaches_claude(effort: str) -> None:
+    kwargs = _kwargs_with_effort(_provider(), "claude-opus-5-6", effort)
+    assert kwargs["output_config"] == {"effort": effort}
+
+
+@pytest.mark.parametrize("effort", [None, "", "adaptive"])
+def test_no_level_leaves_claude_on_its_default(effort: str | None) -> None:
+    assert "output_config" not in _kwargs_with_effort(_provider(), "claude-opus-5-6", effort)
+
+
+@pytest.mark.parametrize(
+    "model,expected",
+    [("claude-opus-5-6", {"type": "auto"}), ("claude-haiku-5-5", {"type": "any"})],
+)
+def test_forced_tools_are_only_sent_where_claude_takes_them(model: str, expected: dict) -> None:
+    """https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools"""
+    kwargs = _provider()._build_kwargs(
+        messages=[{"role": "user", "content": "hi"}],
+        tools=[{"function": {"name": "t", "description": "", "parameters": {}}}],
+        model=model,
+        max_tokens=1024,
+        temperature=0.7,
+        reasoning_effort=None,
+        tool_choice="required",
+    )
+    assert kwargs["tool_choice"] == expected
 
 
 def test_older_models_keep_budget_tokens_thinking() -> None:
@@ -296,3 +353,58 @@ def test_assistant_blocks_omit_unsigned_history_blocks() -> None:
     )
 
     assert all(block.get("type") != "thinking" for block in blocks)
+
+
+def test_foreign_tool_ids_do_not_alias_other_calls_or_rewrite_history() -> None:
+    ids = ["a|b", "a_b", "调用", AnthropicProvider._tool_id("a|b")]
+    calls = [
+        {"id": id_, "type": "function", "function": {"name": "rag", "arguments": "{}"}}
+        for id_ in ids
+    ]
+    history = [
+        {"role": "user", "content": "search"},
+        {"role": "assistant", "tool_calls": calls},
+        *[{"role": "tool", "tool_call_id": id_, "content": id_} for id_ in ids],
+    ]
+    _, messages = _provider()._convert_messages(history)
+    sent = [block["id"] for block in messages[1]["content"] if block["type"] == "tool_use"]
+    results = [block["tool_use_id"] for block in messages[2]["content"]]
+    assert len(set(sent)) == len(ids)
+    assert sent == results
+    assert all(re.fullmatch(r"[a-zA-Z0-9_-]+", id_) for id_ in sent)
+    assert sent[1] == "a_b"
+    assert [call["id"] for call in calls] == ids
+
+
+def _response(stop_reason: str) -> Any:
+    from types import SimpleNamespace
+
+    return SimpleNamespace(
+        content=[SimpleNamespace(type="text", text="partial")],
+        stop_reason=stop_reason,
+        usage=None,
+    )
+
+
+@pytest.mark.parametrize(
+    ("stop_reason", "expected"),
+    [
+        ("end_turn", "stop"),
+        ("stop_sequence", "stop"),
+        ("tool_use", "tool_calls"),
+        ("max_tokens", "length"),
+        ("model_context_window_exceeded", "context_length_exceeded"),
+        ("refusal", "content_filter"),
+    ],
+)
+def test_stop_reason_is_mapped_to_canonical_finish_reason(stop_reason: str, expected: str) -> None:
+    result = AnthropicProvider._parse_response(_response(stop_reason))
+    assert result.finish_reason == expected
+
+
+def test_context_window_exceeded_is_not_an_output_truncation() -> None:
+    """A full input context must not drive the "continue the answer" recovery."""
+    from deeptutor.services.llm import finish_was_truncated
+
+    result = AnthropicProvider._parse_response(_response("model_context_window_exceeded"))
+    assert not finish_was_truncated(result.finish_reason)

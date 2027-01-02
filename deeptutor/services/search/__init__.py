@@ -121,11 +121,18 @@ def _run_provider(
     query: str,
     provider_kwargs: dict[str, Any],
 ) -> tuple[WebSearchResponse, bool]:
-    """Run one query through *provider_name*, also reporting answer support."""
+    """Run one query, also reporting whether the provider answered it itself."""
     search_provider = get_provider(provider_name, **provider_kwargs)
     _logger.info(f"[{search_provider.name}] Searching: {query[:50]}...")
     response = search_provider.search(query, **provider_kwargs)
-    return response, search_provider.supports_answer
+    # A provider that can write answers does not always write one.
+    response.answer = (response.answer or "").strip()
+    supports_answer = search_provider.supports_answer and bool(response.answer)
+    if not supports_answer:
+        limit = provider_kwargs["max_results"]
+        response.search_results = response.search_results[:limit]
+        response.citations = response.citations[:limit]
+    return response, supports_answer
 
 
 def web_search(
@@ -169,6 +176,7 @@ def web_search(
         )
 
     api_key, base_url = _credentials_for(provider_name, resolved)
+    api_key = provider_kwargs.get("api_key") or api_key
     base_url = provider_kwargs.get("base_url") or base_url
     missing = search_missing_credential(provider_name, api_key, base_url)
     if missing:
@@ -190,6 +198,10 @@ def web_search(
     provider_kwargs.setdefault("max_results", resolved.max_results)
     if resolved.proxy and "proxy" not in provider_kwargs:
         provider_kwargs["proxy"] = resolved.proxy
+    # Providers without an engine concept just ignore the kwarg; an explicit
+    # request-level value keeps winning over the profile's.
+    if resolved.search_engine:
+        provider_kwargs.setdefault("search_engine", resolved.search_engine)
 
     # A rate-limited or unreachable engine costs the query its first choice, not
     # the whole turn: fall through the user's other configured search profiles
@@ -279,6 +291,7 @@ def get_current_config() -> dict[str, Any]:
         "base_url": resolved.base_url,
         "max_results": resolved.max_results,
         "proxy": resolved.proxy,
+        "search_engine": resolved.search_engine,
         "providers": get_providers_info(),
         "supported_providers": sorted(SUPPORTED_SEARCH_PROVIDERS),
         "deprecated_providers": sorted(DEPRECATED_SEARCH_PROVIDERS),

@@ -3,7 +3,7 @@
 import type { LearningOrigin } from '@/lib/learning-library'
 import { apiFetch, apiUrl } from '@/lib/api'
 import { scopedUrl } from '@/lib/workspace-scope'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { SUBAGENT_KB_TYPE } from '@/lib/knowledge-helpers'
 import type { TopicSourceInput, TopicSourceKind } from '@/lib/learning-api'
@@ -61,11 +61,30 @@ export interface SourceLibrary {
   chats: SourceCandidate[]
   /** Questions from every workspace, each carrying its origin. */
   questionSets: SourceCandidate[]
+  /** The question bank is searched and paged by the server, unlike the other kinds. */
+  questionPage?: {
+    /** The search `questionSets` answers; null until a first page lands. */
+    query: string | null
+    /** Questions matching `query`, including those not loaded yet. */
+    matches: number
+    /** Every question in the bank, whatever the search. Undefined while unknown. */
+    total?: number
+    hasMore: boolean
+    loading: boolean
+    search: (query: string) => void
+    more: () => void
+  }
   /** Co-Writer drafts — the learner's own writing on the subject. */
   drafts: SourceCandidate[]
   /** Study partners and partner groups; their transcripts load on open. */
   partners: SourceCandidate[]
   failures: string[]
+  /**
+   * Library fields whose request has not settled yet. Each kind lands on its
+   * own, so a ready knowledge base is selectable while a large question bank
+   * is still loading. Absent on a fully-resolved library built by hand.
+   */
+  loadingKinds?: string[]
 }
 
 /** What one expandable row's child list is doing right now. */
@@ -92,6 +111,54 @@ const EMPTY_LIBRARY: SourceLibrary = {
 //: Entries listed under one question-bank category.
 const MAX_CATEGORY_ENTRIES = 50
 
+/** A library field, also used as the picker's tab key. */
+type SourceField =
+  | 'books'
+  | 'notebooks'
+  | 'knowledgeBases'
+  | 'chats'
+  | 'questionSets'
+  | 'drafts'
+  | 'partners'
+
+/** The dashboard source-library endpoint kinds, in fetch order. */
+type SourceRequestKind = 'books' | 'notebooks' | 'knowledge' | 'chats' | 'practice' | 'drafts'
+
+const SOURCE_REQUEST_KINDS: SourceRequestKind[] = [
+  'books',
+  'notebooks',
+  'knowledge',
+  'chats',
+  'practice',
+  'drafts',
+]
+
+const KIND_FIELD: Record<SourceRequestKind, SourceField> = {
+  books: 'books',
+  notebooks: 'notebooks',
+  knowledge: 'knowledgeBases',
+  chats: 'chats',
+  practice: 'questionSets',
+  drafts: 'drafts',
+}
+
+const SOURCE_FIELDS: SourceField[] = [
+  'books',
+  'notebooks',
+  'knowledgeBases',
+  'chats',
+  'questionSets',
+  'drafts',
+  'partners',
+]
+
+//: Every field starts out loading; each clears as its own request settles.
+const INITIAL_LIBRARY: SourceLibrary = { ...EMPTY_LIBRARY, loadingKinds: [...SOURCE_FIELDS] }
+
+//: `query`, `offset` and `total` describe the rows on screen, never a request
+//: still in flight or one that failed.
+const INITIAL_QUESTION_PAGE = { query: null as string | null, offset: 0, total: 0, loading: false }
+
 type Translate = (cn: string, en: string, vars?: Record<string, string | number>) => string
 
 /**
@@ -107,104 +174,199 @@ export function catalogTranslate(
     zh ? cn.replace(/\{\{(\w+)\}\}/g, (_, name: string) => String(vars?.[name] ?? '')) : t(en, vars)
 }
 
+function questionCandidate(row: Record<string, unknown>, tr: Translate): SourceCandidate {
+  return { key: JSON.stringify([row.content_workspace_id ?? '', 'question_bank', row.id]), kind: 'question_bank', sourceId: String(row.id), label: String(row.question || tr('未命名', 'Untitled')), detail: '', excerpt: String(row.question || ''), content_workspace_id: String(row.content_workspace_id ?? ''), content_workspace_name: String(row.content_workspace_name ?? ''), available: row.available !== false && !row.unreadable }
+}
+
 export function useTopicSourceLibrary(tr: Translate) {
-  const [library, setLibrary] = useState<SourceLibrary>(EMPTY_LIBRARY)
+  const [library, setLibrary] = useState<SourceLibrary>(INITIAL_LIBRARY)
   const [loading, setLoading] = useState(true)
+  const [questionPage, setQuestionPage] = useState(INITIAL_QUESTION_PAGE)
+  const [questionTotal, setQuestionTotal] = useState<{ epoch: number; count?: number }>({ epoch: 0 })
+  const [questionSeen, setQuestionSeen] = useState<Record<string, SourceCandidate>>({})
+  const questionEpoch = useRef(0)
+  // The search last asked for; null after a failure, so asking again retries.
+  const wantedQuestions = useRef<string | null>('')
+  // An unsearched answer knows the size of the bank even when a newer search
+  // has replaced its rows. Only a newer unsearched answer may correct it.
+  const noteQuestionTotal = useCallback((epoch: number, count: number | undefined) => {
+    setQuestionTotal(previous => (epoch < previous.epoch ? previous : { epoch, count }))
+  }, [])
+  const loadQuestions = useCallback(async (query: string, offset = 0) => {
+    const epoch = ++questionEpoch.current
+    wantedQuestions.current = query
+    setQuestionPage(previous => ({ ...previous, loading: true }))
+    try {
+      const params = new URLSearchParams({ search: query, offset: String(offset), limit: '50' })
+      const value = await sourceRequest<{ items: Record<string, unknown>[]; total: number }>(`/api/dashboard/source-library/practice?${params}`)
+      if (!query) noteQuestionTotal(epoch, value.total)
+      if (epoch !== questionEpoch.current) return
+      const rows = value.items.map(row => questionCandidate(row, tr))
+      setQuestionSeen(previous => ({ ...previous, ...Object.fromEntries(rows.map(row => [row.key, row])) }))
+      setLibrary(previous => ({ ...previous, loadingKinds: (previous.loadingKinds ?? []).filter(kind => kind !== 'questionSets'), questionSets: offset ? [...previous.questionSets, ...rows.filter(row => !previous.questionSets.some(old => old.key === row.key))] : rows, failures: previous.failures.filter(value => value !== 'practice') }))
+      setQuestionPage({ query, offset: offset + rows.length, total: value.total, loading: false })
+    } catch {
+      if (epoch !== questionEpoch.current) return
+      // A failed "Load more" leaves its rows in place, and they still answer the search.
+      if (!offset) wantedQuestions.current = null
+      setLibrary(previous => ({ ...previous, loadingKinds: (previous.loadingKinds ?? []).filter(kind => kind !== 'questionSets'), failures: [...new Set([...previous.failures, 'practice'])] }))
+      setQuestionPage(previous => ({ ...previous, loading: false }))
+    }
+  }, [noteQuestionTotal, tr])
+  const searchQuestions = useCallback((text: string) => {
+    const query = text.trim()
+    // Coming back to the tab must not throw away the pages already loaded.
+    if (query !== wantedQuestions.current) void loadQuestions(query)
+  }, [loadQuestions])
+  const moreQuestions = useCallback(() => {
+    if (!questionPage.loading && questionPage.query !== null) void loadQuestions(questionPage.query, questionPage.offset)
+  }, [loadQuestions, questionPage])
 
   useEffect(() => {
     let disposed = false
-    const kinds = ['books', 'notebooks', 'knowledge', 'chats', 'practice', 'drafts'] as const
-    Promise.all([
-      Promise.allSettled(
-        kinds.map(kind =>
-          sourceRequest<{ items: Record<string, unknown>[]; unavailable_workspaces: string[] }>(
-            `/api/dashboard/source-library/${kind}`
-          )
-        )
-      ),
-      listPartners().catch(() => []),
-      listPartnerGroups().catch(() => []),
-    ]).then(([results, partners, groups]) => {
-      if (disposed) return
-      const failures: string[] = []
-      const rows = (index: number) => {
-        const result = results[index]
-        if (result.status === 'rejected') {
-          failures.push(kinds[index])
-          return []
-        }
-        if (result.value.unavailable_workspaces.length) failures.push(kinds[index])
-        return result.value.items
-      }
-      const candidate = (
-        row: Record<string, unknown>,
-        kind: SourceCandidateKind,
-        id: unknown,
-        label: unknown,
-        detail: unknown = ''
-      ): SourceCandidate => ({
-        key: JSON.stringify([row.content_workspace_id ?? '', kind, id]),
-        kind,
-        sourceId: String(id),
-        label: String(label || tr('未命名', 'Untitled')),
-        detail: String(detail || ''),
-        content_workspace_id: String(row.content_workspace_id ?? ''),
-        content_workspace_name: String(row.content_workspace_name || ''),
-        available: row.available !== false && !row.unreadable,
-      })
-      setLibrary({
-        books: rows(0).map(row => candidate(row, 'book', row.id, row.title)),
-        notebooks: rows(1).map(row => candidate(row, 'notebook', row.id, row.name)),
-        knowledgeBases: rows(2)
-          .filter(
-            row => (row.metadata as Record<string, unknown> | undefined)?.type !== SUBAGENT_KB_TYPE
-          )
-          .map(row => ({
-            ...candidate(row, 'knowledge_base', row.id || row.name, row.name),
-            expandable: true,
-          })),
-        chats: rows(3).map(row => ({
-          ...candidate(row, 'chat', row.session_id, row.title),
-          excerpt: String(row.last_message || ''),
-        })),
-        questionSets: rows(4).map(row => ({
-          ...candidate(row, 'question_bank', row.id, row.question),
-          excerpt: String(row.question || ''),
-        })),
-        drafts: rows(5).map(row => ({
-          ...candidate(row, 'cowriter', row.id, row.title),
-          excerpt: String(row.preview || ''),
-        })),
-        partners: [
-          ...partners.map(row => ({
-            key: `partner:${row.partner_id}`,
-            kind: 'partner' as const,
-            sourceId: row.partner_id,
-            label: row.name,
-            detail: '',
-            available: true,
-            selectable: false,
-            expandable: true,
-          })),
-          ...groups.map(row => ({
-            key: `partner_group_root:${row.group_id}`,
-            kind: 'partner_group_root' as const,
-            sourceId: row.group_id,
-            label: row.name,
-            detail: '',
-            available: true,
-            selectable: false,
-            expandable: true,
-          })),
-        ],
-        failures,
-      })
-      setLoading(false)
+    const questionVersion = ++questionEpoch.current
+    wantedQuestions.current = ''
+    setQuestionPage(INITIAL_QUESTION_PAGE)
+    setQuestionTotal({ epoch: questionVersion })
+    setQuestionSeen({})
+    setLibrary(INITIAL_LIBRARY)
+    setLoading(true)
+
+    const candidate = (
+      row: Record<string, unknown>,
+      kind: SourceCandidateKind,
+      id: unknown,
+      label: unknown,
+      detail: unknown = ''
+    ): SourceCandidate => ({
+      key: JSON.stringify([row.content_workspace_id ?? '', kind, id]),
+      kind,
+      sourceId: String(id),
+      label: String(label || tr('未命名', 'Untitled')),
+      detail: String(detail || ''),
+      content_workspace_id: String(row.content_workspace_id ?? ''),
+      content_workspace_name: String(row.content_workspace_name || ''),
+      available: row.available !== false && !row.unreadable,
     })
+
+    const mapRows = (
+      kind: SourceRequestKind,
+      items: Record<string, unknown>[]
+    ): SourceCandidate[] => {
+      switch (kind) {
+        case 'books':
+          return items.map(row => candidate(row, 'book', row.id, row.title))
+        case 'notebooks':
+          return items.map(row => candidate(row, 'notebook', row.id, row.name))
+        case 'knowledge':
+          return items
+            .filter(
+              row => (row.metadata as Record<string, unknown> | undefined)?.type !== SUBAGENT_KB_TYPE
+            )
+            .map(row => ({
+              ...candidate(row, 'knowledge_base', row.id || row.name, row.name),
+              expandable: true,
+            }))
+        case 'chats':
+          return items.map(row => ({
+            ...candidate(row, 'chat', row.session_id, row.title),
+            excerpt: String(row.last_message || ''),
+          }))
+        case 'practice':
+          return items.map(row => questionCandidate(row, tr))
+        case 'drafts':
+          return items.map(row => ({
+            ...candidate(row, 'cowriter', row.id, row.title),
+            excerpt: String(row.preview || ''),
+          }))
+      }
+    }
+
+    // Each kind lands in its own slice as its request settles, so a ready
+    // knowledge base is selectable while a large question bank is still loading
+    // (or has failed) instead of waiting on the slowest kind.
+    const land = (field: SourceField, rows: SourceCandidate[], failure?: string) => {
+      if (disposed) return
+      setLibrary(previous => {
+        const next: SourceLibrary = {
+          ...previous,
+          loadingKinds: (previous.loadingKinds ?? []).filter(kind => kind !== field),
+          failures:
+            failure && !previous.failures.includes(failure)
+              ? [...previous.failures, failure]
+              : previous.failures,
+        }
+        next[field] = rows
+        return next
+      })
+    }
+
+    const tasks: Promise<void>[] = SOURCE_REQUEST_KINDS.map(kind =>
+      sourceRequest<{ items: Record<string, unknown>[]; unavailable_workspaces: string[]; total?: number }>(
+        `/api/dashboard/source-library/${kind}`
+      )
+        .then(value => {
+          if (disposed) return
+          if (kind === 'practice') {
+            noteQuestionTotal(questionVersion, value.total)
+            if (questionVersion !== questionEpoch.current) return
+          }
+          const rows = mapRows(kind, value.items)
+          if (kind === 'practice') {
+            setQuestionPage({ query: '', offset: rows.length, total: value.total ?? rows.length, loading: false })
+            setQuestionSeen(Object.fromEntries(rows.map(row => [row.key, row])))
+          }
+          land(KIND_FIELD[kind], rows, value.unavailable_workspaces.length ? kind : undefined)
+        })
+        .catch(() => {
+          if (kind === 'practice') {
+            // A newer search owns the list now; this failure must not empty it.
+            if (questionVersion !== questionEpoch.current) return
+            wantedQuestions.current = null
+          }
+          land(KIND_FIELD[kind], [], kind)
+        })
+    )
+
+    tasks.push(
+      Promise.all([listPartners().catch(() => []), listPartnerGroups().catch(() => [])]).then(
+        ([partners, groups]) =>
+          land('partners', [
+            ...partners.map(row => ({
+              key: `partner:${row.partner_id}`,
+              kind: 'partner' as const,
+              sourceId: row.partner_id,
+              label: row.name,
+              detail: '',
+              available: true,
+              selectable: false,
+              expandable: true,
+            })),
+            ...groups.map(row => ({
+              key: `partner_group_root:${row.group_id}`,
+              kind: 'partner_group_root' as const,
+              sourceId: row.group_id,
+              label: row.name,
+              detail: '',
+              available: true,
+              selectable: false,
+              expandable: true,
+            })),
+          ])
+      )
+    )
+
+    // The aggregate still reports when everything has settled, for callers that
+    // gate on the whole library; the per-field slices above are already usable.
+    Promise.allSettled(tasks).then(() => {
+      if (!disposed) setLoading(false)
+    })
+
     return () => {
       disposed = true
+      questionEpoch.current += 1
     }
-  }, [tr])
+  }, [noteQuestionTotal, tr])
 
   // Child lists are fetched per row, only when the learner opens one: a
   // workspace with a dozen libraries, categories and partners would otherwise
@@ -252,16 +414,16 @@ export function useTopicSourceLibrary(tr: Translate) {
         ...library.notebooks,
         ...library.knowledgeBases,
         ...library.chats,
-        ...library.questionSets,
+        ...Object.values(questionSeen),
         ...library.drafts,
         ...library.partners,
         ...Object.values(childLists).flatMap(entry => entry.candidates),
         // Containers are opened, never chosen — keeping them out here means
         // neither the selection nor hydration has to know about them.
       ].filter(candidate => candidate.selectable !== false),
-    [library, childLists]
+    [library, childLists, questionSeen]
   )
-  return { library, loading, candidates, childLists, loadChildren }
+  return { library: { ...library, questionPage: { query: questionPage.query, matches: questionPage.total, total: questionTotal.count, hasMore: questionPage.offset < questionPage.total, loading: questionPage.loading, search: searchQuestions, more: moreQuestions } }, loading, candidates, childLists, loadChildren }
 }
 
 /** One expandable row's children, by kind. Throws so the caller can show why. */

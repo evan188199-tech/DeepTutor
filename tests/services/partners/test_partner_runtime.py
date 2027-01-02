@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from typing import Any
 
 import pytest
@@ -705,6 +706,117 @@ class TestOutboundThreadRouting:
         assert out.metadata["message_id"] == 999
 
     @pytest.mark.asyncio
+    async def test_final_reply_echoes_matrix_thread_ids(self, partners_root, fake_orchestrator):
+        """#3628: Matrix m.thread replies must stay in their thread."""
+        fake_orchestrator.script = finish("reply text")
+        runner = _runner(partners_root)
+        msg = InboundMessage(
+            channel="matrix",
+            sender_id="@alice:example.org",
+            chat_id="!room:example.org",
+            content="hi from a thread",
+            metadata={
+                "thread_root_event_id": "$root",
+                "thread_reply_to_event_id": "$msg",
+            },
+        )
+
+        await runner._handle_inbound(msg)
+        out = await runner.bus.outbound.get()
+        assert out.metadata["thread_root_event_id"] == "$root"
+        assert out.metadata["thread_reply_to_event_id"] == "$msg"
+
+    def test_matrix_thread_meta_builds_thread_relation(self):
+        """Inbound Matrix metadata survives the runtime helper and rebuilds
+        the outbound m.thread relation with the right root/reply IDs."""
+        pytest.importorskip("nio")
+        from deeptutor.partners.channels.matrix import MatrixChannel
+        from deeptutor.services.partners.runtime import _thread_delivery_meta
+
+        msg = InboundMessage(
+            channel="matrix",
+            sender_id="@alice:example.org",
+            chat_id="!room:example.org",
+            content="hi from a thread",
+            metadata={
+                "thread_root_event_id": "$root",
+                "thread_reply_to_event_id": "$msg",
+            },
+        )
+
+        relates_to = MatrixChannel._build_thread_relates_to(_thread_delivery_meta(msg))
+        assert relates_to == {
+            "rel_type": "m.thread",
+            "event_id": "$root",
+            "m.in_reply_to": {"event_id": "$msg"},
+            "is_falling_back": True,
+        }
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("channel", "inbound", "echoed"),
+        [
+            (
+                "slack",
+                {"event": {"ts": "111.333"}, "thread_ts": "111.222", "channel_type": "channel"},
+                {"thread_ts": "111.222", "channel_type": "channel"},
+            ),
+            (
+                "mattermost",
+                {"root_id": "root-7", "channel_type": "O", "post_id": "post-9"},
+                {"root_id": "root-7"},
+            ),
+        ],
+    )
+    async def test_slack_and_mattermost_messages_stay_in_the_thread(
+        self, partners_root, fake_orchestrator, channel, inbound, echoed
+    ):
+        """These adapters nest their thread ids under the channel name."""
+        fake_orchestrator.script = [
+            *narration_round("c1", "exploring…"),
+            event(StreamEventType.TOOL_CALL, content="rag", metadata={"args": {"query": "hello"}}),
+            *finish("done"),
+        ]
+        runner = _runner(partners_root)
+        msg = InboundMessage(
+            channel=channel,
+            sender_id="u1",
+            chat_id="c1",
+            content="hi from a thread",
+            metadata={channel: inbound},
+        )
+
+        await runner._handle_inbound(msg)
+        published = []
+        while not runner.bus.outbound.empty():
+            published.append(await runner.bus.outbound.get())
+
+        assert [out.metadata.get("_tool_hint") for out in published] == [False, True, None]
+        for out in published:
+            assert out.metadata[channel] == echoed
+
+    @pytest.mark.asyncio
+    async def test_mattermost_direct_message_reply_is_not_threaded(
+        self, partners_root, fake_orchestrator
+    ):
+        """The adapter sets a root id for direct messages as well."""
+        fake_orchestrator.script = finish("reply text")
+        runner = _runner(partners_root)
+        msg = InboundMessage(
+            channel="mattermost",
+            sender_id="u1",
+            chat_id="dm-1",
+            content="hi",
+            metadata={
+                "mattermost": {"root_id": "post-9", "channel_type": "D", "post_id": "post-9"}
+            },
+        )
+
+        await runner._handle_inbound(msg)
+        out = await runner.bus.outbound.get()
+        assert "mattermost" not in out.metadata
+
+    @pytest.mark.asyncio
     async def test_progress_hint_echoes_inbound_thread_id(self, partners_root, fake_orchestrator):
         fake_orchestrator.script = narration_round("c1", "exploring…") + finish("done")
         runner = _runner(partners_root)
@@ -942,15 +1054,16 @@ class TestContextAssembly:
         } in context.conversation_history
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("content", ["what is in this image?", ""])
     async def test_image_media_becomes_context_attachment_and_session_record(
-        self, partners_root, fake_orchestrator
+        self, partners_root, fake_orchestrator, content
     ):
         image_path = partners_root / "image.png"
         image_path.parent.mkdir(parents=True, exist_ok=True)
         image_path.write_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * 32)
         fake_orchestrator.script = finish("saw it")
         runner = _runner(partners_root)
-        msg = _msg("what is in this image?")
+        msg = _msg(content)
         msg.media = [str(image_path)]
 
         await runner.process_message(msg)
@@ -960,6 +1073,7 @@ class TestContextAssembly:
         assert context.attachments[0].type == "image"
         assert context.attachments[0].filename == "image.png"
         records = _shared_store().messages("telegram:42")
+        assert [record["role"] for record in records] == ["user", "assistant"]
         assert records[0]["attachments"][0]["type"] == "image"
         assert records[0]["attachments"][0]["filename"] == "image.png"
 
@@ -1130,6 +1244,104 @@ class TestSessionStoreOps:
         assert [m["content"] for m in store.messages("web-b")] == ["q1", "a1"]
         # Events ride along so the branched copy rehydrates its trace too.
         assert store.messages("web-b")[1].get("events")
+
+    def test_image_only_history_replays_the_stored_model_turn(self, partners_root):
+        store = _shared_store()
+        image = [{"type": "image_url", "image_url": {"url": "https://example.test/photo.png"}}]
+        turn = {
+            "version": 1,
+            "messages": [
+                {"role": "user", "content": image},
+                {"role": "assistant", "content": "saw it"},
+            ],
+        }
+        store.append(
+            "web-image",
+            "user",
+            "",
+            attachments=[
+                {
+                    "type": "image",
+                    "filename": "photo.png",
+                    "path": "/tmp/photo.png",
+                }
+            ],
+        )
+        store.append("web-image", "assistant", "saw it", metadata={"model_turn": turn})
+
+        assert [row["role"] for row in store.messages("web-image")] == ["user", "assistant"]
+        assert store.messages("web-image")[1]["metadata"] == {}
+        summary = store.list_sessions()[0]
+        assert (summary["message_count"], summary["title"], summary["last_message"]) == (
+            2,
+            "",
+            "saw it",
+        )
+        assert store.conversation_history("web-image") == [
+            {"role": "assistant", "content": "saw it"}
+        ]
+        assert store.model_history("web-image") == turn["messages"]
+
+    def test_image_only_records_do_not_consume_text_history_budget(self, partners_root):
+        store = _shared_store()
+        store.append("text-budget", "user", "before")
+        store.append(
+            "text-budget",
+            "user",
+            "",
+            attachments=[
+                {
+                    "type": "image",
+                    "filename": "photo.png",
+                }
+            ],
+        )
+        store.append("text-budget", "assistant", "saw it")
+
+        assert store.conversation_history("text-budget", max_messages=2) == [
+            {"role": "user", "content": "before"},
+            {"role": "assistant", "content": "saw it"},
+        ]
+
+    @pytest.mark.parametrize("attachments", ["photo.png", ["photo.png"], [{}], [{"type": "image"}]])
+    def test_malformed_attachments_do_not_admit_empty_records(self, partners_root, attachments):
+        store = _shared_store()
+        store._path("bad").write_text(
+            json.dumps(
+                {
+                    "role": "user",
+                    "content": "",
+                    "attachments": attachments,
+                }
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+
+        assert store.messages("bad") == []
+        assert store.messages_page("bad")["total"] == 0
+        assert store.model_history("bad") == []
+
+    @pytest.mark.parametrize("existing_content", ["target text", ""])
+    def test_branch_rejects_existing_destination_without_changing_sessions(
+        self, partners_root, existing_content
+    ):
+        store = _shared_store()
+        store.append("web-a", "user", "source text")
+        if existing_content:
+            store.append("web-b", "user", existing_content)
+        else:
+            store._path("web-b").touch()
+        store.set_archived("web-b", True)
+        paths = [store._path("web-a"), store._path("web-b"), store._index_path]
+        before = [path.read_bytes() for path in paths]
+
+        with pytest.raises(FileExistsError):
+            store.branch("web-a", "web-b")
+
+        assert [path.read_bytes() for path in paths] == before
+        assert store.is_archived("web-a") is False
+        assert store.is_archived("web-b") is True
 
     def test_delete_removes_file_and_index(self, partners_root):
         store = _shared_store()
@@ -1332,6 +1544,71 @@ class TestLiveTurn:
             assert mgr.subscribe_web_turn("ada", "web-x") is None
             # The completed turn persisted to the session store.
             assert mgr.session_store("ada").messages("web-x")[-1]["content"] == "done!"
+        finally:
+            await mgr.stop_partner("ada")
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("backup", "success"),
+        [(None, False), ("failed", False), ("recovered", True)],
+        ids=["primary-only", "both-failed", "backup-answered"],
+    )
+    async def test_partner_consult_reports_the_outcome_after_fallback(
+        self, partners_root, fake_orchestrator, monkeypatch, backup, success
+    ):
+        from deeptutor.capabilities.subagent.tools import ConsultSubagentTool
+        from deeptutor.services.partners.manager import PartnerManager
+
+        def failed(reason):
+            return [
+                event(StreamEventType.ERROR, content=reason),
+                event(StreamEventType.RESULT, metadata={"response": ""}),
+                event(StreamEventType.DONE),
+            ]
+
+        primary = {"profile_id": "p1", "model_id": "m1"}
+        secondary = {"profile_id": "p2", "model_id": "m2"}
+        fake_orchestrator.scripts = [failed("primary offline")]
+        # A legitimate answer can quote the human-facing error verbatim.
+        from deeptutor.services.partners.turn_failure import TurnFailure
+
+        answer = TurnFailure("unknown", retryable=True).message()
+        if backup:
+            fake_orchestrator.scripts.append(
+                finish(answer) if success else failed("backup offline")
+            )
+
+        mgr = PartnerManager()
+        monkeypatch.setattr("deeptutor.services.partners.get_partner_manager", lambda: mgr)
+        config = PartnerConfig(
+            name="Ada", llm_selection=primary, backup_llm_selection=secondary if backup else None
+        )
+        mgr.save_config("ada", config, auto_start=False)
+        await mgr.start_partner("ada")
+        state = {}
+        errors = []
+
+        async def sink(_kind, text, metadata):
+            if metadata["subagent_channel"] == "error":
+                errors.append(text)
+
+        try:
+            result = await ConsultSubagentTool().execute(
+                question="hello",
+                event_sink=sink,
+                _subagent={"kind": "partner", "partner_id": "ada", "state": state, "budget": 2},
+            )
+            assert fake_orchestrator.activated_selections == (
+                [primary, secondary] if backup else [primary]
+            )
+            messages = mgr.session_store("ada").messages(state["session_id"])
+            expected = answer if success else messages[-1]["content"]
+            if not success:
+                assert expected and "offline" not in expected
+            assert [msg["content"] for msg in messages] == ["hello", expected]
+            assert result.success is success
+            assert expected in result.content
+            assert all("offline" not in text for text in errors)
         finally:
             await mgr.stop_partner("ada")
 

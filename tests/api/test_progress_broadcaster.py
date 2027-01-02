@@ -50,8 +50,8 @@ async def test_slow_kb_does_not_block_other_subscriptions(broadcaster):
     try:
         await asyncio.wait_for(other_operations(), timeout=1)
         assert fast.sent == [{"type": "progress", "data": {"percent": 2}}]
-        assert broadcaster.get_connection_count("kb-a") == 0
-        assert broadcaster.get_connection_count("kb-b") == 0
+        assert "kb-a" not in broadcaster._connections
+        assert "kb-b" not in broadcaster._connections
     finally:
         slow.release.set()
         await sending
@@ -89,7 +89,7 @@ async def test_failed_send_cleanup_preserves_a_new_subscription(broadcaster):
         failed.release.set()
         await sending
 
-    assert broadcaster.get_connection_count("kb") == 1
+    assert broadcaster._connections["kb"] == {replacement}
     await broadcaster.broadcast("kb", {"percent": 100})
     assert replacement.sent == [{"type": "progress", "data": {"percent": 100}}]
 
@@ -98,7 +98,7 @@ async def test_failed_send_cleanup_preserves_a_new_subscription(broadcaster):
 async def test_failed_sockets_are_removed(broadcaster):
     await broadcaster.connect("kb", _Socket(failed=True))
     await broadcaster.broadcast("kb", {"percent": 1})
-    assert broadcaster.get_connection_count("kb") == 0
+    assert "kb" not in broadcaster._connections
 
 
 @pytest.mark.asyncio

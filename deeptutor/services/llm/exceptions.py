@@ -11,6 +11,14 @@ Maintains parity with upstream dev branch.
 class LLMError(Exception):
     """Base exception for all LLM-related errors."""
 
+    # Any mapped failure can interrupt a stream after a delta reached the reader.
+    partial_response: bool = False
+    # Finished copy for the reader. ``str(exc)`` adds provider and status
+    # prefixes for logs, which this sentence already states.
+    user_message: str = ""
+    # Structured facts about a provider failure that are safe to show.
+    provider_failure: dict[str, object] | None = None
+
     def __init__(
         self,
         message: str,
@@ -67,6 +75,20 @@ class LLMCircuitBreakerError(LLMError):
     """Raised when circuit breaker blocks LLM execution."""
 
     pass
+
+
+class LLMOperationPaused(LLMProviderTransportError):
+    """An uncertain operation must not be replaced by an automatic retry."""
+
+    error_code = "provider_operation_paused"
+    retryable = False
+
+    def __init__(self, reason: str):
+        super().__init__(
+            f"Provider operation paused: {reason}. No replacement was submitted; "
+            "the remote operation may still be running.",
+            partial_response=True,
+        )
 
 
 class LLMAPIError(LLMError):

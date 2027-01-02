@@ -1,4 +1,7 @@
 import { apiFetch, apiUrl } from "@/lib/api";
+import { filenameFromDisposition } from "@/lib/content-disposition";
+
+export { filenameFromDisposition } from "@/lib/content-disposition";
 
 // ── Immersive reading (materials under data/user/workspace/reading) ──
 //
@@ -139,6 +142,14 @@ export interface AnnotationDraft {
   selectors?: ReadingTextSelector[];
 }
 
+export interface PdfHighlightDraft {
+  annotation_id: string;
+  locator: number;
+  quote: string;
+  rects: NormalisedRect[];
+  color: AnnotationColor;
+}
+
 export interface ReadingPosition {
   locator: number;
   source_anchor: string;
@@ -202,6 +213,7 @@ export interface ReadingExtensionManifest {
 }
 
 export interface ReadingExtensionResult {
+  quiz_help?: { question_id: string; hints_used: number };
   type: "card" | "quiz" | "feedback" | "browser_speech";
   title: string;
   message: string;
@@ -371,6 +383,8 @@ export async function runReadingExtension(
     locator: number;
     selection?: string;
     locale?: string;
+    question_id?: string;
+    help_request_id?: string;
   },
 ): Promise<ReadingExtensionResult> {
   return unwrap(
@@ -593,6 +607,21 @@ export async function saveAnnotation(
   );
 }
 
+/** The server creates all of these independent page highlights, or none. */
+export async function savePdfHighlights(
+  materialId: string,
+  revision: number,
+  highlights: PdfHighlightDraft[],
+): Promise<AnnotationItem[]> {
+  return unwrap(
+    await apiFetch(apiUrl(`${BASE}/materials/${materialId}/annotations/pdf-highlights`), {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ revision, highlights }),
+    }),
+  );
+}
+
 export async function deleteAnnotation(
   materialId: string,
   annotationId: string,
@@ -628,27 +657,4 @@ export async function fetchExport(
       response.headers.get("content-disposition"),
     ),
   };
-}
-
-/**
- * Parse a filename out of a Content-Disposition header.
- *
- * Prefers the RFC 5987 `filename*` form so non-ASCII titles (a Chinese paper,
- * say) keep their name instead of arriving as the stripped ASCII fallback.
- */
-export function filenameFromDisposition(
-  header: string | null,
-  fallback = "export",
-): string {
-  if (!header) return fallback;
-  const encoded = /filename\*=UTF-8''([^;]+)/i.exec(header);
-  if (encoded?.[1]) {
-    try {
-      return decodeURIComponent(encoded[1].trim());
-    } catch {
-      // Malformed percent-encoding — fall through to the plain form.
-    }
-  }
-  const plain = /filename="?([^";]+)"?/i.exec(header);
-  return plain?.[1]?.trim() || fallback;
 }

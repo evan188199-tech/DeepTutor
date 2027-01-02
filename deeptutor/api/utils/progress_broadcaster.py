@@ -73,7 +73,3 @@ class ProgressBroadcaster:
                         current.difference_update(to_remove)
                         if not current:
                             del self._connections[kb_name]
-
-    def get_connection_count(self, kb_name: str) -> int:
-        """Get connection count for specified knowledge base"""
-        return len(self._connections.get(kb_name, set()))

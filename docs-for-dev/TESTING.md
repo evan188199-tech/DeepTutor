@@ -28,11 +28,32 @@ python -m pytest tests/app tests/runtime/coordination
 python -m pytest tests/plugins tests/api/test_plugins_router.py
 python -m ruff check .
 python -m ruff format --check .
+pre-commit run mypy --all-files
 lint-imports
 python scripts/check_architecture.py
 python scripts/sync_module_requirements.py --check
 python scripts/check_repo_hygiene.py
 ```
+
+`python scripts/check_architecture.py` enforces the layered dependency rules
+against the committed baseline at `scripts/architecture_baseline.json`. New
+violations fail, and baseline entries that no longer exist must be removed
+(the baseline may only shrink). After removing a recorded violation run:
+
+```bash
+python scripts/check_architecture.py --update-baseline
+```
+
+Growing the baseline is refused unless the change is approved explicitly:
+
+```bash
+python scripts/check_architecture.py --update-baseline --allow-growth
+```
+
+On pull requests, CI also compares the committed baseline with the target
+branch baseline and fails on any new violation entry or enlarged package
+cycle. Maintainers can approve intentional growth with the
+`architecture-baseline-growth` PR label.
 
 These are separate entry points; select the relevant suites rather than
 assuming the first command covers all changes. The full Python suite is
@@ -69,6 +90,20 @@ pure contracts and state logic. Playwright `npm run audit` expects a running
 frontend at `WEB_BASE_URL`; critical and multi-worker projects have separate
 fixture requirements in [`playwright.config.ts`](../web/playwright.config.ts).
 Do not run browser mutations against a learner's only copy of data.
+
+The EPUB projects use the real API. Start a backend and frontend with a fresh,
+disposable `DEEPTUTOR_HOME` and authentication disabled, then point
+`WEB_BASE_URL` at that frontend. No model configuration or provider calls are
+needed. The tests upload unique synthetic EPUBs, create reading collections
+and sessions, and remove their own fixtures afterward. They exercise source
+anchors, chapter navigation, image rendering, and saved CFI restoration on
+the current reading-session route.
+
+```bash
+npx playwright install chromium webkit
+WEB_BASE_URL=http://127.0.0.1:3000 npx playwright test \
+  --project=epub-reader-chromium --project=epub-reader-webkit --workers=1
+```
 
 ## Modules, engines and optional integration
 
