@@ -19,6 +19,8 @@ from .._turn_runtime_shared import (
 logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+
     from deeptutor.services.session.protocol import SessionStoreProtocol
 
 
@@ -30,6 +32,8 @@ class SessionTitleService:
             self,
             execution: _TurnExecution,
             event: StreamEvent,
+            *,
+            persist_terminal: Callable[[dict[str, Any]], Awaitable[dict[str, Any]]] | None = None,
         ) -> dict[str, Any]: ...
 
     async def _maybe_generate_session_title(
