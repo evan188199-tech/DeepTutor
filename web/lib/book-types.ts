@@ -141,6 +141,7 @@ export interface Spine {
 }
 
 export interface BookProposal {
+  source_chapter_titles?: string
   title: string;
   description: string;
   scope: string;

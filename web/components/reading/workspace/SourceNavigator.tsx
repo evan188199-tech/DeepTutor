@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import {
   BookmarkCheck,
   ChevronDown,
@@ -11,7 +12,6 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import dynamic from "next/dynamic";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useReading } from "@/context/ReadingContext";
@@ -34,13 +34,13 @@ import {
 } from "@/lib/reading-workspace-api";
 import { formatMediaTime, timeFromSourceHref } from "@/lib/reading-media-time";
 import Tooltip from "@/shared/ui/Tooltip";
+import { applyMarkUpdate } from "@/lib/reading-mark-update";
 import { iconForMaterial } from "./WorkspaceChrome";
 import { type TranscriptRow } from "./types";
 
-// Keep the annotation panel out of the initial reading and chat bundle.
 const AnnotationList = dynamic(
   () => import("../AnnotationList").then((module) => module.AnnotationList),
-  { loading: () => <Loader2 size={16} className="mx-auto mt-3 animate-spin" /> },
+  { ssr: false },
 );
 
 export function SourceNavigator({
@@ -112,6 +112,18 @@ export function SourceNavigator({
   );
   const notesAvailable = Boolean(onOpenAnnotation) && !mediaSourceOf(material);
   const showNotes = notesAvailable && view === "notes";
+  /**
+   * Edit a mark from the navigator's list.
+   *
+   * The reader pane and this navigator both mount the annotation list — in a
+   * workspace the navigator is the one that shows it — so both need the update
+   * path, or editing works in one layout and silently does nothing in the other.
+   */
+  const updateMark = (
+    annotation: AnnotationItem,
+    changes: { note?: string; color?: string; kind?: AnnotationItem["kind"] },
+  ): Promise<boolean> => applyMarkUpdate(annotation, changes, reading.saveMark);
+
   const openAnnotation = (annotation: AnnotationItem) => {
     setActiveAnnotationId(annotation.annotation_id);
     onOpenAnnotation?.(annotation.locator, annotation.quote || undefined);
@@ -257,11 +269,14 @@ export function SourceNavigator({
       {showNotes ? (
         <div className="min-h-0 flex-1">
           <AnnotationList
+            key={material?.material_id}
             annotations={reading.annotations}
             unit={reading.material?.unit ?? "page"}
             activeId={activeAnnotationId}
             onSelect={openAnnotation}
-            onDelete={(annotation) => void reading.removeMark(annotation)}
+            onDelete={(annotation) => reading.removeMark(annotation)}
+            onEditNote={(annotation, note) => updateMark(annotation, { note })}
+            onChangeMark={updateMark}
           />
         </div>
       ) : (

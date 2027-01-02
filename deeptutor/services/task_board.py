@@ -226,57 +226,121 @@ class TaskBoardStore:
                 return 0
             return row[0] if row else 0
 
+    @staticmethod
+    def _insert(
+        connection: sqlite3.Connection,
+        payload: CreateCard,
+        workspace_id: str | None,
+        card_id: str | None = None,
+    ) -> str:
+        card_id = card_id or uuid4().hex
+        now = datetime.now(timezone.utc).isoformat()
+        connection.execute(
+            "INSERT INTO cards (id,title,note,status,archived,created_at,updated_at,workspace_id,due_date) VALUES (?,?,?,'todo',0,?,?,?,?)",
+            (card_id, payload.title, payload.note, now, now, workspace_id, payload.due_date),
+        )
+        return card_id
+
+    @staticmethod
+    def _card(connection: sqlite3.Connection, card_id: str) -> TaskCard:
+        row = connection.execute("SELECT * FROM cards WHERE id=?", (card_id,)).fetchone()
+        return TaskCard.model_validate(dict(row))
+
     def create(
         self, payload: CreateCard, workspace_id: str | None = None, *, card_id: str | None = None
     ) -> TaskBoard:
-        now = datetime.now(timezone.utc).isoformat()
         with closing(self._connect()) as connection, connection:
             connection.execute("BEGIN IMMEDIATE")
-            connection.execute(
-                "INSERT INTO cards (id,title,note,status,archived,created_at,updated_at,workspace_id,due_date) VALUES (?,?,?,'todo',0,?,?,?,?)",
-                (
-                    card_id or uuid4().hex,
-                    payload.title,
-                    payload.note,
-                    now,
-                    now,
-                    workspace_id,
-                    payload.due_date,
-                ),
-            )
+            self._insert(connection, payload, workspace_id, card_id)
             self._changed(connection)
             return self._snapshot(connection)
+
+    def create_many(
+        self, payloads: list[CreateCard], workspace_id: str
+    ) -> tuple[list[TaskCard], list[TaskCard]]:
+        """Add a plan's cards together; return the new ones and those already open.
+
+        A retried or regenerated reply sends the same plan again, so a card with
+        the same title and due date that is still open is reported, not repeated.
+        """
+        created: list[TaskCard] = []
+        existing: dict[str, TaskCard] = {}
+        with closing(self._connect()) as connection, connection:
+            connection.execute("BEGIN IMMEDIATE")
+            # Read before inserting: two equal cards in one plan are both wanted.
+            open_cards = {
+                (row["title"], row["due_date"]): row["id"]
+                for row in connection.execute(
+                    "SELECT id,title,due_date FROM cards WHERE COALESCE(workspace_id,'')=? "
+                    "AND archived=0 AND status!='done'",
+                    (workspace_id,),
+                )
+            }
+            for payload in payloads:
+                card_id = open_cards.get((payload.title, payload.due_date))
+                if card_id is None:
+                    card_id = self._insert(connection, payload, workspace_id)
+                    created.append(self._card(connection, card_id))
+                else:
+                    existing[card_id] = self._card(connection, card_id)
+            if created:
+                self._changed(connection)
+        return created, list(existing.values())
+
+    def _apply_update(
+        self,
+        connection: sqlite3.Connection,
+        card_id: str,
+        payload: UpdateCard,
+        workspace_id: str,
+    ) -> None:
+        row = connection.execute("SELECT * FROM cards WHERE id=?", (card_id,)).fetchone()
+        if row is None or (row["workspace_id"] or "") != workspace_id:
+            raise KeyError(card_id)
+        updated = TaskCard.model_validate({**dict(row), **payload.model_dump(exclude_unset=True)})
+        connection.execute(
+            "UPDATE cards SET title=?,note=?,status=?,archived=?,workspace_id=?,due_date=?,updated_at=? WHERE id=?",
+            (
+                updated.title,
+                updated.note,
+                updated.status,
+                updated.archived,
+                updated.workspace_id,
+                updated.due_date,
+                datetime.now(timezone.utc).isoformat(),
+                card_id,
+            ),
+        )
+        # Moving a task never carries references from its former workspace.
+        connection.execute(
+            "DELETE FROM session_tasks WHERE task_id=? AND workspace_id!=?",
+            (card_id, updated.workspace_id or ""),
+        )
 
     def update(self, card_id: str, payload: UpdateCard, *, workspace_id: str = "") -> TaskBoard:
         if not self.path.exists():
             raise KeyError(card_id)
-        changes = payload.model_dump(exclude_unset=True)
         with closing(self._connect()) as connection, connection:
             connection.execute("BEGIN IMMEDIATE")
-            row = connection.execute("SELECT * FROM cards WHERE id=?", (card_id,)).fetchone()
-            if row is None or (row["workspace_id"] or "") != workspace_id:
-                raise KeyError(card_id)
-            updated = TaskCard.model_validate({**dict(row), **changes})
-            connection.execute(
-                "UPDATE cards SET title=?,note=?,status=?,archived=?,workspace_id=?,due_date=?,updated_at=? WHERE id=?",
-                (
-                    updated.title,
-                    updated.note,
-                    updated.status,
-                    updated.archived,
-                    updated.workspace_id,
-                    updated.due_date,
-                    datetime.now(timezone.utc).isoformat(),
-                    card_id,
-                ),
-            )
-            # Moving a task never carries references from its former workspace.
-            connection.execute(
-                "DELETE FROM session_tasks WHERE task_id=? AND workspace_id!=?",
-                (card_id, updated.workspace_id or ""),
-            )
+            self._apply_update(connection, card_id, payload, workspace_id)
             self._changed(connection)
             return self._snapshot(connection)
+
+    def update_many(
+        self, changes: list[tuple[str, UpdateCard]], workspace_id: str
+    ) -> list[TaskCard]:
+        """Apply every change or, when one card is not on this board, none of them."""
+        if not self.path.exists():
+            raise KeyError(changes[0][0])
+        with closing(self._connect()) as connection, connection:
+            connection.execute("BEGIN IMMEDIATE")
+            for card_id, payload in changes:
+                self._apply_update(connection, card_id, payload, workspace_id)
+            self._changed(connection)
+            return [
+                self._card(connection, card_id)
+                for card_id in dict.fromkeys(card_id for card_id, _ in changes)
+            ]
 
     def set_colors(self, colors: StatusColors) -> TaskBoard:
         with closing(self._connect()) as connection, connection:

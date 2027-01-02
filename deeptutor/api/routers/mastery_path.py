@@ -24,6 +24,7 @@ from deeptutor.learning.models import (
     LearningProgress,
     MasteryInteraction,
     MasteryTopic,
+    ObjectiveRequirements,
     ReadingLearningRecords,
     ReviewStrategyTemplate,
     TopicFolder,
@@ -206,7 +207,7 @@ async def _exclusive_path_mutation(
 # ── Request models ───────────────────────────────────────────────────────────
 
 
-class KnowledgePointInput(BaseModel):
+class KnowledgePointInput(ObjectiveRequirements):
     id: str | None = None
     client_ref: str = ""
     name: str = Field(..., min_length=1, max_length=200)
@@ -410,7 +411,14 @@ def _topic_source_aliases(
 
 
 def _module_payloads(modules: list[ModuleInput]) -> list[dict]:
-    return [module.model_dump(mode="json") for module in modules]
+    # Legacy init requests depend on defaults like type and module_id. Only
+    # an explicit null should clear a target on an existing objective.
+    payloads = [module.model_dump(mode="json") for module in modules]
+    for module, payload in zip(modules, payloads, strict=True):
+        for point, raw in zip(module.knowledge_points, payload["knowledge_points"], strict=True):
+            if "first_pass_target" not in point.model_fields_set:
+                raw.pop("first_pass_target")
+    return payloads
 
 
 def _relation_refs(

@@ -52,8 +52,10 @@ class ScopedToolRegistry:
         overlay: Iterable[BaseTool] = (),
         allowed: Allowlist | None = None,
         refusal_message: str = "",
+        mcp_limit: int | None = None,
     ) -> None:
         self._base = base
+        self._mcp_remaining = mcp_limit
         self._allowed = allowed or Allowlist.unrestricted()
         self._refusal_message = refusal_message or _DEFAULT_REFUSAL
         self._overlay: dict[str, BaseTool] = {}
@@ -141,6 +143,17 @@ class ScopedToolRegistry:
         own schema may declare a ``name`` parameter.
         """
         overlay_tool = self._overlay.get(name)
+        if self._mcp_remaining is not None:
+            tool = overlay_tool or self._base.get(name)
+            if getattr(tool, "provider_kind", None) == "mcp":
+                # Reserve before the first await so parallel batches share one budget.
+                if (
+                    not self._allowed.allows(tool.name)
+                    or getattr(tool, "read_only", False) is not True
+                    or self._mcp_remaining <= 0
+                ):
+                    return self._refuse(tool.name)
+                self._mcp_remaining -= 1
         if overlay_tool is not None:
             if not self._allowed.allows(overlay_tool.name):
                 return self._refuse(overlay_tool.name)

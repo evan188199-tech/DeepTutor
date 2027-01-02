@@ -229,7 +229,9 @@ def wired_engine(monkeypatch: pytest.MonkeyPatch) -> tuple[BookEngine, FakeStora
     async def fake_explore(self, *, book_id, proposal, inputs, stream=None):  # noqa: ANN001
         return _exploration(book_id)
 
-    async def fake_synthesize(self, *, book_id, proposal, exploration, on_round=None):  # noqa: ANN001
+    async def fake_synthesize(
+        self, *, book_id, proposal, exploration, user_intent="", on_round=None
+    ):  # noqa: ANN001
         if on_round is not None:
             await on_round(
                 "critique#1",
@@ -344,7 +346,9 @@ async def test_exploration_failure_degrades_and_retry_does_not_duplicate(
         calls["explore"] += 1
         raise RuntimeError("knowledge base unreachable")
 
-    async def counting_synthesize(self, *, book_id, proposal, exploration, on_round=None):  # noqa: ANN001
+    async def counting_synthesize(
+        self, *, book_id, proposal, exploration, user_intent="", on_round=None
+    ):  # noqa: ANN001
         calls["synthesize"] += 1
         return _spine(book_id)
 

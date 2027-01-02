@@ -65,6 +65,7 @@ import type { SelectedReadingReference } from "@/lib/reading-references";
 import { usePartnerRoster } from "@/hooks/usePartnerRoster";
 import { usePartnerGroups } from "@/hooks/usePartnerGroups";
 import ContextBudgetChip from "./ContextBudgetChip";
+import ModeSuggestionBar from "./ModeSuggestionBar";
 import { createBudgetDraft, estimateAttachments, type ContextBudget } from "@/features/chat/model/context-budget";
 import type { ContextBranch } from "@/features/chat/transport/context-summary";
 import ComposerResources, {
@@ -1627,6 +1628,10 @@ export default memo(function ChatComposer({
         <div className="pointer-events-none absolute inset-x-0 top-0 h-6 bg-gradient-to-b from-transparent to-[var(--background)]/72" />
       )}
 
+      {showCapabilityChip && !activeCap.value && hasContent && !isStreaming && !inputDisabled && !awaitingUserReply && !docked && (
+        <ModeSuggestionBar draft={budgetDraft} capabilities={capabilities}
+          label={capabilityLabel} onAccept={handleSelectCapability} />
+      )}
       {trayAbove ? composerTray : null}
 
       <div className="relative">

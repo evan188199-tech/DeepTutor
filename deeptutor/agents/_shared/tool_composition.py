@@ -23,6 +23,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass
 import json
+import logging
 import os
 from typing import Any
 
@@ -30,8 +31,11 @@ from deeptutor.modules.catalog import module_enabled
 from deeptutor.tools.builtin import (
     BUILTIN_TOOL_NAMES,
     CONFIGURABLE_BUILTIN_TOOL_NAMES,
+    PARTNER_BUILTIN_TOOL_NAMES,
     USER_TOGGLEABLE_TOOL_NAMES,
 )
+
+logger = logging.getLogger(__name__)
 
 # Tools whose mounting is owned by the pipeline (auto-on under specific
 # context conditions), not by the user's composer toggles. Membership here
@@ -56,6 +60,7 @@ _CONDITIONAL_MOUNT_FLAGS: dict[str, str] = {
     "read_source": "has_sources",
     "propose_book_edit": "has_book_authoring",
     "propose_calendar_plan": "has_calendar_plan",
+    "task_board": "has_task_board",
     "propose_skill_install": "has_skill_attachment",
     "read_memory": "has_memory",
     "claude_mem": "has_claude_mem",
@@ -105,6 +110,10 @@ WORKSPACE_BASELINE_TOOLS: tuple[str, ...] = (
     "write_note",
     "search_notes",
 )
+
+#: Chat memory tools a partner turn replaces with the ``partner_*`` variants.
+#: Shared by the chat loop and the quiz pipeline so both hide the same pair.
+PARTNER_SUPPRESSED_TOOLS: tuple[str, ...] = ("read_memory", "write_memory")
 
 
 def tools_gated_by(flag: str) -> frozenset[str]:
@@ -190,6 +199,8 @@ class ToolMountFlags:
     has_sources: bool = False
     has_book_authoring: bool = False
     has_calendar_plan: bool = False
+    #: The turn writes to a board its reader can open.
+    has_task_board: bool = False
     #: The conversation holds an attachment a skill could be installed from.
     has_skill_attachment: bool = False
     has_memory: bool = False
@@ -479,6 +490,23 @@ def user_has_mastery_topics() -> bool:
         return False
 
 
+def task_board_reachable() -> bool:
+    """Whether cards written this turn land on a board someone can open.
+
+    A partner without a bound workspace runs under its own synthetic account,
+    whose board no page shows. A learning account reaches the board only
+    through its ``chat`` surface, exactly as ``/api/task-board`` does.
+    """
+    try:
+        from deeptutor.core.identities import is_partner_user_id
+        from deeptutor.multi_user.context import get_current_user
+        from deeptutor.multi_user.learning_access import learning_surface_allowed
+
+        return not is_partner_user_id(get_current_user().id) and learning_surface_allowed("chat")
+    except Exception:
+        return False
+
+
 def user_has_question_bank() -> bool:
     """Whether the learner has any saved quiz questions.
 
@@ -512,15 +540,41 @@ def partner_can_record_questions() -> bool:
         return False
 
 
+def current_user_id() -> str:
+    """Id of the active user for sandbox/tool binding, or ``"anonymous"``."""
+    try:
+        from deeptutor.multi_user.context import get_current_user
+
+        return str(get_current_user().id or "anonymous")
+    except Exception:
+        return "anonymous"
+
+
+def current_owner_id() -> str:
+    """Id of the owning account for owner-keyed provider state (MCP / CLI)."""
+    try:
+        from deeptutor.multi_user.paths import current_owner_id as _current_owner_id
+
+        return _current_owner_id()
+    except Exception:
+        logger.debug("owner id resolution failed", exc_info=True)
+        return ""
+
+
 __all__ = [
     "AUTO_MOUNTED_TOOLS",
+    "PARTNER_BUILTIN_TOOL_NAMES",
+    "PARTNER_SUPPRESSED_TOOLS",
     "ToolMountFlags",
     "WORKSPACE_BASELINE_TOOLS",
     "admin_enabled_optional_tools",
     "claude_mem_enabled",
     "compose_enabled_tools",
+    "current_owner_id",
+    "current_user_id",
     "default_optional_tools",
     "partner_can_record_questions",
+    "task_board_reachable",
     "tools_gated_by",
     "user_has_mastery_topics",
     "user_has_memory",

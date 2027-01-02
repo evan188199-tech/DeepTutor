@@ -2601,6 +2601,7 @@ CONFIGURABLE_BUILTIN_TOOL_NAMES: tuple[str, ...] = (
     "read_source",
     "propose_book_edit",
     "propose_calendar_plan",
+    "task_board",
     "read_memory",
     "write_memory",
     "claude_mem",
