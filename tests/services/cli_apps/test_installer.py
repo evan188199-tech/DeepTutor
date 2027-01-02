@@ -26,7 +26,6 @@ from deeptutor.services.cli_apps.models import (
 from deeptutor.services.cli_apps.paths import (
     abi_stamp,
     app_dir,
-    bin_dir,
     executable_path,
     install_log_path,
     runtime_dir,
@@ -177,6 +176,26 @@ def test_an_install_step_never_sees_the_applications_environment(
         # Proxy settings are deployment infrastructure: without them an install
         # behind a corporate proxy cannot reach the index at all.
         assert env["HTTPS_PROXY"] == "http://proxy.internal:3128"
+
+
+def test_an_install_step_gets_the_variables_windows_needs(
+    run: _Recorder, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """On Windows a step without ``SYSTEMROOT`` cannot resolve a host name, so
+    pip reported "No matching distribution found" for every package. Without
+    ``TEMP``, ``TMP`` and ``USERPROFILE`` its temporary files went to a system
+    directory instead of the account's. With ``SYSTEMROOT`` but without
+    ``SYSTEMDRIVE``, a Python installed from the Microsoft Store drops a
+    "%SystemDrive%" folder into the working directory."""
+    keys = ("SYSTEMDRIVE", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "USERPROFILE", "PATHEXT")
+    for key in keys:
+        monkeypatch.setenv(key, f"C:\\{key}")
+
+    asyncio.run(install_app(_entry()))
+
+    assert run.envs
+    for env in run.envs:
+        assert {key: env[key] for key in keys} == {key: f"C:\\{key}" for key in keys}
 
 
 # ── refusals and failures ─────────────────────────────────────────────────

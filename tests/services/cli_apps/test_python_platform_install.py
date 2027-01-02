@@ -167,7 +167,7 @@ def test_run_app_sends_a_literal_argv_and_no_host_secrets(
     assert request.argv[1:] == tuple(args)
     # ``console.parent`` is a host-absolute path, so comparing the first split
     # segment breaks on Windows ("C:" is itself a separator-looking prefix).
-    assert request.env["PATH"].startswith(str(console.parent) + pathsep)
+    assert request.env["PATH"].startswith(f"{console.parent}{pathsep}{host_path}{pathsep}")
     assert Mount(host_path=str(envdir), sandbox_path=str(envdir)) in request.mounts
     assert "OPENAI_API_KEY" not in request.env
     assert "fixture-secret-value" not in "".join(request.env.values())

@@ -18,6 +18,7 @@ from deeptutor.services.parsing.cache import source_hash_from_path, write_manife
 from deeptutor.services.rag.pipelines.llamaindex import storage
 from deeptutor.services.rag.pipelines.llamaindex.pipeline import LlamaIndexPipeline
 from deeptutor.services.rag.source_pages import build_pdf_documents, persist_page_catalog
+from tests.symlink_support import symlink_or_skip
 
 
 class ExerciseScopeTests(unittest.IsolatedAsyncioTestCase):
@@ -228,10 +229,7 @@ class ExerciseScopeTests(unittest.IsolatedAsyncioTestCase):
     async def test_scope_cannot_read_outside_raw(self):
         outside = self.root / "outside.pdf"
         outside.write_bytes((self.raw / "selected.pdf").read_bytes())
-        try:
-            (self.raw / "linked.pdf").symlink_to(outside)
-        except OSError as exc:
-            pytest.skip(f"symlink creation is not available on this host: {exc}")
+        symlink_or_skip((self.raw / "linked.pdf"), outside)
         with patch(
             "deeptutor.services.rag.source_pages.source_digest",
             side_effect=AssertionError("must not hash outside source"),
@@ -260,6 +258,13 @@ class ExerciseScopeTests(unittest.IsolatedAsyncioTestCase):
         path.write_text(json.dumps(data))
         await self.search(["selected.pdf"])
         self.assertEqual(self.semantic.call_count, 1)
+
+    async def test_unscoped_lookup_ignores_pdf_extension_case(self):
+        self.add_pdf("workbook.PDF", "WORKBOOK")
+        result = await self.search(None)
+        self.assertEqual(result["exercise_status"][0]["matches"], 3)
+        self.assertIn("WORKBOOK FIRST", result["content"])
+        self.assertEqual(self.semantic.call_count, 0)
 
     async def test_unscoped_parse_only_behavior(self):
         (self.directory / "source_pages.json").unlink()
@@ -361,6 +366,14 @@ class ExerciseScopeTests(unittest.IsolatedAsyncioTestCase):
                 patch(
                     "deeptutor.multi_user.knowledge_access.resolve_for_rag",
                     side_effect=lambda kb: (
+                        SimpleNamespace(base_dir=self.kb.parent, name="books")
+                        if kb == "books"
+                        else None
+                    ),
+                ),
+                patch(
+                    "deeptutor.multi_user.knowledge_access.resolve_kb",
+                    side_effect=lambda kb, **_: (
                         SimpleNamespace(base_dir=self.kb.parent, name="books")
                         if kb == "books"
                         else None

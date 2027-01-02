@@ -65,7 +65,7 @@ def test_partner_sessions_become_tagged_entities(partner_tree: Path) -> None:
 
     assert len(entities) == 1
     ent = entities[0]
-    assert ent.id == f"bot1:{safe_filename('telegram:42')}"
+    assert ent.id == "bot1:telegram_42"
     # Partner tag lands in both the label and the metadata.
     assert "Math Tutor" in ent.label
     assert ent.metadata["partner_id"] == "bot1"

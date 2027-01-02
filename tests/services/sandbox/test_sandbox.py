@@ -87,11 +87,12 @@ def test_bwrap_mounts_only_the_active_virtualenv_read_only(tmp_path) -> None:
     workspace = tmp_path / "workspace"
     venv = workspace / ".venv"
     (venv / "bin").mkdir(parents=True)
+    existing_path = ["/custom/bin", "/usr/bin"]
 
     argv = BwrapBackend(venv_path=venv)._build_argv(
         ExecRequest(
             command="python -c 'import pptx'",
-            env={"PATH": "/custom/bin:/usr/bin", "VIRTUAL_ENV": "/untrusted"},
+            env={"PATH": os.pathsep.join(existing_path), "VIRTUAL_ENV": "/untrusted"},
         )
     )
     resolved_venv = str(venv.resolve())
@@ -103,24 +104,21 @@ def test_bwrap_mounts_only_the_active_virtualenv_read_only(tmp_path) -> None:
     assert (resolved_venv, resolved_venv) in ro_binds
     assert (str(workspace.resolve()), str(workspace.resolve())) not in ro_binds
     assert env["VIRTUAL_ENV"] == resolved_venv
-    # The bwrap argv is executed inside the sandbox, where PATH is always
-    # ':'-separated; the venv path itself keeps the building host's layout.
-    assert env["PATH"] == f"{Path(resolved_venv) / 'bin'}:/custom/bin:/usr/bin"
+    assert env["PATH"].split(os.pathsep) == [str(venv.resolve() / "bin"), *existing_path]
 
 
 def test_bwrap_mounts_only_the_uv_python_runtime_roots(
     tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     venv = tmp_path / "workspace" / ".venv"
-    (venv / "bin").mkdir(parents=True)
+    # The interpreter discovers the active venv from the host's layout,
+    # even when inspecting a Linux bwrap command on Windows.
+    (venv / ("Scripts" if sys.platform == "win32" else "bin")).mkdir(parents=True)
     runtime = tmp_path / "uv" / "cpython-3.12.13-linux-x86_64"
     runtime_alias = tmp_path / "uv" / "cpython-3.12-linux-x86_64"
     (runtime / "bin").mkdir(parents=True)
     (runtime / "lib").mkdir()
-    try:
-        runtime_alias.symlink_to(runtime, target_is_directory=True)
-    except OSError as exc:
-        pytest.skip(f"directory symlinks are not permitted here: {exc}")
+    runtime_alias.symlink_to(runtime, target_is_directory=True)
 
     monkeypatch.setattr("sys.prefix", str(venv))
     monkeypatch.setattr("sys.base_prefix", str(runtime))
@@ -253,6 +251,32 @@ def test_restricted_subprocess_code_finds_home_and_temp_on_windows(tmp_path) -> 
     assert temp == tempfile.gettempdir()
 
 
+def test_restricted_subprocess_passes_systemdrive_next_to_systemroot(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # SYSTEMROOT without SYSTEMDRIVE makes a Python installed from the
+    # Microsoft Store drop a "%SystemDrive%" folder into the workdir.
+    monkeypatch.setenv("SYSTEMDRIVE", "C:")
+    monkeypatch.setenv("SYSTEMROOT", str(tmp_path / "systemroot"))
+
+    env = RestrictedSubprocessBackend(inherit_virtualenv=False)._build_env({})
+
+    assert env["SYSTEMDRIVE"] == "C:"
+    assert env["SYSTEMROOT"] == str(tmp_path / "systemroot")
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Microsoft Store Python cache path")
+def test_restricted_subprocess_code_leaves_no_systemdrive_folder_on_windows(tmp_path) -> None:
+    result = asyncio.run(
+        RestrictedSubprocessBackend().exec(
+            ExecRequest.of_argv([sys.executable, "-c", "pass"], workdir=str(tmp_path))
+        )
+    )
+
+    assert result.exit_code == 0, result.stderr
+    assert not (tmp_path / "%SystemDrive%").exists()
+
+
 def test_backends_inherit_the_conda_environment_that_launched_deeptutor(
     tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -297,6 +321,42 @@ def test_windows_process_output_falls_back_to_the_console_encoding(
     )
 
     assert _decode_process_output(message.encode("gbk")) == message
+
+
+def test_powershell_commands_default_to_utf8_files() -> None:
+    command = RestrictedSubprocessBackend._powershell_command("Get-Content notes.md")
+
+    assert "$PSDefaultParameterValues['*:Encoding'] = 'utf8'" in command
+    assert command.endswith("; Get-Content notes.md")
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell file encodings")
+def test_windows_powershell_reads_and_writes_text_files_as_utf8(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Windows PowerShell 5.1, even on a PC where the backend would pick PowerShell 7.
+    monkeypatch.setattr(
+        RestrictedSubprocessBackend,
+        "_powershell_executable",
+        staticmethod(lambda: "powershell.exe"),
+    )
+    text = "Café 微积分"
+    for name in ("read.md", "appended.md"):
+        (tmp_path / name).write_text(f"{text}\n", encoding="utf-8")
+
+    command = (
+        f"Get-Content read.md; '{text}' > redirected.md; "
+        f"'{text}' >> appended.md; Set-Content set.md '{text}'"
+    )
+    result = asyncio.run(
+        RestrictedSubprocessBackend().exec(ExecRequest(command=command, workdir=str(tmp_path)))
+    )
+
+    assert result.exit_code == 0, result.stderr
+    assert result.stdout.strip() == text
+    # A UTF-8 file that 5.1 creates starts with a byte order mark.
+    for name, lines in {"redirected.md": 1, "appended.md": 2, "set.md": 1}.items():
+        assert (tmp_path / name).read_text(encoding="utf-8-sig").splitlines() == [text] * lines
 
 
 @pytest.mark.asyncio
@@ -511,22 +571,17 @@ def test_runner_server_rejects_workdir_outside_allowed_roots(
     allowed.mkdir()
     monkeypatch.setattr(server, "_ALLOWED_WORKDIR_ROOTS", [str(allowed)])
 
-    # ``true`` is not a command on Windows; the interpreter always is.
-    ok_command = f'"{sys.executable}" -c pass'
-    outside = server.execute({"command": ok_command, "workdir": str(tmp_path / "elsewhere")})
+    outside = server.execute({"command": "true", "workdir": str(tmp_path / "elsewhere")})
     assert "outside the shared workspace roots" in outside["error"]
 
     # Symlinks that point out of the allowed tree must not slip through.
     sneaky = allowed / "link"
-    try:
-        sneaky.symlink_to(tmp_path, target_is_directory=True)
-    except OSError as exc:
-        pytest.skip(f"symlink creation is not permitted here: {exc}")
-    via_link = server.execute({"command": ok_command, "workdir": str(sneaky)})
+    sneaky.symlink_to(tmp_path)
+    via_link = server.execute({"command": "true", "workdir": str(sneaky)})
     assert "outside the shared workspace roots" in via_link["error"]
 
     inside = server.execute(
-        {"command": ok_command, "workdir": str(allowed), "limits": {"timeout_s": 5}}
+        {"command": "true", "workdir": str(allowed), "limits": {"timeout_s": 5}}
     )
     assert inside["error"] == ""
     assert inside["exit_code"] == 0

@@ -4,10 +4,12 @@ from __future__ import annotations
 
 from pathlib import Path
 import time
-from typing import Any, Callable
+from typing import Any, Callable, Protocol
 
 from deeptutor.core.context import Attachment
 from deeptutor.services.config.capabilities_settings import get_math_animator_params
+from deeptutor.services.llm import StreamOutcome
+from deeptutor.services.manim_runtime import ManimRuntime, resolve_manim_runtime
 from deeptutor.services.model_selection.task_agent import task_model_agent
 
 from .agents import (
@@ -26,6 +28,12 @@ from .visual_review import VisualReviewService
 
 # Layout repair rounds checked before rendering (a dry run, seconds each).
 MAX_LAYOUT_ROUNDS = 3
+
+
+class RepairProgress(Protocol):
+    def start(self, attempt: int, limit: float, trigger: str) -> None: ...
+
+    async def update(self, outcome: StreamOutcome | None) -> None: ...
 
 
 def _record_only_review(
@@ -59,7 +67,9 @@ class MathAnimatorPipeline:
         workspace_output_dir: str | Path | None = None,
         workspace_root: str | Path | None = None,
         workspace_id: str = "",
+        manim_runtime: ManimRuntime | None = None,
     ) -> None:
+        self.manim_runtime = manim_runtime
         self.enable_visual_review = enable_visual_review
         self.workspace_output_dir = (
             Path(workspace_output_dir).resolve() if workspace_output_dir else None
@@ -183,12 +193,15 @@ class MathAnimatorPipeline:
         on_retry: Callable[[Any], Any] | None = None,
         on_render_progress: Callable[[str, bool], Any] | None = None,
         on_retry_status: Callable[[str], Any] | None = None,
+        repair_progress: RepairProgress | None = None,
     ) -> tuple[str, RenderResult]:
+        runtime = self.manim_runtime or resolve_manim_runtime()
         renderer = ManimRenderService(
             turn_id,
             progress_callback=on_render_progress,
             output_dir=self.workspace_output_dir,
             workspace_root=self.workspace_root,
+            runtime=runtime,
         )
         duration_target_seconds = parse_target_duration_seconds(
             " ".join(
@@ -198,7 +211,7 @@ class MathAnimatorPipeline:
             )
         )
         review_callback: Callable[[str, RenderResult], Any] | None = None
-        review_is_advisory = False
+        review_is_advisory: bool | Callable[[], bool] = False
         if self.enable_visual_review and self.visual_review_agent is not None:
             review_service = VisualReviewService(
                 turn_id,
@@ -230,14 +243,19 @@ class MathAnimatorPipeline:
 
             async def _checked_render(*, code: str, output_mode: str, quality: str) -> RenderResult:
                 if layout_rounds["left"] > 0:
-                    review = await geometry_review(code)
+                    review = await geometry_review(code, runtime=runtime)
                     if review is not None and not review.passed:
                         layout_rounds["left"] -= 1
+                        count = len(review.issues)
+                        summary = "Layout check failed."
+                        if count:
+                            summary = f"Layout check failed ({count} {'issue' if count == 1 else 'issues'})."
                         raise ManimRenderError(
                             "Layout check (before rendering) failed. "
                             + review.summary
                             + " Suggested fix: "
-                            + review.suggested_fix
+                            + review.suggested_fix,
+                            summary=summary,
                         )
                 return await render_scene(code=code, output_mode=output_mode, quality=quality)
 
@@ -246,10 +264,19 @@ class MathAnimatorPipeline:
             async def _geometry_callback(
                 current_code: str, render_result: RenderResult
             ) -> VisualReviewResult | None:
-                # Record-only: what the rendered scene still has, for the result payload.
-                return _record_only_review(await geometry_review(current_code))
+                # Keep what the rendered scene still has for the result payload.
+                # It is advisory only after the pre-render rounds are exhausted;
+                # before that the review still triggers a repair, so the report
+                # keeps its original wording.
+                review = await geometry_review(current_code, runtime=runtime)
+                if layout_rounds["left"] == 0:
+                    return _record_only_review(review)
+                return review
 
-            review_is_advisory = True
+            def _advisory_after_rounds() -> bool:
+                return layout_rounds["left"] == 0
+
+            review_is_advisory = _advisory_after_rounds
             review_callback = _geometry_callback
 
         # Read the repair deadline once so an in-flight render keeps the value it
@@ -261,6 +288,7 @@ class MathAnimatorPipeline:
             repair_timeout_seconds=repair_timeout_seconds,
             on_retry=on_retry,
             on_status=on_retry_status,
+            on_repair_start=repair_progress.start if repair_progress else None,
             review_callback=review_callback,
             review_is_advisory=review_is_advisory,
             repair_callback=lambda current_code, error_message, attempt: self.repair_agent.repair(
@@ -269,6 +297,7 @@ class MathAnimatorPipeline:
                 current_code=current_code,
                 error_message=error_message,
                 attempt=attempt,
+                on_progress=repair_progress.update if repair_progress else None,
                 duration_target_seconds=duration_target_seconds,
             ),
         )
@@ -332,6 +361,7 @@ class MathAnimatorPipeline:
         history_context: str,
         request_config: MathAnimatorRequestConfig,
         attachments: list[Attachment],
+        repair_progress: RepairProgress | None = None,
     ) -> dict[str, Any]:
         timings: dict[str, float] = {}
 
@@ -367,6 +397,7 @@ class MathAnimatorPipeline:
             user_input=user_input,
             request_config=request_config,
             initial_code=generated.code,
+            repair_progress=repair_progress,
         )
         timings["code_retry"] = round(time.perf_counter() - start, 3)
 

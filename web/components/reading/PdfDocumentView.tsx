@@ -3,6 +3,7 @@
 import {
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -28,6 +29,7 @@ import {
   cleanQuote,
   selectionTextWithoutLineNumbers,
   locatorOfSelection,
+  pdfPageSelectionParts,
   normaliseRects,
   type Box,
 } from "@/lib/reading-selection";
@@ -51,6 +53,7 @@ import {
   type PdfZoomPreference,
 } from "@/lib/reading-zoom";
 import { measurePageInkBox, type NormalisedBox } from "@/lib/pdf-page-geometry";
+import { randomUuid } from "@/lib/random-uuid";
 import { isEditableTarget } from "@/lib/shortcuts";
 import { PdfImageZoomOverlay } from "./PdfImageZoomOverlay";
 import { PdfPage } from "./PdfPage";
@@ -104,6 +107,8 @@ export interface SelectionPayload {
    */
   text?: string;
   rects: NormalisedRect[];
+  /** Present for a multi-page PDF selection; empty means its geometry is incomplete. */
+  pdfHighlights?: Array<{ annotation_id: string; locator: number; quote: string; rects: NormalisedRect[] }>;
   sourceAnchor?: string;
   selectors?: ReadingTextSelector[];
   /** Viewport coordinates of the selection, for popover placement. */
@@ -126,6 +131,8 @@ export interface PdfDocumentViewProps {
   onSelection: (payload: SelectionPayload | null) => void;
   onAnnotationClick?: (annotation: AnnotationItem) => void;
   onVisibleLocatorChange?: (locator: number) => void;
+  onScrollStart?: () => void;
+  onPositionChange?: (locator: number, jumpNonce?: number) => void;
 }
 
 /**
@@ -146,9 +153,22 @@ export function PdfDocumentView({
   onSelection,
   onAnnotationClick,
   onVisibleLocatorChange,
+  onScrollStart,
+  onPositionChange,
 }: PdfDocumentViewProps) {
   const { t } = useTranslation();
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const observedScrollTop = useRef(0);
+  const scrollVersion = useRef(0);
+  const reportedPosition = useRef<number | null>(null);
+  const scrollProgrammatically = useCallback((root: HTMLElement, top: number) => {
+    root.scrollTop = Math.max(0, top);
+    observedScrollTop.current = root.scrollTop;
+  }, []);
+  const reportScrollStart = useEffectEvent(() => onScrollStart?.());
+  const reportPosition = useEffectEvent((locator: number, nonce?: number) =>
+    onPositionChange?.(locator, nonce),
+  );
   // Loaded document and load error are both tagged with the material they
   // belong to, so switching documents invalidates them by derivation instead of
   // by a synchronous reset inside the effect (which would cascade a render).
@@ -411,11 +431,11 @@ export function PdfDocumentView({
     if (!page) return;
     const pageRect = page.getBoundingClientRect();
     const rootRect = root.getBoundingClientRect();
-    root.scrollTop = Math.max(
-      0,
+    scrollProgrammatically(
+      root,
       pageRect.top - rootRect.top + root.scrollTop + anchor.fraction * pageRect.height,
     );
-  }, [zoom.mode]);
+  }, [scrollProgrammatically, zoom.mode]);
 
   // -- document ------------------------------------------------------------
 
@@ -497,8 +517,8 @@ export function PdfDocumentView({
     const rootRect = root.getBoundingClientRect();
     // Restore after the new page heights commit, before paint or the visible
     // locator effect can report the page at the old pixel scroll position.
-    root.scrollTop = Math.max(
-      0,
+    scrollProgrammatically(
+      root,
       root.scrollTop +
         rect.top -
         rootRect.top +
@@ -518,7 +538,7 @@ export function PdfDocumentView({
         anchor.xFraction * rect.width -
         anchor.horizontalOffset,
     );
-  }, [doc, pageWidth]);
+  }, [doc, pageWidth, scrollProgrammatically]);
 
   /**
    * Remember the point on screen that must not move.
@@ -833,8 +853,10 @@ export function PdfDocumentView({
     if (!root || !doc) return;
 
     let frame = 0;
-    const measure = () => {
+    const measure = (fromScroll: boolean) => {
       frame = 0;
+      const moved = fromScroll && root.scrollTop !== observedScrollTop.current;
+      observedScrollTop.current = root.scrollTop;
       const rootRect = root.getBoundingClientRect();
       const pages = root.querySelectorAll<HTMLElement>("[data-reader-unit]");
       let best: { locator: number; covered: number } | null = null;
@@ -848,19 +870,28 @@ export function PdfDocumentView({
         if (!locator) continue;
         if (!best || covered > best.covered) best = { locator, covered };
       }
-      if (best)
+      if (best) {
         setVisibleLocator((current) =>
           current === best.locator ? current : best.locator,
         );
+        if (moved && best.locator !== reportedPosition.current) {
+          reportedPosition.current = best.locator;
+          reportPosition(best.locator);
+        }
+      }
     };
 
     const onScroll = () => {
+      if (root.scrollTop !== observedScrollTop.current) {
+        scrollVersion.current += 1;
+        reportScrollStart();
+      }
       // One measurement per frame: a fast flick fires scroll dozens of times and
       // each measurement walks every page element.
-      if (!frame) frame = window.requestAnimationFrame(measure);
+      if (!frame) frame = window.requestAnimationFrame(() => measure(true));
     };
 
-    measure();
+    measure(false);
     root.addEventListener("scroll", onScroll, { passive: true });
     return () => {
       root.removeEventListener("scroll", onScroll);
@@ -911,15 +942,31 @@ export function PdfDocumentView({
     // no-op in some embedded browsers, and `scroll-behavior` in CSS would make
     // this assignment inherit that failure — a citation jump that does nothing
     // is far worse than one that does not glide.
-    root.scrollTop = Math.max(0, top);
+    scrollProgrammatically(root, top);
     return true;
-  }, []);
+  }, [scrollProgrammatically]);
+
+  const handleInternalLinkClick = useCallback(
+    (targetLocator: number) => {
+      const clamped = Math.min(Math.max(1, targetLocator), unitCount);
+      onSelection(null);
+      onScrollStart?.();
+      reportedPosition.current = clamped;
+      setVisibleLocator(clamped);
+      onPositionChange?.(clamped);
+      if (!scrollToLocator(clamped)) {
+        window.setTimeout(() => scrollToLocator(clamped), 0);
+      }
+    },
+    [unitCount, onPositionChange, onScrollStart, onSelection, scrollToLocator],
+  );
 
   useEffect(() => {
     if (!jump || !doc) return;
     const locator = Math.min(Math.max(1, jump.locator), unitCount);
     const nonce = jump.nonce;
     const quote = jump.quote;
+    const initialScrollVersion = scrollVersion.current;
     let cancelled = false;
     let timer: number | undefined;
 
@@ -927,7 +974,7 @@ export function PdfDocumentView({
     // the render window, and the target page needs to exist in the DOM first.
     let scrollTries = 0;
     const run = () => {
-      if (cancelled) return;
+      if (cancelled || scrollVersion.current !== initialScrollVersion) return;
       if (!scrollToLocator(locator)) {
         // The page div may not be in the DOM for a frame after a jump widens the
         // render window. Bounded, so a locator that never appears (a truncated
@@ -936,6 +983,9 @@ export function PdfDocumentView({
         if (scrollTries <= 20) timer = window.setTimeout(run, 120);
         return;
       }
+      setVisibleLocator(locator);
+      reportedPosition.current = locator;
+      reportPosition(locator, nonce);
       if (!quote) return;
       let attempts = 0;
       const findQuote = () => {
@@ -1007,31 +1057,63 @@ export function PdfDocumentView({
       return;
     }
 
-    // Attribute the selection to the page it started on, and measure against
-    // that page's box so the rects are in its own normalised space.
-    const startElement =
-      range.startContainer.nodeType === Node.ELEMENT_NODE
-        ? (range.startContainer as HTMLElement)
-        : range.startContainer.parentElement;
-    const page = startElement?.closest<HTMLElement>("[data-reader-unit]");
-    const locator = locatorOfSelection([
-      Number(page?.dataset.readerUnit ?? "0") || null,
-    ]);
-    if (!page || !locator) {
+    const pageFor = (node: Node) =>
+      (node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement)
+        ?.closest<HTMLElement>("[data-reader-unit]");
+    const startPage = pageFor(range.startContainer);
+    const endPage = pageFor(range.endContainer);
+    const clientRects = [...range.getClientRects()];
+    const last = clientRects[clientRects.length - 1];
+    if (!last) {
       onSelection(null);
       return;
     }
 
-    const clientRects = [...range.getClientRects()];
-    // Page space: a cropped page's strip is narrower than the page the marks
-    // are painted on, and `data-page-width`/`data-page-offset-x` are what turn
-    // strip pixels back into page fractions.
-    const rects = normaliseRects(clientRects, pageSpaceBox(page));
+    // Endpoints can lie in the next page's wrapper without touching text.
+    // Only split a real cross-page selection; keep the original single-page
+    // geometry path and its selection affordances otherwise.
+    if (startPage !== endPage || !startPage) {
+      const parts = pdfPageSelectionParts(range, root, pageSpaceBox);
+      if (parts.length) {
+        const first = parts[0];
+        const text = selectionTextWithoutLineNumbers(range);
+        let pdfHighlights: SelectionPayload["pdfHighlights"];
+        if (parts.length > 1) {
+          // No partial saves: a missing/unmeasurable page must not disappear
+          // while its text is still in the selection presented to the reader.
+          pdfHighlights = parts.length <= 100 && parts.every(p => p.rects.length)
+            ? parts.map(part => ({ ...part, annotation_id: randomUuid() }))
+            : [];
+        } else if (!first.rects.length) {
+          onSelection(null);
+          return;
+        }
+        onSelection({
+          locator: first.locator,
+          quote: parts.length > 1 ? quote : first.quote,
+          ...(text ? { text } : {}),
+          rects: first.rects,
+          ...(pdfHighlights ? { pdfHighlights } : {}),
+          anchor: { x: last.left + last.width / 2, y: last.top },
+        });
+        return;
+      }
+      onSelection(null);
+      return;
+    }
+
+    const locator = locatorOfSelection([
+      Number(startPage.dataset.readerUnit) || null,
+    ]);
+    if (!locator) {
+      onSelection(null);
+      return;
+    }
+    const rects = normaliseRects(clientRects, pageSpaceBox(startPage));
     if (!rects.length) {
       onSelection(null);
       return;
     }
-    const last = clientRects[clientRects.length - 1];
     const text = selectionTextWithoutLineNumbers(range);
     onSelection({
       locator,
@@ -1119,6 +1201,7 @@ export function PdfDocumentView({
                   onImageClick={(targetLocator, box) =>
                     setZoomTarget({ locator: targetLocator, box })
                   }
+                  onInternalLinkClick={handleInternalLinkClick}
                 />
               ),
             )}

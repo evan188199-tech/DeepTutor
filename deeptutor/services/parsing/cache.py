@@ -217,11 +217,9 @@ def _absolutize_img_paths(blocks: list[dict], content_dir: Path) -> list[dict]:
         if not isinstance(img_path, str) or not img_path:
             continue
         p = Path(img_path)
-        # ``/abs/x.png`` is absolute on POSIX but only drive-rooted on Windows,
-        # where ``is_absolute()`` is False; ``root`` is set on both. Such paths
-        # are already anchored, so leave them byte-for-byte unchanged to keep
-        # the cached JSON portable across platforms.
-        if p.is_absolute() or p.root:
+        # On Windows /a is rooted but has no drive. It is not relative
+        # to the cache, and joining it would silently attach the cache drive.
+        if p.root:
             continue
         if ".." in p.parts:
             logger.warning("Skipping traversal img_path in content_list: %s", img_path)
