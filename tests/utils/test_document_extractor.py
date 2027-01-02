@@ -482,6 +482,26 @@ class TestExtractEpub:
 
         assert "Hello world. Nice day." in text
 
+    @pytest.mark.parametrize("trailer", ["", "<p>unclosed"], ids=["xhtml", "html-fallback"])
+    def test_preformatted_code_keeps_indentation_and_spacing(self, trailer: str) -> None:
+        data = _make_epub(
+            {
+                "c.xhtml": (
+                    "First   example:"
+                    "<pre><code>def greet():\n    <span>return</span> 'hello  world'</code></pre>"
+                    "Next   example:<pre>if ready:<br/>\trun()\n\nfinish()</pre>"
+                    f"End.{trailer}"
+                )
+            }
+        )
+
+        text = extract_text_from_bytes("book.epub", data)
+
+        assert text.startswith(
+            "First example:\ndef greet():\n    return 'hello  world'\n"
+            "Next example:\nif ready:\n\trun()\n\nfinish()\nEnd."
+        )
+
     def test_minified_table_cells_are_not_glued_together(self) -> None:
         # Commercially produced EPUBs often ship whitespace-free XHTML. Without
         # a separator after each cell, "Revenue" / "100" / "Q1" merge into one
@@ -582,6 +602,150 @@ class TestExtractEpub:
         units, _ = extract_epub_spine(data, "book.epub")
 
         assert [unit.href for unit in units] == ["OEBPS/a.xhtml"]
+
+    def _absolute_href_book(
+        self,
+        rootfile: str = "OEBPS/content.opf",
+        *,
+        wrapper: str = "",
+        with_ncx: bool = False,
+    ) -> bytes:
+        """Book whose spine, nav, and container all use root-absolute hrefs."""
+        navigation_item = (
+            '<item id="toc" href="/OEBPS/toc.ncx" media-type="application/x-dtbncx+xml"/>'
+            if with_ncx
+            else '<item id="nav" href="/OEBPS/nav.xhtml" media-type="application/xhtml+xml"'
+            ' properties="nav"/>'
+        )
+        spine_attributes = ' toc="toc"' if with_ncx else ""
+        opf = (
+            '<?xml version="1.0"?>'
+            '<package xmlns="http://www.idpf.org/2007/opf" version="3.0">'
+            "<manifest>"
+            f"{navigation_item}"
+            '<item id="c1" href="/OEBPS/chap1.xhtml" media-type="application/xhtml+xml"/>'
+            '<item id="c2" href="chap2.xhtml" media-type="application/xhtml+xml"/>'
+            "</manifest>"
+            f'<spine{spine_attributes}><itemref idref="c1"/><itemref idref="c2"/></spine>'
+            "</package>"
+        )
+        nav = (
+            '<html xmlns="http://www.w3.org/1999/xhtml" '
+            'xmlns:epub="http://www.idpf.org/2007/ops"><body>'
+            '<nav epub:type="toc"><ol>'
+            '<li><a href="/OEBPS/chap1.xhtml">Chapter One</a></li>'
+            '<li><a href="chap2.xhtml">Chapter Two</a></li>'
+            "</ol></nav></body></html>"
+        )
+        ncx = (
+            '<?xml version="1.0"?>'
+            '<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/"><navMap>'
+            '<navPoint id="one"><navLabel><text>Chapter One</text></navLabel>'
+            '<content src="/OEBPS/chap1.xhtml"/></navPoint>'
+            '<navPoint id="two"><navLabel><text>Chapter Two</text></navLabel>'
+            '<content src="chap2.xhtml"/></navPoint>'
+            "</navMap></ncx>"
+        )
+        root = f"{wrapper}/" if wrapper else ""
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr(f"{root}mimetype", "application/epub+zip")
+            zf.writestr(f"{root}META-INF/container.xml", _CONTAINER_XML.format(opf=rootfile))
+            zf.writestr(f"{root}OEBPS/content.opf", opf)
+            zf.writestr(
+                f"{root}OEBPS/{'toc.ncx' if with_ncx else 'nav.xhtml'}", ncx if with_ncx else nav
+            )
+            zf.writestr(
+                f"{root}OEBPS/chap1.xhtml",
+                '<html xmlns="http://www.w3.org/1999/xhtml"><body>'
+                "<h1>Chapter One</h1><p>Alpha text.</p></body></html>",
+            )
+            zf.writestr(
+                f"{root}OEBPS/chap2.xhtml",
+                '<html xmlns="http://www.w3.org/1999/xhtml"><body>'
+                "<h1>Chapter Two</h1><p>Beta text.</p></body></html>",
+            )
+        return buf.getvalue()
+
+    def test_root_absolute_spine_hrefs_keep_their_chapters(self) -> None:
+        data = self._absolute_href_book()
+
+        text = extract_text_from_bytes("book.epub", data)
+
+        assert text.index("Chapter One") < text.index("Chapter Two")
+        assert "Alpha text." in text
+        assert "Beta text." in text
+
+    def test_root_absolute_nav_hrefs_keep_their_outline_rows(self) -> None:
+        data = self._absolute_href_book()
+
+        _, outline = extract_epub_spine(data, "book.epub")
+
+        assert [(row.title, row.locator) for row in outline] == [
+            ("Chapter One", 1),
+            ("Chapter Two", 2),
+        ]
+
+    def test_wrapped_root_absolute_spine_and_nav_hrefs_keep_their_rows(self) -> None:
+        data = self._absolute_href_book(wrapper="Book")
+
+        units, outline = extract_epub_spine(data, "book.epub")
+
+        assert [unit.href for unit in units] == [
+            "Book/OEBPS/chap1.xhtml",
+            "Book/OEBPS/chap2.xhtml",
+        ]
+        assert [(row.title, row.locator) for row in outline] == [
+            ("Chapter One", 1),
+            ("Chapter Two", 2),
+        ]
+
+    def test_wrapped_root_absolute_ncx_hrefs_keep_their_outline_rows(self) -> None:
+        data = self._absolute_href_book(wrapper="Book", with_ncx=True)
+
+        _, outline = extract_epub_spine(data, "book.epub")
+
+        assert [(row.title, row.locator) for row in outline] == [
+            ("Chapter One", 1),
+            ("Chapter Two", 2),
+        ]
+
+    def test_root_absolute_container_rootfile_still_opens_the_package(self) -> None:
+        # Without the package the reader falls back to archive order; the spine
+        # deliberately lists chapter two first so the order proves the OPF was
+        # found through the absolute rootfile path.
+        opf = (
+            '<?xml version="1.0"?>'
+            '<package xmlns="http://www.idpf.org/2007/opf" version="3.0">'
+            "<manifest>"
+            '<item id="c1" href="chap1.xhtml" media-type="application/xhtml+xml"/>'
+            '<item id="c2" href="chap2.xhtml" media-type="application/xhtml+xml"/>'
+            "</manifest>"
+            '<spine><itemref idref="c2"/><itemref idref="c1"/></spine>'
+            "</package>"
+        )
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr("mimetype", "application/epub+zip")
+            zf.writestr(
+                "META-INF/container.xml",
+                _CONTAINER_XML.format(opf="/OEBPS/content.opf"),
+            )
+            zf.writestr("OEBPS/content.opf", opf)
+            zf.writestr(
+                "OEBPS/chap1.xhtml",
+                '<html xmlns="http://www.w3.org/1999/xhtml"><body>'
+                "<h1>Chapter One</h1><p>Alpha text.</p></body></html>",
+            )
+            zf.writestr(
+                "OEBPS/chap2.xhtml",
+                '<html xmlns="http://www.w3.org/1999/xhtml"><body>'
+                "<h1>Chapter Two</h1><p>Beta text.</p></body></html>",
+            )
+
+        text = extract_text_from_bytes("book.epub", buf.getvalue())
+
+        assert text.index("Chapter Two") < text.index("Chapter One")
 
     def test_archive_normalization_preserves_a_root_level_book(self) -> None:
         data = _make_epub({"a.xhtml": "<p>Readable.</p>"})
@@ -805,7 +969,7 @@ class TestTruncation:
 
 
 class TestExtractDocumentsFromRecords:
-    @pytest.mark.parametrize("per_doc,total", [(10, 200), (200, 10)])
+    @pytest.mark.parametrize("per_doc,total", [(10, 200), (200, 10), (10, 20), (10, 40)])
     def test_replay_keeps_original_truncation_notice(self, per_doc: int, total: int) -> None:
         limits = (200, 200, per_doc, total)
         first, records = extract_documents_from_records(
@@ -816,8 +980,95 @@ class TestExtractDocumentsFromRecords:
             [{"filename": "a.txt", "_replay_text": records[0]["extracted_text"]}],
             limits=limits,
         )
-        assert "50 chars total" in first[0]
+        expected = "41 chars total" if per_doc == 10 and total < 41 else "50 chars total"
+        assert expected in first[0]
         assert replay == first
+
+    @pytest.mark.parametrize("per_doc,total", [(100, 5), (7, 10), (3, 2), (50, 70)])
+    def test_replay_matches_fresh_limits(self, per_doc, total):
+        data = b"a" * 60 + b"... (truncated, 1234 chars total)"
+        upload = {"filename": "a.txt", "base64": base64.b64encode(data).decode()}
+        _, records = extract_documents_from_records([upload], limits=(200, 200, 100, 100))
+        saved = records[0]
+        limits = (200, 200, per_doc, total)
+        fresh, _ = extract_documents_from_records([upload], limits=limits)
+        replay, _ = extract_documents_from_records(
+            [
+                {
+                    "filename": "a.txt",
+                    "_replay_text": saved["extracted_text"],
+                    "_replay_limits": saved["extraction_limits"],
+                }
+            ],
+            limits=limits,
+        )
+        assert replay == fresh
+
+    @pytest.mark.parametrize(
+        "sizes,previous,current",
+        [
+            ([50_000], (100_000, 10_020), (10_000, 100_000)),
+            ([12_000, 11_000], (15_000, 22_000), (10_000, 21_000)),
+            ([50_000], (100_000, 10_000), (10_000, 10_010)),
+            ([50_000], (10_000, 30_000), (20_000, 10_000)),
+        ],
+    )
+    def test_replay_renders_new_notice_with_current_turn_budget(self, sizes, previous, current):
+        uploads = [
+            {"filename": "notes.txt", "base64": base64.b64encode(b"a" * size).decode()}
+            for size in sizes
+        ]
+        _, saved = extract_documents_from_records(uploads, limits=(100_000, 100_000, *previous))
+        limits = (100_000, 100_000, *current)
+        fresh, _ = extract_documents_from_records(uploads, limits=limits)
+        replay, _ = extract_documents_from_records(
+            [
+                {
+                    "filename": item["filename"],
+                    "_replay_text": item["extracted_text"],
+                    "_replay_limits": item["extraction_limits"],
+                }
+                for item in saved
+            ],
+            limits=limits,
+        )
+        assert replay == fresh
+
+    def test_replay_cannot_expand_a_saved_prefix_when_limits_increase(self):
+        upload = {"filename": "a.txt", "base64": base64.b64encode(b"abcdeXYZ").decode()}
+        first, saved = extract_documents_from_records([upload], limits=(100, 100, 10, 5))
+        replay, _ = extract_documents_from_records(
+            [
+                {
+                    "filename": "a.txt",
+                    "_replay_text": saved[0]["extracted_text"],
+                    "_replay_limits": saved[0]["extraction_limits"],
+                }
+            ],
+            limits=(100, 100, 100, 100),
+        )
+        assert replay == first
+
+    @pytest.mark.parametrize(
+        "preview", ["abcdef", "abcd... (truncated, 6 chars total; turn quota hit)"]
+    )
+    def test_legacy_zip_replay_clips_the_preview_before_the_turn_limit(self, preview):
+        replay, _ = extract_documents_from_records(
+            [{"filename": "notes.zip", "_replay_text": preview}], limits=(100, 100, 3, 5)
+        )
+        assert replay == ["[File: notes.zip]\nabc"]
+
+    def test_legacy_replay_preserves_image_notices_outside_budget(self):
+        notices = (
+            "\n[1 more embedded images in this file not attached (count/size limit)]"
+            "\n[2 embedded images from this file are attached to this message; "
+            "their numbers match the [图片 N] markers in this text]"
+        )
+        saved = "abcde... (truncated, 100 chars total)" + notices
+        replay, _ = extract_documents_from_records(
+            [{"filename": "notes.docx", "_replay_text": saved}], limits=(200, 200, 3, 100)
+        )
+        assert replay == ["[File: notes.docx]\nabc... (truncated, 100 chars total)" + notices]
 
     def test_replay_obeys_reduced_text_budget(self) -> None:
         records = [
@@ -1084,6 +1335,8 @@ def test_embedded_images_over_turn_cap_get_english_notice_and_names(
         [{"id": "doc", "filename": filename, "base64": base64.b64encode(builder(3)).decode()}]
     )
 
+    assert records[-1]["_delivery"]["images"] == 2
+    assert records[-1]["_delivery"]["skipped_images"] == 1
     images = [record for record in records if record.get("embedded")]
     assert [record["filename"] for record in images] == [
         "deck-image-01.png",
@@ -1092,3 +1345,57 @@ def test_embedded_images_over_turn_cap_get_english_notice_and_names(
     assert "[1 more embedded images in this file not attached (count/size limit)]" in texts[0]
     assert "[2 embedded images from this file are attached to this message;" in texts[0]
     assert [index for index, _ in find_markers(texts[0])] == [1, 2, 3]
+
+
+def test_delivery_counts_source_characters_excluding_quota_notices():
+    def doc(size):
+        return {"filename": "notes.txt", "base64": base64.b64encode(b"x" * size).decode()}
+
+    _, records = extract_documents_from_records([doc(5), doc(9), doc(8)], limits=(100, 100, 8, 12))
+    first, second, last = (r["_delivery"] for r in records)
+    assert first["chars"] == first["original_chars"] == 5
+    assert "reason" not in first
+    assert (second["chars"], second["original_chars"], second["reason"]) == (7, 9, "turn_limit")
+    assert (last["chars"], last["original_chars"], last["reason"]) == (0, 8, "turn_limit")
+    _, records = extract_documents_from_records([doc(9)], limits=(100, 100, 8, 12))
+    delivery = records[0]["_delivery"]
+    assert (delivery["chars"], delivery["original_chars"], delivery["reason"]) == (
+        8,
+        9,
+        "document_limit",
+    )
+
+
+def test_office_images_are_counted_when_an_earlier_file_uses_all_text():
+    _, records = extract_documents_from_records(
+        [
+            {"filename": "notes.txt", "base64": base64.b64encode(b"hello").decode()},
+            {"filename": "deck.docx", "base64": base64.b64encode(_docx_with_images(3)).decode()},
+        ],
+        limits=(1_000_000, 1_000_000, 5, 5),
+    )
+    delivery = records[-1]["_delivery"]
+    assert delivery["reason"] == "turn_limit"
+    assert delivery["images"] == 0 and delivery["skipped_images"] == 3
+
+
+@pytest.mark.parametrize("per_doc, total", [(7, 12), (100, 5), (8, 100), (50, 70)])
+def test_replay_reports_same_source_delivery_as_fresh_upload(per_doc, total):
+    docs = [
+        {"filename": "same.txt", "base64": base64.b64encode(b"x" * size).decode()}
+        for size in (6, 18, 15)
+    ]
+    _, saved = extract_documents_from_records(docs, limits=(200, 200, 100, 100))
+    replay_docs = [
+        {
+            "filename": row["filename"],
+            "_replay_text": row["extracted_text"],
+            "_replay_limits": row["extraction_limits"],
+        }
+        for row in saved
+    ]
+    limits = (200, 200, per_doc, total)
+    fresh, fresh_records = extract_documents_from_records(docs, limits=limits)
+    replay, replay_records = extract_documents_from_records(replay_docs, limits=limits)
+    assert replay == fresh
+    assert [r["_delivery"] for r in replay_records] == [r["_delivery"] for r in fresh_records]

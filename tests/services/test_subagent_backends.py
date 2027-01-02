@@ -1110,6 +1110,60 @@ def test_connection_generation_guards_stale_writes_and_connection_id(monkeypatch
     assert sess.connection_generation("bot") == gen_before_err + 1
 
 
+def test_session_registry_atomic_save_preserves_format_and_existing_file_on_error(
+    monkeypatch, tmp_path
+) -> None:
+    import json
+
+    from deeptutor.services import file_io
+    from deeptutor.services.subagent import sessions as sess
+
+    store_path = tmp_path / "nested" / "subagent_sessions.json"
+    monkeypatch.setattr(sess, "_path", lambda: store_path)
+
+    key = sess.session_key("chat-utf8", "代理-中文")
+    assert sess.remember_session(key, "sid-1", kind="codex", cwd="/tmp/资料") is True
+    assert sess.get_session(key) == "sid-1"
+
+    raw = store_path.read_text(encoding="utf-8")
+    assert raw == (
+        json.dumps(
+            {key: {"session_id": "sid-1", "kind": "codex", "cwd": "/tmp/资料"}},
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n"
+    )
+    assert [p.name for p in store_path.parent.iterdir()] == ["subagent_sessions.json"]
+
+    def failing_dump(_payload, handle, *_args, **_kwargs):
+        handle.write('{"partial":')
+        handle.flush()
+        raise OSError("simulated mid-write crash")
+
+    with monkeypatch.context() as mp:
+        mp.setattr(file_io.json, "dump", failing_dump)
+        with pytest.raises(OSError, match="simulated mid-write crash"):
+            sess.remember_session(sess.session_key("chat-utf8", "agent-next"), "sid-2")
+
+    assert store_path.read_text(encoding="utf-8") == raw
+    assert sess.get_session(key) == "sid-1"
+    assert sess.get_session(sess.session_key("chat-utf8", "agent-next")) is None
+    assert [p.name for p in store_path.parent.iterdir()] == ["subagent_sessions.json"]
+
+    def failing_replace(_src, _dst, **_kwargs):
+        raise OSError("simulated replace failure")
+
+    with monkeypatch.context() as mp:
+        mp.setattr(file_io, "atomic_replace", failing_replace)
+        with pytest.raises(OSError, match="simulated replace failure"):
+            sess.forget_connection("代理-中文")
+
+    assert store_path.read_text(encoding="utf-8") == raw
+    assert sess.get_session(key) == "sid-1"
+    assert [p.name for p in store_path.parent.iterdir()] == ["subagent_sessions.json"]
+
+
 # ---- backend options (models.py, the /settings sync source) ------------------
 
 
@@ -1213,6 +1267,7 @@ async def test_detect_all_excludes_partner_backend() -> None:
         "grok",
         "antigravity",
         "kimi",
+        "mcode",
         "opencode",
         "mimo",
         "hermes",
@@ -1636,6 +1691,159 @@ async def test_kimi_echoed_user_lines_are_dropped() -> None:
 
     _, emitted = await _drive(KimiBackend(), [{"role": "user", "content": "echo"}])
     assert emitted == []
+
+
+# ---- MiniMax Code (mcode): command building + stream-json parsing -------------
+
+
+def test_mcode_command_build_permission_model_effort_and_session() -> None:
+    from deeptutor.services.subagent.mcode import McodeBackend
+
+    backend = McodeBackend()
+    fresh = backend._build_command(
+        "hi",
+        session_id=None,
+        config=BackendConfig(
+            system_prompt="sp",
+            model="minimax/MiniMax-M3.1-Flash",
+            effort="low",
+            auto_approve=True,
+            forward_images=True,
+        ),
+        images=["/tmp/a.png"],
+    )
+    assert fresh[:4] == ["mcode", "exec", "--output-format", "stream-json"]
+    assert "--session" not in fresh
+    assert fresh[fresh.index("--permission") + 1] == "full"
+    assert fresh[fresh.index("--model") + 1] == "minimax/MiniMax-M3.1-Flash"
+    assert fresh[fresh.index("--effort") + 1] == "low"
+    assert fresh[fresh.index("--append-system-prompt") + 1] == "sp"
+    assert fresh[fresh.index("--file") + 1] == "/tmp/a.png"
+    assert fresh[-1] == "hi"
+
+    resumed = backend._build_command(
+        "again",
+        session_id="mvs_abc",
+        config=BackendConfig(system_prompt="sp", auto_approve=False),
+    )
+    assert resumed[resumed.index("--session") + 1] == "mvs_abc"
+    assert resumed[resumed.index("--permission") + 1] == "off"
+    assert "--append-system-prompt" not in resumed
+    assert resumed[-1] == "again"
+
+
+@pytest.mark.asyncio
+async def test_mcode_stream_json_session_text_reasoning_and_tools() -> None:
+    from deeptutor.services.subagent.mcode import McodeBackend
+
+    backend = McodeBackend()
+    result = ConsultResult()
+    emitted: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    tools: set[str] = set()
+
+    async def emit(kind, text, raw, meta=None):
+        emitted.append((kind, text))
+
+    events = [
+        {
+            "type": "exec.started",
+            "sessionId": "mvs_1",
+            "runId": "r1",
+            "turnId": "t1",
+        },
+        {
+            "type": "item.started",
+            "sessionId": "mvs_1",
+            "item": {
+                "id": "msg-1",
+                "type": "agent_message",
+                "contentDelta": "Hel",
+            },
+        },
+        {
+            "type": "item.completed",
+            "sessionId": "mvs_1",
+            "item": {"id": "msg-1", "type": "agent_message", "content": "Hello"},
+        },
+        {
+            "type": "item.completed",
+            "sessionId": "mvs_1",
+            "item": {"id": "think-1", "type": "reasoning", "content": "plan"},
+        },
+        {
+            "type": "item.updated",
+            "sessionId": "mvs_1",
+            "item": {
+                "id": "call-1",
+                "type": "tool_call",
+                "toolCall": {
+                    "id": "call-1",
+                    "name": "bash",
+                    "input": {"command": "ls -la"},
+                },
+            },
+        },
+        {
+            "type": "item.completed",
+            "sessionId": "mvs_1",
+            "item": {
+                "id": "call-1",
+                "type": "tool_call",
+                "toolCall": {
+                    "id": "call-1",
+                    "name": "bash",
+                    "input": {"command": "ls -la"},
+                    "output": {"content": [{"type": "text", "text": "note.txt"}]},
+                },
+            },
+        },
+        {
+            "type": "exec.completed",
+            "sessionId": "mvs_1",
+            "result": {
+                "status": "succeeded",
+                "output": "Hello",
+            },
+        },
+    ]
+    for event in events:
+        await backend._handle_event(event, result, emit, seen, tools)
+
+    assert result.session_id == "mvs_1"
+    assert result.final_text == "Hello"
+    assert ("text", "Hel") in emitted
+    assert ("reasoning", "plan") in emitted
+    assert ("tool", "bash(ls -la)") in emitted
+    assert ("tool_result", "note.txt") in emitted
+    # completed agent_message must not re-emit when deltas already streamed
+    assert [t for k, t in emitted if k == "text"] == ["Hel"]
+
+
+@pytest.mark.asyncio
+async def test_mcode_exec_failure_status_marks_error() -> None:
+    from deeptutor.services.subagent.mcode import McodeBackend
+
+    backend = McodeBackend()
+    result = ConsultResult()
+    emitted: list[tuple[str, str]] = []
+
+    async def emit(kind, text, raw, meta=None):
+        emitted.append((kind, text))
+
+    await backend._handle_event(
+        {
+            "type": "exec.completed",
+            "sessionId": "mvs_2",
+            "result": {"status": "limit_exceeded", "output": ""},
+        },
+        result,
+        emit,
+        set(),
+        set(),
+    )
+    assert result.success is False
+    assert any(k == "error" for k, _ in emitted)
 
 
 # ---- opencode family: bus event mapping + prompt body -------------------------

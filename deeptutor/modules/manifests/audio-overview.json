@@ -31,7 +31,6 @@
           "audio-overview",
           "overview"
         ],
-        "routable": true,
         "config_defaults": {
           "topic": "",
           "target_minutes": 5,

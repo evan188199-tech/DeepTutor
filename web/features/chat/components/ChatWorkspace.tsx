@@ -2,8 +2,9 @@
 
 import "@/app/fonts/noto-serif-sc/noto-serif-sc.css";
 import { isPageCovered } from "@/lib/page-cover";
-import { buildVisiblePath, type MessageId, tipMessageId } from "@/lib/message-branches";
+import { buildVisiblePath, isTranscriptMessage, type MessageId, tipMessageId } from "@/lib/message-branches";
 import { isPersistedMessageId } from "@/lib/optimistic-id";
+import { consumePracticeSolve, PRACTICE_SOLVE_PARAM } from "@/lib/practice-solve-handoff";
 import { COMMAND_CONFIRMATION_FAILED } from "@/features/chat/transport/command-delivery";
 
 import { useChatPartnerChoice } from "@/features/chat/controllers/useChatPartnerChoice";
@@ -43,6 +44,7 @@ import { waitForReplyLanguageSave } from "@/features/chat/controllers/reply-lang
 
 import {
   AlertCircle,
+  ArrowDown,
   NotebookPen,
   PenLine,
   Reply,
@@ -54,12 +56,6 @@ import type { SelectedRecord } from "@/lib/notebook-selection-types";
 import type { SelectedHistorySession } from "@/components/chat/HistorySessionPicker";
 import type { SelectedQuestionEntry } from "@/components/chat/QuestionBankPicker";
 import ChatComposer from "@/components/chat/home/ChatComposer";
-import {
-  readCapabilityRouteFromEvents,
-  shouldShowModeSuggestion,
-  shouldShowRoutingNotice,
-} from "@/features/chat/routing/capability-route";
-import { apiFetch, apiUrl } from "@/lib/api";
 import { QuotedPassage } from "@/components/chat/home/QuotedPassage";
 import ChatMessageListSkeleton from "@/features/chat/messages/ChatMessageListSkeleton";
 import { RoughActionButton } from "@/features/chat/messages/RoughActionButton";
@@ -126,7 +122,6 @@ import { readChatLaunchIntent } from "@/lib/chat-launch-intent";
 import { useAttachmentLimits } from "@/lib/attachment-limits";
 import {
   hasPendingAskUser,
-  hasPendingResearchConfirm,
   hasPendingUserCard,
   REPLY_SENT_AS_NEW_MESSAGE,
 } from "@/lib/ask-user-state";
@@ -180,7 +175,6 @@ import {
   ALL_TOOLS,
   getChatCapability,
   type ToolName,
-  supportsBackgroundCapability,
 } from "@/features/capabilities/presentation";
 import { useCapabilityCatalog } from "@/features/capabilities/useCapabilityCatalog";
 import { browserStorage } from "@/shared/storage";
@@ -322,16 +316,6 @@ const ChatMessageList = lazy(() =>
     default: module.ChatMessageList,
   })),
 );
-const RoutingNotice = lazy(() => import("@/components/chat/home/RoutingNotice"));
-const ModeSuggestionBar = lazy(
-  () => import("@/components/chat/home/ModeSuggestionBar"),
-);
-const ParallelTaskDrawer = lazy(
-  () => import("@/components/chat/home/ParallelTaskDrawer"),
-);
-const ResearchConfirmCard = lazy(
-  () => import("@/components/chat/home/ResearchConfirmCard"),
-);
 
 /* ------------------------------------------------------------------ */
 /*  Type & data definitions                                           */
@@ -437,13 +421,6 @@ export default function ChatWorkspace() {
     setResourceSelection,
     setCreateTarget,
     setReplyLanguageOverride,
-    setAutoRoute,
-    returnToChatOnly,
-    acceptModeSuggestion,
-    cancelBackgroundTask,
-    retryBackgroundTask,
-    referenceBackgroundResult,
-    clearComposerReference,
     sendMessage,
     queueMessage,
     withdrawQueuedMessage,
@@ -736,6 +713,7 @@ export default function ChatWorkspace() {
   const spaceMenuRef = useRef<HTMLDivElement>(null);
   const spaceBtnRef = useRef<HTMLButtonElement>(null);
   const initialLoadRef = useRef(false);
+  const initialDraftKeyRef = useRef<string | null>(null);
   // Session-loading overlay: shown while navigating from chat-history →
   // session detail. Holds an AbortController so the user can cancel. A
   // session URL starts in this state so the first client paint is the session
@@ -766,19 +744,6 @@ export default function ChatWorkspace() {
   const handlePrefillComposer = useCallback((text: string) => {
     prefillInputRef.current?.(text);
   }, []);
-  useEffect(() => {
-    const onReference = (event: Event) => {
-      const summary = (event as CustomEvent<string>).detail;
-      if (summary) handlePrefillComposer(summary);
-    };
-    window.addEventListener("deeptutor:reference-background", onReference);
-    return () => window.removeEventListener("deeptutor:reference-background", onReference);
-  }, [handlePrefillComposer]);
-  useEffect(() => {
-    if (!state.composerReference) return;
-    handlePrefillComposer(state.composerReference);
-    clearComposerReference();
-  }, [clearComposerReference, handlePrefillComposer, state.composerReference]);
 
   // A message handed over by another page (Settings' "set up with DeepTutor"
   // button). Prefilled rather than sent: the user reads what will be asked and
@@ -987,43 +952,6 @@ export default function ChatWorkspace() {
   // "done" while nothing visibly changes.
   useSetupSync(state.messages);
   const hasMessages = state.messages.length > 0;
-  const [globalAutoEnabled, setGlobalAutoEnabled] = useState(false);
-  useEffect(() => {
-    let cancelled = false;
-    void apiFetch(apiUrl("/api/settings/chat-auto"))
-      .then(async (response) => {
-        if (!response.ok) return;
-        const data = (await response.json().catch(() => ({}))) as {
-          settings?: { capability_routing_enabled?: boolean };
-        };
-        if (!cancelled) {
-          setGlobalAutoEnabled(Boolean(data.settings?.capability_routing_enabled));
-        }
-      })
-      .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-  const latestRoute = useMemo(() => {
-    for (let index = state.messages.length - 1; index >= 0; index -= 1) {
-      const message = state.messages[index];
-      if (message.role === "assistant") {
-        const fromAssistant =
-          message.capabilityRoute ??
-          readCapabilityRouteFromEvents(message.events);
-        if (fromAssistant) return fromAssistant;
-        continue;
-      }
-      if (message.role === "user") {
-        return message.requestSnapshot?.capabilityRoute ?? null;
-      }
-    }
-    return null;
-  }, [state.messages]);
-  const [dismissedSuggestion, setDismissedSuggestion] = useState<string | null>(null);
-  const conversationAutoEnabled = state.autoRoute ?? globalAutoEnabled;
-  const [pendingResearchSuggestion, setPendingResearchSuggestion] = useState(false);
   const hasMathContent = useMemo(
     () => state.messages.some((message) => hasMarkdownMath(message.content || "")),
     [state.messages],
@@ -1153,6 +1081,10 @@ export default function ChatWorkspace() {
   const sessionStoreId = state.workspaceId ?? "";
   const { row: sessionOrganization, apply: applySessionOrganization } =
     useSessionOrganization(state.sessionId, sessionStoreId);
+  const detachedMastery = Boolean(
+    sessionOrganization?.preferences?.former_mastery_path_id &&
+    !sessionOrganization.preferences.mastery_path_id,
+  );
   const sessionArchived = Boolean(sessionOrganization?.preferences?.archived);
   const restoreArchivedSession = useCallback(() => {
     const sid = state.sessionId;
@@ -1283,7 +1215,8 @@ export default function ChatWorkspace() {
   /** Delete a turn and release any side-chat tab the server detached from it. */
   const handleDeleteTurn = useCallback(
     async (messageId: number | string) => {
-      const { detachedThreadIds, deletedMessageIds } = await deleteTurn(messageId);
+      const result = await deleteTurn(messageId);
+      const { detachedThreadIds, deletedMessageIds } = result;
       for (const threadSessionId of detachedThreadIds) {
         // A turn delete removes a user row and its assistant row. Only forget
         // a tab still filed under one of those rows: a learner may already
@@ -1295,6 +1228,7 @@ export default function ChatWorkspace() {
           );
         }
       }
+      return result;
     },
     [deleteTurn],
   );
@@ -1447,6 +1381,8 @@ export default function ChatWorkspace() {
       ],
     );
   const lastMessage = state.messages[state.messages.length - 1];
+  const showTranscript = transcriptVisible && !sessionLoading && !sessionLoadFailed;
+  const [scrolledAway, setScrolledAway] = useState(false);
   const {
     containerRef: messagesContainerRef,
     endRef: messagesEndRef,
@@ -1454,12 +1390,14 @@ export default function ChatWorkspace() {
     scrollToBottom,
     handleScroll: handleMessagesScroll,
   } = useChatAutoScroll({
-    hasMessages: transcriptVisible,
+    hasMessages: showTranscript,
     isStreaming: state.isStreaming,
     composerHeight,
     messageCount: state.messages.length,
     lastMessageContent: lastMessage?.content,
     lastEventCount: lastMessage?.events?.length,
+    transcriptKey: state.sessionKey,
+    onScrollAwayChange: setScrolledAway,
   });
 
   const onResourceMessageUnavailable = useCallback(() => {
@@ -1522,22 +1460,22 @@ export default function ChatWorkspace() {
      their next message is a new turn, not a reply into a finished one. Hence
      the wider predicate for the pin and the pause-only one for routing. */
   const awaitingUserCard = hasPendingUserCard(lastMessage?.events);
-  const awaitingUserReply =
-    hasPendingAskUser(lastMessage?.events) ||
-    hasPendingResearchConfirm(lastMessage?.events);
+  const awaitingUserReply = hasPendingAskUser(lastMessage?.events);
   const displayedKeyRef = useRef<string | null>(state.sessionKey);
   useEffect(() => {
     displayedKeyRef.current = state.sessionKey;
     return () => { displayedKeyRef.current = null; };
   }, [state.sessionKey]);
   useEffect(() => {
-    if (!awaitingUserCard) return;
+    if (!showTranscript || !awaitingUserCard) return;
     shouldAutoScrollRef.current = true;
     // One frame later: the card has to be laid out before the bottom it
     // defines exists.
-    const frame = requestAnimationFrame(() => scrollToBottom("instant"));
+    const frame = requestAnimationFrame(() => {
+      if (shouldAutoScrollRef.current) scrollToBottom("instant");
+    });
     return () => cancelAnimationFrame(frame);
-  }, [awaitingUserCard, scrollToBottom, shouldAutoScrollRef]);
+  }, [showTranscript, awaitingUserCard, state.sessionKey, scrollToBottom, shouldAutoScrollRef]);
 
   // Deliberately does not catch. `CopyActionButton` renders 已复制 off this
   // promise resolving, so swallowing the failure here is what made the button
@@ -1599,7 +1537,6 @@ export default function ChatWorkspace() {
         .then(() => {
           clearTimeout(timeout);
           if (!ctrl.signal.aborted) {
-            loadAbortRef.current = null;
             setLoadedSessionId(sid);
             setSessionLoading(false);
             // Settle at the bottom once the transcript is really laid out.
@@ -1618,9 +1555,13 @@ export default function ChatWorkspace() {
                 requestAnimationFrame(() => {
                   // A newer session may have superseded this one while the
                   // two frames elapsed; that load owns the viewport now.
-                  if (!ctrl.signal.aborted) scrollToBottom("instant");
+                  if (loadAbortRef.current !== ctrl) return;
+                  loadAbortRef.current = null;
+                  if (targetMessageIdRef.current === null && shouldAutoScrollRef.current) scrollToBottom("instant");
                 });
               });
+            } else {
+              loadAbortRef.current = null;
             }
           }
         })
@@ -1730,7 +1671,7 @@ export default function ChatWorkspace() {
     if (sessionIdParam) {
       startSessionLoad(sessionIdParam);
     } else {
-      newSession({ workspaceId: requestedWorkspaceId });
+      initialDraftKeyRef.current = newSession({ workspaceId: requestedWorkspaceId });
     }
     return () => {
       initialLoadRef.current = false;
@@ -1745,7 +1686,7 @@ export default function ChatWorkspace() {
     if (prevWorkspaceParam.current === requestedWorkspaceId) return;
     prevWorkspaceParam.current = requestedWorkspaceId;
     if (!sessionIdParam && state.workspaceId !== requestedWorkspaceId) {
-      newSession({ workspaceId: requestedWorkspaceId });
+      initialDraftKeyRef.current = newSession({ workspaceId: requestedWorkspaceId });
     }
   }, [requestedWorkspaceId, sessionIdParam, newSession, state.workspaceId]);
 
@@ -1834,6 +1775,61 @@ export default function ChatWorkspace() {
   }, [knowledgeBases, knowledgeBasesLoaded, knowledgeBasesWorkspace, requestedWorkspaceId,
     sessionIdParam, state.sessionId, state.sessionKey, state.workspaceId,
     state.knowledgeBasesInitialized, initializeKBs]);
+
+  useEffect(() => {
+    if (
+      sessionIdParam ||
+      state.sessionId ||
+      !initialDraftKeyRef.current ||
+      state.sessionKey !== initialDraftKeyRef.current ||
+      state.workspaceId !== requestedWorkspaceId ||
+      state.messages.length > 0 ||
+      state.isStreaming ||
+      (!state.knowledgeBasesInitialized && !knowledgeBasesFailed) ||
+      isCapabilityCatalogLoading
+    ) return;
+
+    const handoffId = new URLSearchParams(window.location.search).get(PRACTICE_SOLVE_PARAM);
+    if (!handoffId) return;
+
+    const solveAvailable = !capabilityCatalogError &&
+      capabilities.some((capability) => capability.value === "deep_solve");
+    if ((!solveAvailable || knowledgeBasesFailed) && !prefillInputRef.current) return;
+
+    const prompt = consumePracticeSolve(handoffId, requestedWorkspaceId);
+    if (!prompt) return;
+
+    if (solveAvailable) setCapability("deep_solve");
+    if (!solveAvailable || knowledgeBasesFailed) {
+      handlePrefillComposer(prompt);
+      notify(t(solveAvailable
+        ? "guidedLearning.loadKbFailed"
+        : "Solve mode is unavailable. Your question is in the chat draft."
+      ), { tone: "error" });
+      return;
+    }
+
+    shouldAutoScrollRef.current = true;
+    void sendMessage(prompt, undefined, undefined, undefined, undefined, { capability: "deep_solve" });
+  }, [
+    capabilities,
+    capabilityCatalogError,
+    handlePrefillComposer,
+    isCapabilityCatalogLoading,
+    knowledgeBasesFailed,
+    requestedWorkspaceId,
+    sendMessage,
+    sessionIdParam,
+    setCapability,
+    shouldAutoScrollRef,
+    state.isStreaming,
+    state.knowledgeBasesInitialized,
+    state.messages.length,
+    state.sessionId,
+    state.sessionKey,
+    state.workspaceId,
+    t,
+  ]);
 
   // A physical KB delete does not cascade into persisted session preferences.
   // Reconcile only after a successful fetch: an empty result then means every
@@ -2368,8 +2364,9 @@ export default function ChatWorkspace() {
       }
       // Clipboard data must be written synchronously. The Markdown loader
       // already has KaTeX available once the transcript displays formulas.
+      const range = selection.getRangeAt(0);
       const math = encodeChatMathSelection(
-        selection.getRangeAt(0),
+        range,
         getMarkdownMathPlugins()?.renderToString,
       );
       if (math) {
@@ -2378,8 +2375,14 @@ export default function ChatWorkspace() {
         event.preventDefault();
         return;
       }
-      const remapped = textFromDomSelection(selection);
-      const raw = normalizeSelectedText(selection.toString());
+      const ancestor = range.commonAncestorContainer;
+      const element = ancestor instanceof Element ? ancestor : ancestor.parentElement;
+      const spansTable = Boolean(element?.closest("table") ||
+        Array.from(element?.querySelectorAll("table") ?? []).some(table => range.intersectsNode(table)));
+      const remapped = textFromDomSelection(selection, spansTable);
+      // Chromium's selection text includes native row and column separators.
+      // Compare with the same text source the KaTeX fallback uses.
+      const raw = normalizeSelectedText(spansTable ? range.toString() : selection.toString(), spansTable);
       if (!remapped || remapped === raw) return;
       event.clipboardData.setData("text/plain", remapped);
       event.preventDefault();
@@ -2469,7 +2472,9 @@ export default function ChatWorkspace() {
   // late settings response replace a manual choice or a different chat.
   const consultTouched = useRef<string | null>(null);
   const [consultWarning, setConsultWarning] = useState(false);
-  const consultKey = state.boundFromKey || state.sessionKey;
+  const consultKey = JSON.stringify([state.workspaceId, state.boundFromKey || state.sessionKey]);
+  const personaTouched = useRef<string | null>(null);
+  const [personaWarning, setPersonaWarning] = useState(false);
   const [consultLoad, setConsultLoad] = useState<{ key: string; options: ConsultOptions | null } | null>(null);
   const consultOptions = consultLoad?.key === consultKey ? consultLoad.options : null;
   const consultLoadFailed = consultLoad?.key === consultKey && !consultOptions;
@@ -2481,11 +2486,20 @@ export default function ChatWorkspace() {
   useEffect(() => {
     let cancelled = false;
     setConsultWarning(false);
-    void getChatConsult().then((options) => {
+    setPersonaWarning(false);
+    void getChatConsult(state.workspaceId ?? "").then((options) => {
       if (!cancelled) setConsultLoad({ key: consultKey, options });
     }).catch(() => { if (!cancelled) setConsultLoad({ key: consultKey, options: null }); });
     return () => { cancelled = true; };
-  }, [consultKey]);
+  }, [consultKey, state.workspaceId]);
+
+  useEffect(() => {
+    if (!newChat || consultOptions?.persona == null || personaTouched.current === consultKey) return;
+    personaTouched.current = consultKey;
+    const missing = consultOptions.persona_available === false;
+    setPersonaWarning(missing);
+    setPersonaSelection(missing ? "" : consultOptions.persona);
+  }, [newChat, consultOptions, consultKey, setPersonaSelection]);
 
   useEffect(() => {
     if (!newChat || !consultOptions || !knowledgeBasesLoaded ||
@@ -3185,7 +3199,7 @@ export default function ChatWorkspace() {
     if (!screenMessages.length) return;
     const title =
       screenMessages
-        .find((msg) => msg.role === "user")
+        .find((msg) => msg.role === "user" && isTranscriptMessage(msg))
         ?.content.trim()
         .slice(0, 80) || "Chat Session";
     downloadChatMarkdown(screenMessages, { title });
@@ -3383,6 +3397,7 @@ export default function ChatWorkspace() {
                   <div
                     ref={messagesContainerRef}
                     data-chat-scroll-root="true"
+                    tabIndex={-1}
                     onScroll={handleMessagesScroll}
                     onClick={handleMessagesClick}
                     onCopy={handleMessagesCopy}
@@ -3451,16 +3466,9 @@ export default function ChatWorkspace() {
                         onEditMessage={editMessage}
                         onSwitchBranch={switchBranch}
                         onSubmitUserReply={submitUserReply}
-                        backgroundOverview={state.backgroundTasks}
-                        onCancelBackgroundTask={(sessionId) => {
-                          void cancelBackgroundTask(sessionId);
-                        }}
-                        onRetryBackgroundTask={(sessionId) => {
-                          void retryBackgroundTask(sessionId);
-                        }}
-                        onAnswerMasteryQuestion={answerMasteryQuestion}
-                        onSkipMasteryQuestion={skipMasteryQuestion}
-                        onChallengeMasteryQuestion={(questionId) => handleSend(t('Please review assessment {{questionId}} against its original source evidence. If it is unsupported, invalidate it and recompute learning state. Do not grant mastery merely because I challenged it.', { questionId }))}
+                        onAnswerMasteryQuestion={detachedMastery ? undefined : answerMasteryQuestion}
+                        onSkipMasteryQuestion={detachedMastery ? undefined : skipMasteryQuestion}
+                        onChallengeMasteryQuestion={detachedMastery ? undefined : (questionId) => handleSend(t('Please review assessment {{questionId}} against its original source evidence. If it is unsupported, invalidate it and recompute learning state. Do not grant mastery merely because I challenged it.', { questionId }))}
                         onLoadMessageTrace={(messageId) =>
                           state.sessionId
                             ? loadMessageTrace(state.sessionId, messageId)
@@ -3490,6 +3498,21 @@ export default function ChatWorkspace() {
                       />
                     </div>
                   </div>
+                  {scrolledAway ? (
+                    <div className="pointer-events-none absolute inset-x-0 bottom-1 mx-auto flex max-w-[960px] justify-end px-6">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          resumeFollowingLatest();
+                          messagesContainerRef.current?.focus({ preventScroll: true });
+                        }}
+                        className="pointer-events-auto inline-flex min-h-10 min-w-10 items-center justify-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--popover)] px-3 py-1.5 text-sm font-medium text-[var(--popover-foreground)] shadow-sm hover:bg-[var(--muted)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--primary)]"
+                      >
+                        <ArrowDown size={16} className="shrink-0" aria-hidden="true" />
+                        <span className="max-sm:sr-only">{t("Jump to latest")}</span>
+                      </button>
+                    </div>
+                  ) : null}
                   {selectedPassage ? (
                     <SelectionActions
                       text={selectedPassage.text}
@@ -3564,6 +3587,11 @@ export default function ChatWorkspace() {
                   </div>
                 </div>
               ) : null}
+              {personaWarning && newChat && (
+                <p role="alert" className="mx-auto max-w-[960px] px-6 text-sm text-[var(--destructive)]">
+                  {t("workspaceDefaults.missingPersona")}
+                </p>
+              )}
               {consultLoadFailed && newChat && (
                 <p role="alert" className="mx-auto max-w-[960px] px-6 text-sm text-[var(--destructive)]">
                   {t("Failed to load settings")}
@@ -3579,135 +3607,8 @@ export default function ChatWorkspace() {
                   }}>{t("Clear")}</button>
                 </p>
               )}
-              {state.parentSessionId ? (
-                <div className="mx-auto mb-1.5 flex min-h-[28px] w-full max-w-[960px] items-center justify-between gap-2.5 px-6">
-                  <div className="flex min-w-0 flex-1 items-center justify-between gap-2.5 rounded-lg border border-[color-mix(in_srgb,var(--border)_65%,transparent)] bg-[color-mix(in_srgb,var(--muted)_32%,transparent)] px-3 py-1 text-[11.5px] text-[var(--muted-foreground)]">
-                    <span className="truncate">{t("Viewing a background subtask")}</span>
-                    <button
-                      type="button"
-                      className="shrink-0 whitespace-nowrap font-medium text-[var(--foreground)] underline-offset-2 hover:underline"
-                      onClick={() => {
-                        window.location.assign(`/chat/${state.parentSessionId}`);
-                      }}
-                    >
-                      {t("Back to parent conversation")}
-                    </button>
-                  </div>
-                </div>
-              ) : null}
-              {state.backgroundTasks?.tasks.length ? (
-                <div className="mx-auto w-full max-w-[960px] px-6">
-                  <Suspense fallback={null}>
-                    <ParallelTaskDrawer
-                      overview={state.backgroundTasks}
-                      onInspect={(sessionId) => {
-                        window.location.assign(`/chat/${sessionId}`);
-                      }}
-                      onCancel={(sessionId) => {
-                        void cancelBackgroundTask(sessionId);
-                      }}
-                      onRetry={(sessionId) => {
-                        void retryBackgroundTask(sessionId);
-                      }}
-                      onOpenArtifact={(sessionId) => {
-                        window.location.assign(`/chat/${sessionId}`);
-                      }}
-                      onReference={(summary) => {
-                        referenceBackgroundResult(summary);
-                        handlePrefillComposer(summary);
-                      }}
-                    />
-                  </Suspense>
-                </div>
-              ) : null}
-              {shouldShowRoutingNotice(latestRoute) && latestRoute ? (
-                <div className="mx-auto w-full max-w-[960px] px-6">
-                  <Suspense fallback={null}>
-                    <RoutingNotice
-                      route={latestRoute}
-                      onReturnToChatOnly={() => {
-                        void returnToChatOnly();
-                      }}
-                    />
-                  </Suspense>
-                </div>
-              ) : null}
-              {shouldShowModeSuggestion(latestRoute) &&
-              latestRoute &&
-              dismissedSuggestion !==
-                `${latestRoute.suggested_capability}:${latestRoute.reason ?? ""}` ? (
-                <div className="mx-auto w-full max-w-[960px] px-6">
-                  <Suspense fallback={null}>
-                    <ModeSuggestionBar
-                      route={latestRoute}
-                      onAccept={() => {
-                        if (
-                          latestRoute.requires_confirm ||
-                          latestRoute.suggested_capability === "deep_research"
-                        ) {
-                          setPendingResearchSuggestion(true);
-                          return;
-                        }
-                        void acceptModeSuggestion();
-                      }}
-                      onDismiss={() => {
-                        setPendingResearchSuggestion(false);
-                        setDismissedSuggestion(
-                          `${latestRoute.suggested_capability}:${latestRoute.reason ?? ""}`,
-                        );
-                      }}
-                    />
-                  </Suspense>
-                </div>
-              ) : null}
-              {pendingResearchSuggestion && latestRoute?.suggested_capability ? (
-                <div className="mx-auto w-full max-w-[960px] px-6">
-                  <Suspense fallback={null}>
-                    <ResearchConfirmCard
-                      confirmation={{
-                        turn_id: state.sessionId || "suggestion",
-                        status: "waiting_input",
-                        capability: latestRoute.suggested_capability,
-                        choices: supportsBackgroundCapability(
-                          latestRoute.suggested_capability,
-                        )
-                          ? ["background", "foreground", "chat"]
-                          : ["foreground", "chat"],
-                      }}
-                      backgroundDisabled={
-                        (state.backgroundTasks?.active_count ?? 0) >=
-                        (state.backgroundTasks?.limit ?? 3)
-                      }
-                      backgroundLimit={state.backgroundTasks?.limit ?? 3}
-                      onChoose={(choice) => {
-                        setPendingResearchSuggestion(false);
-                        if (choice === "chat") return;
-                        const lastUser = [...state.messages]
-                          .reverse()
-                          .find((message) => message.role === "user");
-                        if (!lastUser?.content) return;
-                        void sendMessage(
-                          lastUser.content,
-                          lastUser.attachments,
-                          undefined,
-                          undefined,
-                          undefined,
-                          {
-                            capability: latestRoute.suggested_capability,
-                            backgroundTask: choice === "background",
-                          },
-                        );
-                      }}
-                    />
-                  </Suspense>
-                </div>
-              ) : null}
               <ChatComposer
                 customizable
-                autoRouteEnabled={conversationAutoEnabled}
-                onAutoRouteChange={(enabled) => {
-                  void setAutoRoute(enabled);
-                }}
                 inputDisabled={sessionLoading || sessionLoadFailed || sendPreflight || (newChat && !consultOptions && !consultLoadFailed)}
                 composerRef={composerRef}
                 capMenuRef={capMenuRef}
@@ -3783,7 +3684,11 @@ export default function ChatWorkspace() {
                 onSelectPersonaPicker={handleSelectPersonaPicker}
                 onClearPersona={handleClearPersona}
                 personaSelection={state.personaSelection}
-                onPersonaSelectionChange={setPersonaSelection}
+                onPersonaSelectionChange={(name) => {
+                  personaTouched.current = consultKey;
+                  setPersonaWarning(false);
+                  setPersonaSelection(name);
+                }}
                 personaSelectorOpen={personaSelectorOpen}
                 onPersonaSelectorOpenChange={setPersonaSelectorOpen}
                 replyLanguageOverride={state.replyLanguageOverride}
@@ -3800,15 +3705,6 @@ export default function ChatWorkspace() {
                 onCreateTargetChange={setCreateTarget}
                 onToggleMemoryFile={handleToggleMemoryFile}
                 onSend={handleSend}
-                backgroundActiveCount={state.backgroundTasks?.active_count ?? 0}
-                backgroundLimit={state.backgroundTasks?.limit ?? 3}
-                onRunInBackground={(content) => {
-                  if (!content.trim()) return;
-                  void sendMessage(content, attachments, undefined, undefined, undefined, {
-                    capability: activeCap.value,
-                    backgroundTask: true,
-                  });
-                }}
                 awaitingUserReply={awaitingUserReply}
                 onRemoveAttachment={removeAttachment}
                 onPreviewAttachment={handlePreviewPendingAttachment}

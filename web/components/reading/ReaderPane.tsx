@@ -202,6 +202,7 @@ export function ReaderPane({
     openMaterial,
     closeMaterial,
     saveMark,
+    savePdfHighlights,
     removeMark,
     mergeMark,
     dismissError,
@@ -895,6 +896,16 @@ export function ReaderPane({
       note = "",
     ) => {
       if (!selection || !material) return;
+      if (selection.pdfHighlights) {
+        if (kind !== "highlight" || !selection.pdfHighlights.length) {
+          setError(t("Select text on one PDF page for this action."));
+          return;
+        }
+        void savePdfHighlights(selection.pdfHighlights.map(part => ({ ...part, color })));
+        clearSelection();
+        window.getSelection()?.removeAllRanges();
+        return;
+      }
       const temporaryId = `pending-${Date.now()}-${Math.round(Math.random() * 1e6)}`;
       const now = Date.now() / 1000;
       void saveMark(
@@ -927,7 +938,7 @@ export function ReaderPane({
       clearSelection();
       window.getSelection()?.removeAllRanges();
     },
-    [selection, material, saveMark, clearSelection],
+    [selection, material, saveMark, savePdfHighlights, clearSelection, setError, t],
   );
 
   // The text a question about the selection carries: the reading text where
@@ -953,6 +964,28 @@ export function ReaderPane({
       window.getSelection()?.removeAllRanges();
     },
     [selection, selectionText, material, clearSelection],
+  );
+
+  // A marked page area goes to the conversation the way a passage does: the
+  // workspace puts it in the composer, or sends `prompt` about it right away.
+  const askAboutRegion = useCallback(
+    (
+      region: { locator: number; box: [number, number, number, number] },
+      prompt?: string,
+    ) => {
+      if (!material) return;
+      window.dispatchEvent(
+        new CustomEvent(READER_ASK_EVENT, {
+          detail: {
+            region,
+            locator: region.locator,
+            unit: material.unit,
+            ...(prompt ? { prompt } : {}),
+          },
+        }),
+      );
+    },
+    [material],
   );
 
   // Inside a workspace the selection's AI actions sit on the popover, next to
@@ -1413,6 +1446,8 @@ export function ReaderPane({
                 setActiveAnnotationId(annotation.annotation_id)
               }
               onVisibleLocatorChange={handleVisibleLocator}
+              // Area mode only where a reading conversation takes the question.
+              onAskRegion={readingActions ? askAboutRegion : undefined}
               onScrollStart={pdfMaterialId ? handlePdfScrollStart : undefined}
               onPositionChange={pdfMaterialId ? handlePdfPosition : undefined}
             />

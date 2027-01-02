@@ -579,6 +579,19 @@
           "default": null,
           "title": "Locator"
         },
+        "region": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Region"
+        },
         "selection": {
           "anyOf": [
             {
@@ -907,11 +920,6 @@
     "StartTurnCommand": {
       "additionalProperties": false,
       "properties": {
-        "allow_auto_route_confirm": {
-          "default": false,
-          "title": "Allow Auto Route Confirm",
-          "type": "boolean"
-        },
         "answer_by": {
           "anyOf": [
             {
@@ -943,11 +951,6 @@
           ],
           "default": null,
           "title": "Auto Route"
-        },
-        "background_task": {
-          "default": false,
-          "title": "Background Task",
-          "type": "boolean"
         },
         "book_references": {
           "items": {
@@ -1020,19 +1023,6 @@
           ],
           "default": null,
           "title": "Create Target"
-        },
-        "entry_kind": {
-          "anyOf": [
-            {
-              "pattern": "^(web|cli|sdk|partner)$",
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Entry Kind"
         },
         "followup_question_context": {
           "anyOf": [
@@ -1370,6 +1360,11 @@
           "default": null,
           "title": "Research Restart Of"
         },
+        "select_branch_on_success": {
+          "default": false,
+          "title": "Select Branch On Success",
+          "type": "boolean"
+        },
         "selection_tutor_context": {
           "anyOf": [
             {
@@ -1609,18 +1604,6 @@
           "minLength": 1,
           "title": "Command Id",
           "type": "string"
-        },
-        "execution_hint": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Execution Hint"
         },
         "protocol_version": {
           "const": "2.0",

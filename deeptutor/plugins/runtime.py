@@ -38,6 +38,7 @@ from deeptutor.plugins.registry import (
     _manifest_files,
     get_plugin_registry,
 )
+from deeptutor.utils.process import no_window_kwargs
 
 logger = logging.getLogger(__name__)
 _worker_cancellation: ContextVar[threading.Event | None] = ContextVar(
@@ -144,6 +145,7 @@ class _WorkerClient:
             cwd=self.venv_path,
             start_new_session=os.name != "nt",
             limit=1024 * 1024,
+            **no_window_kwargs(),
         )
         stderr = bytearray()
 
@@ -355,7 +357,6 @@ class PluginWorkerCapability(TurnCapability):
             cli_aliases=[str(item) for item in raw.get("cli_aliases", [])],
             request_schema=dict(raw.get("request_schema", {})),
             config_defaults=dict(raw.get("config_defaults", {})),
-            routable=bool(raw.get("routable", False)),
         )
 
     def clone(self):
@@ -748,6 +749,7 @@ def _run_worker(argv, *, input, env, cwd):
         env=env,
         cwd=cwd,
         start_new_session=os.name != "nt",
+        **no_window_kwargs(),
     )
     buffers = {"stdout": bytearray(), "stderr": bytearray()}
     overflow = threading.Event()

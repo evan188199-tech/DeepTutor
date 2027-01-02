@@ -1,12 +1,6 @@
 "use client";
 
-import {
-  cancelBackgroundTask as cancelBackgroundTaskRequest,
-  getBackgroundTasks,
-  retryBackgroundTask as retryBackgroundTaskRequest,
-  supportsSubmissionReplacement,
-  type ParallelTaskOverview,
-} from "@/lib/session-api";
+import { supportsSubmissionReplacement } from "@/lib/session-api";
 
 import {
   changedResearchMarker,
@@ -66,6 +60,14 @@ import {
 import { UnifiedTurnClient } from "@/features/chat/transport/UnifiedTurnClient";
 import { buildStartTurnInput } from "@/features/chat/controllers/buildStartTurnInput";
 import { notifySessionsChanged } from "@/lib/session-events";
+// Loaded on demand so the default-persona client stays out of the initial
+// bundle of routes that embed the chat workspace (e.g. co-writer).
+let peekedDefaultPersona: string | null | undefined;
+const loadDefaultPersona = async (force = false) => {
+  const mod = await import("@/lib/default-persona");
+  if (force) mod.resetDefaultPersonaCache();
+  return (peekedDefaultPersona = await mod.fetchDefaultPersona());
+};
 import {
   getSession,
   replaceSubmission,
@@ -74,18 +76,11 @@ import {
   updateBranchSelection,
   updateSessionTitle,
   updateSessionReplyLanguage,
-  updateSessionAutoRoute,
   type MessageTracePage,
   type SessionMessage,
   type OrphanedFailedTurn,
   type DeleteMessageResult,
 } from "@/lib/session-api";
-import {
-  parseCapabilityRoute,
-  readCapabilityRouteFromEvents,
-  shouldShowRoutingNotice,
-  type CapabilityRouteDecision,
-} from "@/features/chat/routing/capability-route";
 import {
   TraceCache,
   compactTracePreview,
@@ -101,13 +96,15 @@ import {
 import { normalizeMessageContent } from "@/lib/message-content";
 import {
   buildVisiblePath,
+  isTranscriptMessage,
+  type BranchMessage,
   type BranchSelections,
   type MessageId,
   normalizeBranchSelections,
   persistedBranchSelections,
   selectChildBranch,
+  pruneHiddenLeaves,
   spliceRemovedRows,
-  tipMessageId,
 } from "@/lib/message-branches";
 import {
   isPersistedMessageId,
@@ -143,7 +140,9 @@ import { forwardReaderAction } from "@/lib/reading-reader-action";
 import {
   normalizeReadingMaterialId,
   normalizeReadingMaterialRevision,
+  normalizeReadingRegion,
   readingTurnFields,
+  type ReadingRegion,
 } from "@/lib/reading-turn-state";
 import {
   decideIdleTurnRecovery,
@@ -211,6 +210,7 @@ export interface SendMessageOptions {
    *  sibling under this parent rather than appended to the session tail.
    *  ``null`` means "explicitly attach to the session root". */
   parentMessageId?: MessageId | null;
+  selectBranchOnSuccess?: boolean;
   /** Pin the conversation captured when the composer admitted the message. */
   targetKey?: string;
   /** Which mastery question this message is answering. Set when the message
@@ -223,8 +223,6 @@ export interface SendMessageOptions {
    *  first ``mastery_status`` — otherwise the next ``mastery_quiz`` simply
    *  re-presents the question they just declined. */
   masterySkip?: { question_id: string } | null;
-  /** Explicit learner action that starts a hidden background child session. */
-  backgroundTask?: boolean;
   /** Run this one turn in another mode (a reading "Quiz me" asks the quiz
    *  engine) without switching the conversation's own mode. Recorded in the
    *  turn's snapshot, so a regenerate runs in it again. */
@@ -324,16 +322,12 @@ export interface ChatState {
   resourceSelection: ResourceSelection;
   messages: MessageItem[];
   isStreaming: boolean;
+  /** Persisted/server state of the selected conversation (running, completed, …). */
+  status?: SessionRuntimeStatus;
   currentStage: string;
   language: string;
   /** Explicit conversation choice; null follows the account reply language. */
   replyLanguageOverride: string | null;
-  /** Durable Auto preference. Null means inherit the global setting. */
-  autoRoute: boolean | null;
-  /** Owning parent conversation id when viewing a hidden background subtask. */
-  parentSessionId?: string | null;
-  backgroundTasks: ParallelTaskOverview | null;
-  composerReference: string | null;
   /** Edit-branching: keyed by stringified parent_message_id (or "null"
    *  for the root). Empty means "default to latest sibling everywhere". */
   selectedBranches: BranchSelections;
@@ -418,7 +412,6 @@ export interface MessageRequestSnapshot {
   workspaceMode?: WorkspaceMode | null;
   workspaceId?: string | null;
   replyLanguageOverride?: string | null;
-  capabilityRoute?: CapabilityRouteDecision;
   enabledTools: string[];
   knowledgeBases: string[];
   language: string;
@@ -444,6 +437,8 @@ export interface MessageRequestSnapshot {
   readingMaterialRevision?: number;
   /** The passage the question was asked about, and the unit it came from. */
   readingSelection?: ReadingSelectionSnapshot;
+  /** The page area the question was asked about (#2741). */
+  readingRegion?: ReadingRegion;
   /** Complete wire context captured at first send for deterministic retry. */
   readingTurnFields?: ReturnType<typeof readingTurnFields>;
   watchingTurnFields?: { timed_media_id?: string; timed_media_viewport?: { time_seconds: number } };
@@ -458,21 +453,21 @@ export interface ReadingSelectionSnapshot {
   locator: number;
 }
 
-export interface MessageItem {
-  id?: MessageId;
+export interface MessageItem extends BranchMessage {
   role: "user" | "assistant" | "system";
   content: string;
+  /** A persisted direct reply was omitted from the transcript tree. */
+  hasPrunedAssistantReply?: boolean;
   /** Original model text accumulated during a live stream. Kept separate from
    * `content`, which may be Markdown-normalized for display. */
   rawContent?: string;
   capability?: string;
   events?: StreamEvent[];
   attachments?: MessageAttachment[];
+  /** Untyped metadata; AttachmentDeliverySummary validates it, keeping that code off every page. */
+  attachmentDelivery?: unknown;
   requestSnapshot?: MessageRequestSnapshot;
-  capabilityRoute?: CapabilityRouteDecision;
   trace?: MessageTraceMetadata;
-  /** Edit-branching: id of the message this row continues. */
-  parentMessageId?: MessageId | null;
   /** This submission never reached the server (#1594). Rendered with an
    *  "unsent" marker; its requestSnapshot drives the retry. */
   failedSubmission?: boolean;
@@ -491,6 +486,10 @@ export interface MessageItem {
 
 interface SessionEntry extends Omit<ChatState, "sessionKey"> {
   key: string;
+  /** The learner picked (or cleared) this draft's persona themselves, or it
+   *  came from the server session — either way the account default persona
+   *  must not overwrite it (#3623). Absent on a fresh untouched draft. */
+  personaSelectionExplicit?: boolean;
   status: SessionRuntimeStatus;
   /** Runtime status underneath locally restored unsent messages. */
   submissionBaseStatus: SessionRuntimeStatus;
@@ -532,9 +531,13 @@ interface RunnerRecord {
   frameCount: number;
   /** Stop was pressed and the server has not confirmed it. */
   stopRequested?: boolean;
+  /** A Stop was attempted for the current turn, to explain a natural finish. */
+  stopAttempted?: boolean;
+  /** A terminal frame for the current turn has settled the stream. */
+  ended?: boolean;
+  endedStatus?: string;
   postDone?: boolean;
   replyCommand?: { fingerprint: string; commandId: string };
-  backgroundTurnIds?: Set<string>;
 }
 
 /** A session as the server describes it. ``LOAD_SESSION`` applies it and
@@ -565,8 +568,6 @@ interface SessionSnapshot {
   resourceSelection?: ResourceSelection;
   language?: string;
   replyLanguageOverride?: string | null;
-  autoRoute?: boolean | null;
-  parentSessionId?: string | null;
   selectedBranches?: BranchSelections;
 }
 
@@ -583,12 +584,12 @@ type Action =
   | { type: "SET_MASTERY_PATH_ID"; masteryPathId: string | null; key?: string }
   | { type: "SET_MASTERY_SESSION_MODE"; mode: string | null; key?: string }
   | { type: "SET_PERSONA_SELECTION"; persona: string }
+  | { type: "APPLY_DEFAULT_PERSONA"; persona: string }
   | { type: "SET_ANSWER_BY"; answerBy: string | null }
   | { type: "SET_RESOURCE_SELECTION"; selection: ResourceSelection }
   | { type: "SET_CREATE_TARGET"; createTarget: string | null }
   | { type: "SET_LANGUAGE"; lang: string }
   | { type: "SET_REPLY_LANGUAGE_OVERRIDE"; key: string; language: string | null }
-  | { type: "SET_AUTO_ROUTE"; key: string; autoRoute: boolean | null }
   | {
       type: "ADD_USER_MSG";
       key: string;
@@ -604,7 +605,6 @@ type Action =
   | { type: "POP_LAST_ASSISTANT"; key: string }
   | { type: "RESTORE_ASSISTANT"; key: string; message: MessageItem }
   | { type: "STREAM_START"; key: string; startedAt: number; capability?: string | null; parentMessageId?: MessageId | null }
-  | { type: "RESUME_PARKED_TURN"; key: string }
   | { type: "QUEUE_MESSAGE"; key: string; message: QueuedMessage }
   | { type: "OFFER_QUEUED"; key: string; ids: string[]; turnId: string }
   | { type: "DROP_QUEUED"; key: string; ids: string[] }
@@ -640,6 +640,7 @@ type Action =
       key: string;
       turnId?: string | null;
       userMessageId?: MessageId | null;
+      attachmentDelivery?: unknown;
       assistantMessageId?: MessageId | null;
     }
   | {
@@ -711,10 +712,6 @@ function createSessionEntry(
     language:
       typeof window === "undefined" ? "en" : readStoredResponseLanguage(),
     replyLanguageOverride: null,
-    autoRoute: null,
-    parentSessionId: null,
-    backgroundTasks: null,
-    composerReference: null,
     status: "idle",
     submissionBaseStatus: "idle",
     activeTurnId: null,
@@ -1052,7 +1049,28 @@ function reduce(state: ProviderState, action: Action): ProviderState {
       return updateSelectedSession(state, (session) => ({
         ...session,
         personaSelection: action.persona,
+        personaSelectionExplicit: true,
       }));
+    case "APPLY_DEFAULT_PERSONA": {
+      // Fresh drafts adopt the account default persona (#3623); a draft the
+      // learner already picked/cleared, a create-mode draft, and every
+      // server session keep their own choice.
+      let changed = false;
+      const sessions = { ...state.sessions };
+      for (const [key, session] of Object.entries(sessions)) {
+        if (
+          session.sessionId ||
+          session.personaSelectionExplicit ||
+          session.createTarget ||
+          session.personaSelection === action.persona
+        ) {
+          continue;
+        }
+        sessions[key] = { ...session, personaSelection: action.persona };
+        changed = true;
+      }
+      return changed ? { ...state, sessions } : state;
+    }
     case "SET_ANSWER_BY":
       return updateSelectedSession(state, (session) => ({
         ...session,
@@ -1067,23 +1085,18 @@ function reduce(state: ProviderState, action: Action): ProviderState {
       return updateSelectedSession(state, (session) => ({
         ...session,
         createTarget: action.createTarget,
+        // Authoring a persona is not a chat with one: a default-adopted
+        // persona (never explicitly picked) does not ride into create mode.
+        personaSelection:
+          action.createTarget && !session.personaSelectionExplicit
+            ? ""
+            : session.personaSelection,
       }));
     case "SET_LANGUAGE":
       return updateSelectedSession(state, (session) => ({
         ...session,
         language: session.replyLanguageOverride ?? action.lang,
       }));
-    case "SET_AUTO_ROUTE": {
-      const session = state.sessions[action.key];
-      if (!session) return state;
-      return {
-        ...state,
-        sessions: {
-          ...state.sessions,
-          [action.key]: { ...session, autoRoute: action.autoRoute, updatedAt: Date.now() },
-        },
-      };
-    }
     case "SET_REPLY_LANGUAGE_OVERRIDE": {
       const session = state.sessions[action.key];
       if (!session) return state;
@@ -1323,23 +1336,6 @@ function reduce(state: ProviderState, action: Action): ProviderState {
         },
       };
     }
-    case "RESUME_PARKED_TURN": {
-      const session = state.sessions[action.key];
-      if (!session || session.isStreaming) return state;
-      return {
-        ...state,
-        sessions: {
-          ...state.sessions,
-          [action.key]: {
-            ...session,
-            isStreaming: true,
-            status: "running",
-            submissionBaseStatus: "running",
-            updatedAt: Date.now(),
-          },
-        },
-      };
-    }
     case "STREAM_TOUCH": {
       const session = state.sessions[action.key];
       if (!session) return state;
@@ -1389,42 +1385,21 @@ function reduce(state: ProviderState, action: Action): ProviderState {
       // alone, so it reuses the display string as-is. Re-deriving it here was
       // running the Chinese emphasis repair over the whole reply for events
       // that could not have changed a character of it.
+      const capability = last?.capability || session.activeCapability || "";
       const read = readUserInputIds(action.event);
-      const capabilityRoute =
-        readCapabilityRouteFromEvents(events) ?? last?.capabilityRoute;
-      const routedCapability =
-        capabilityRoute?.outcome === "route" && capabilityRoute.capability
-          ? capabilityRoute.capability
-          : "";
-      const capability =
-        routedCapability || last?.capability || session.activeCapability || "";
       msgs[msgs.length - 1] = {
         ...(last || { role: "assistant", content: "" }),
         content,
         rawContent,
         events,
         capability,
-        ...(capabilityRoute ? { capabilityRoute } : {}),
       };
-      const resumedFromParked =
-        !session.isStreaming &&
-        Boolean(session.activeTurnId) &&
-        action.event.type !== "wait_for_input" &&
-        action.event.type !== "done" &&
-        (!action.event.turn_id || action.event.turn_id === session.activeTurnId);
       return {
         ...state,
         sessions: {
           ...state.sessions,
           [action.key]: {
             ...session,
-            ...(resumedFromParked
-              ? {
-                  isStreaming: true,
-                  status: "running" as const,
-                  submissionBaseStatus: "running" as const,
-                }
-              : {}),
             messages: msgs,
             queuedMessages: read.length
               ? (session.queuedMessages ?? []).filter((queued) => !read.includes(queued.id))
@@ -1671,6 +1646,10 @@ function reduce(state: ProviderState, action: Action): ProviderState {
               action.personaSelection !== undefined
                 ? action.personaSelection
                 : existing.personaSelection,
+            personaSelectionExplicit:
+              action.personaSelection !== undefined
+                ? true
+                : existing.personaSelectionExplicit,
             answerBy:
               action.answerBy !== undefined ? action.answerBy : existing.answerBy,
             consultPartnerId: action.consultPartnerId,
@@ -1700,12 +1679,6 @@ function reduce(state: ProviderState, action: Action): ProviderState {
               action.replyLanguageOverride !== undefined
                 ? action.replyLanguageOverride
                 : existing.replyLanguageOverride,
-            autoRoute:
-              action.autoRoute !== undefined ? action.autoRoute : existing.autoRoute,
-            parentSessionId:
-              action.parentSessionId !== undefined
-                ? action.parentSessionId
-                : existing.parentSessionId,
             selectedBranches:
               action.selectedBranches ?? existing.selectedBranches,
             updatedAt: Date.now(),
@@ -1743,6 +1716,7 @@ function reduce(state: ProviderState, action: Action): ProviderState {
         {
           turnId: action.turnId,
           userMessageId: action.userMessageId,
+          attachmentDelivery: action.attachmentDelivery,
           assistantMessageId: action.assistantMessageId,
         },
       );
@@ -1886,7 +1860,7 @@ function reduce(state: ProviderState, action: Action): ProviderState {
           ...state.sessions,
           [action.key]: {
             ...session,
-            messages: nextMessages,
+            messages: pruneHiddenLeaves(nextMessages),
             status: session.isStreaming ? session.status : "idle",
             updatedAt: Date.now(),
           },
@@ -2008,14 +1982,6 @@ interface ChatContextValue {
   setCreateTarget: (createTarget: string | null) => void;
   setLanguage: (lang: string) => void;
   setReplyLanguageOverride: (language: string | null) => Promise<void>;
-  backgroundTasksBySession: Record<string, ParallelTaskOverview>;
-  setAutoRoute: (autoRoute: boolean) => Promise<void>;
-  returnToChatOnly: () => Promise<void>;
-  acceptModeSuggestion: () => Promise<void>;
-  cancelBackgroundTask: (childSessionId: string, parentSessionId?: string) => Promise<void>;
-  retryBackgroundTask: (childSessionId: string, parentSessionId?: string) => Promise<void>;
-  referenceBackgroundResult: (summary: string) => void;
-  clearComposerReference: () => void;
   sendMessage: (
     content: string,
     attachments?: OutgoingAttachment[],
@@ -2265,9 +2231,6 @@ function hydrateRequestSnapshot(
   const readingReferences = normalizeReadingReferences(
     stored.readingReferences,
   );
-  const capabilityRoute = parseCapabilityRoute(
-    stored.capabilityRoute ?? stored.capability_route,
-  );
   const llmSelection = asLLMSelection(stored.llmSelection);
   const masteryPathId =
     typeof (stored.masteryPathId ?? stored.mastery_path_id) === "string"
@@ -2284,6 +2247,7 @@ function hydrateRequestSnapshot(
       ? String(stored.timedMediaId ?? stored.timed_media_id).trim()
       : "";
   const readingSelection = asReadingSelection(stored.readingSelection);
+  const readingRegion = normalizeReadingRegion(stored.readingRegion);
 
   if (config && Object.keys(config).length) snapshot.config = config;
   if (notebookReferences.length)
@@ -2299,7 +2263,6 @@ function hydrateRequestSnapshot(
   if (persona) snapshot.persona = persona;
   if (memoryReferences.length) snapshot.memoryReferences = memoryReferences;
   if (llmSelection) snapshot.llmSelection = llmSelection;
-  if (capabilityRoute) snapshot.capabilityRoute = capabilityRoute;
   if (masteryPathId) snapshot.masteryPathId = masteryPathId;
   const noteGeneration = asRecord(stored.noteGeneration ?? stored.note_generation);
   if (typeof noteGeneration?.block_id === "string" && noteGeneration.block_id) {
@@ -2328,6 +2291,7 @@ function hydrateRequestSnapshot(
   }
   if (timedMediaId) snapshot.timedMediaId = timedMediaId;
   if (readingSelection) snapshot.readingSelection = readingSelection;
+  if (readingRegion) snapshot.readingRegion = readingRegion;
   if (stored.capabilityOnce === true) snapshot.capabilityOnce = true;
   return snapshot;
 }
@@ -2351,10 +2315,6 @@ export function ChatStateAdapterProvider({
   children: React.ReactNode;
 }) {
   const [state, dispatch] = useReducer(reducer, initialState);
-  const [backgroundTasksBySession, setBackgroundTasksBySession] = useState<
-    Record<string, ParallelTaskOverview>
-  >({});
-  const [composerReference, setComposerReference] = useState<string | null>(null);
   const stateRef = useRef(initialState);
   const runtimeGeneration = useRef(0);
   const evictionSeqRef = useRef(0);
@@ -2388,7 +2348,6 @@ export function ChatStateAdapterProvider({
   // stream (no assistant row is persisted until the turn settles), so opening
   // the conversation must replay that stream or the card is unreachable.
   const resumedParkedTurnsRef = useRef<Set<string>>(new Set());
-  const backgroundTurnIdsBySessionRef = useRef<Map<string, Set<string>>>(new Map());
   const traceCacheRef = useRef<TraceCache>(new TraceCache());
   const traceRequestsRef = useRef<Map<string, AbortController>>(new Map());
   // Forward-declared so ``handleRunnerEvent`` (created above
@@ -2478,9 +2437,17 @@ export function ChatStateAdapterProvider({
         stateRef.current = initialState;
         dispatch({ type: "RESET_ACCOUNT" });
         writeStoredActiveSessionId(null);
+        void loadDefaultPersona(true);
       }
       dispatch({ type: "ENSURE_DRAFT_SESSION", key: `draft_${Date.now()}_${++draftCounterRef.current}`,
         failedRecords: readFailedSubmissions(draftFailedSubmissionKey()) });
+      if (!firstResolution) {
+        void loadDefaultPersona().then((persona) => {
+          if (persona !== null) {
+            dispatch({ type: "APPLY_DEFAULT_PERSONA", persona });
+          }
+        });
+      }
       // Markers are unreadable until the account is known.
       for (const [key, session] of Object.entries(stateRef.current.sessions)) {
         if (session.sessionId && holdOpenResearch(session.sessionId)) {
@@ -2559,67 +2526,36 @@ export function ChatStateAdapterProvider({
 
   const hydrateMessages = useCallback(
     (messages: SessionMessage[]): MessageItem[] => {
-      return messages
-        .filter((message) => message.role !== "system")
-        // A row with no text, no attachments and no events has nothing to
-        // render — it comes out as an empty bubble. Worse, it still counts as
-        // a message, so a conversation holding only such a row shows neither
-        // a transcript nor the surface's own empty state: the reading
-        // companion went blank, the chat page lost its opening suggestions.
-        // A turn interrupted before its first token leaves exactly this
-        // behind. A streaming assistant message is not affected: it is built
-        // locally as events arrive, never hydrated from the server.
-        .filter(
-          (message) =>
-            normalizeMessageContent(message.content as unknown).trim() !== "" ||
-            (message.attachments?.length ?? 0) > 0 ||
-            (Array.isArray(message.events) && message.events.length > 0),
-        )
-        .map((message) => {
-          const raw = normalizeMessageContent(message.content as unknown);
-          const attachments = hydrateMessageAttachments(message.attachments);
-          const requestSnapshot = hydrateRequestSnapshot(
-            message,
-            raw,
-            attachments,
-          );
-          return {
-            id: message.id,
-            role: message.role,
-            content:
-              message.role === "assistant"
-                ? normalizeMarkdownForDisplay(raw)
-                : raw,
-            capability: message.capability || "",
-            events: Array.isArray(message.events) ? message.events : [],
-            attachments,
-            trace: message.trace,
-            metadata:
-              message.metadata && typeof message.metadata === "object"
-                ? (message.metadata as Record<string, unknown>)
-                : undefined,
-            ...(readCapabilityRouteFromEvents(
-              Array.isArray(message.events) ? message.events : [],
-            ) || requestSnapshot?.capabilityRoute
-              ? {
-                  capabilityRoute:
-                    readCapabilityRouteFromEvents(
-                      Array.isArray(message.events) ? message.events : [],
-                    ) ?? requestSnapshot?.capabilityRoute,
-                }
-              : {}),
-            parentMessageId:
-              message.parent_message_id === undefined
-                ? null
-                : message.parent_message_id,
-            ...(requestSnapshot ? { requestSnapshot } : {}),
-            ...(typeof message.metadata?.client_submission_id === "string"
-              ? { failedSubmissionId: message.metadata.client_submission_id } : {}),
-            ...(message.role === "user" && message.metadata?.orphaned_failed_turn
-              ? { orphanedFailedTurn: message.metadata.orphaned_failed_turn }
-              : {}),
-          };
-        });
+      const rows = messages.map((message): MessageItem => {
+        const { id, role } = message;
+        const parentMessageId = message.parent_message_id ?? null;
+        const raw = normalizeMessageContent(message.content);
+        const events = Array.isArray(message.events) ? message.events : [];
+        if (role === "system" || !(raw.trim() || message.attachments?.length || events.length)) {
+          return { id, role, parentMessageId, content: "", hiddenFromTranscript: true };
+        }
+        const attachments = hydrateMessageAttachments(message.attachments);
+        const requestSnapshot = hydrateRequestSnapshot(message, raw, attachments);
+        return {
+          id,
+          role,
+          parentMessageId,
+          content: role === "assistant" ? normalizeMarkdownForDisplay(raw) : raw,
+          capability: message.capability || "",
+          events,
+          attachments,
+          attachmentDelivery: message.metadata?.attachment_delivery,
+          trace: message.trace,
+          ...(requestSnapshot ? { requestSnapshot } : {}),
+          ...(typeof message.metadata?.client_submission_id === "string"
+            ? { failedSubmissionId: message.metadata.client_submission_id } : {}),
+          ...(role === "user" && message.metadata?.orphaned_failed_turn
+            ? { orphanedFailedTurn: message.metadata.orphaned_failed_turn }
+            : {}),
+        };
+      });
+
+      return pruneHiddenLeaves(rows);
     },
     [],
   );
@@ -2652,18 +2588,6 @@ export function ChatStateAdapterProvider({
     [],
   );
 
-  const refreshBackgroundTasks = useCallback((parentSessionId: string) =>
-    getBackgroundTasks(parentSessionId)
-      .then((overview) => {
-        setBackgroundTasksBySession((current) => ({ ...current, [parentSessionId]: overview }));
-        window.dispatchEvent(
-          new CustomEvent("deeptutor:background-tasks-changed", {
-            detail: { parentSessionId, overview },
-          }),
-        );
-      })
-      .catch(() => undefined), []);
-
   const handleRunnerEvent = useCallback(
     (origin: RunnerRecord, event: StreamEvent) => {
       // Events from a replaced runner must not be attributed to the newer
@@ -2671,37 +2595,6 @@ export function ChatStateAdapterProvider({
       const current = runnersRef.current.get(origin.key);
       if (current !== origin && !(origin.postDone && !current && event.type === "session_meta")) return;
       const effectiveKey = origin.key;
-      const childTurnId = event.turn_id || "";
-      if (childTurnId && origin.backgroundTurnIds?.has(childTurnId)) {
-        const finishedSession = stateRef.current.sessions[effectiveKey];
-        const sessionId = finishedSession?.sessionId;
-        const stage = String(event.stage || event.metadata?.stage || "");
-        if (sessionId && stage) {
-          setBackgroundTasksBySession((current) => {
-            const overview = current[sessionId];
-            if (!overview) return current;
-            return {
-              ...current,
-              [sessionId]: {
-                ...overview,
-                tasks: overview.tasks.map((task) =>
-                  task.turn_id === childTurnId ? { ...task, stage } : task,
-                ),
-              },
-            };
-          });
-        }
-        if (event.type === "done" || event.type === "error") {
-          if (sessionId) {
-            backgroundTurnIdsBySessionRef.current.get(sessionId)?.delete(childTurnId);
-            loadSessionRef.current?.(sessionId, { revalidate: true }).catch(() => {
-              /* non-fatal — local state remains usable */
-            });
-            refreshBackgroundTasks(sessionId);
-          }
-        }
-        return;
-      }
       // Reading tools ask the reader to act (scroll to a locator, show a mark
       // they just made) by tagging their result metadata. Re-broadcast it as a
       // DOM event so the reader pane can listen without the chat knowing it
@@ -2816,34 +2709,23 @@ export function ChatStateAdapterProvider({
             key: effectiveKey,
             title,
           });
-          dispatch({ type: "BUMP_SIDEBAR_REFRESH" });
         } else if (!meta?.mastery_path_id) {
           dispatch({ type: "BUMP_SIDEBAR_REFRESH" });
         }
         return;
       }
-      if (event.type === "wait_for_input") {
-        // A parked turn proves the server already admitted and persisted this
-        // user submission; clear its local draft marker so reload never shows
-        // a spurious "Not sent" badge beside the confirmation card.
-        const pendingSubmission = pendingSubmissionIdsRef.current.get(effectiveKey);
-        if (pendingSubmission) {
-          clearFailedSubmission(pendingSubmission.storageKey, pendingSubmission.submissionId);
-          if (pendingSubmission.sourceStorageKey) {
-            clearFailedSubmission(pendingSubmission.sourceStorageKey, pendingSubmission.submissionId);
-          }
-          pendingSubmissionIdsRef.current.delete(effectiveKey);
-        }
-      }
       if (event.type === "done") {
-        // ``done`` carries ``capability_route``. Record it on the live
-        // assistant message before STREAM_END so the routing notice can
-        // appear without waiting for a session reload.
-        dispatch({ type: "STREAM_EVENT", key: effectiveKey, event });
         const status = String(
           (event.metadata as { status?: string } | undefined)?.status ||
             "completed",
         );
+        origin.ended = true;
+        origin.endedStatus = status;
+        if (origin.stopAttempted && status === "completed") {
+          // Stop did not cancel anything: the turn completed on its own while
+          // the click was in flight. Say so only now that DONE proves it.
+          notify(i18n.t("This turn has already finished."), { tone: "info" });
+        }
         // DONE identifies a persisted user row. Clear only this submission;
         // earlier failed sends in the same conversation remain recoverable.
         const pendingSubmission = pendingSubmissionIdsRef.current.get(effectiveKey);
@@ -2913,38 +2795,7 @@ export function ChatStateAdapterProvider({
         const doneMeta = event.metadata as {
           user_message_id?: MessageId;
           assistant_message_id?: MessageId;
-          background_task?: { turn_id?: string; session_id?: string };
-          background_task_result?: { session_id?: string };
         } | null;
-        const childTurnId = doneMeta?.background_task?.turn_id;
-        const parentSessionId = stateRef.current.sessions[effectiveKey]?.sessionId;
-        if (childTurnId) {
-          const runner = ensureRunner(effectiveKey, false);
-          if (parentSessionId) {
-            let activeIds = backgroundTurnIdsBySessionRef.current.get(parentSessionId);
-            if (!activeIds) {
-              activeIds = new Set();
-              backgroundTurnIdsBySessionRef.current.set(parentSessionId, activeIds);
-            }
-            activeIds.add(childTurnId);
-            runner.backgroundTurnIds = activeIds;
-          } else {
-            runner.backgroundTurnIds = runner.backgroundTurnIds ?? new Set();
-            runner.backgroundTurnIds.add(childTurnId);
-          }
-          runner.client.send({
-            type: "subscribe_turn",
-            turn_id: childTurnId,
-            after_seq: 0,
-          });
-          if (parentSessionId) refreshBackgroundTasks(parentSessionId);
-        }
-        if (doneMeta?.background_task_result && parentSessionId) {
-          loadSessionRef.current?.(parentSessionId, { revalidate: true }).catch(() => {
-            /* non-fatal — local state remains usable */
-          });
-          refreshBackgroundTasks(parentSessionId);
-        }
         const userMessageId = doneMeta?.user_message_id ?? null;
         const assistantMessageId = doneMeta?.assistant_message_id ?? null;
         // A failed turn can still have persisted its user row. Reconcile its
@@ -2956,6 +2807,7 @@ export function ChatStateAdapterProvider({
             key: effectiveKey,
             turnId: event.turn_id || null,
             userMessageId,
+            attachmentDelivery: event.metadata?.attachment_delivery,
             assistantMessageId,
           });
           if (assistantMessageId != null) {
@@ -3041,6 +2893,8 @@ export function ChatStateAdapterProvider({
           (event.metadata as { status?: string } | undefined)?.status ||
             "failed",
         );
+        origin.ended = true;
+        origin.endedStatus = status;
         dispatch({
           type: "STREAM_END",
           key: effectiveKey,
@@ -3070,7 +2924,7 @@ export function ChatStateAdapterProvider({
         }
       }
     },
-    [makeDraftKey, moveRunner, refreshBackgroundTasks, scheduleSettle],
+    [makeDraftKey, moveRunner, scheduleSettle],
   );
 
   const ensureRunner = useCallback(
@@ -3262,6 +3116,14 @@ export function ChatStateAdapterProvider({
         });
       }
       if (options.start) latestStartRef.current.delete(key);
+      const messageType = typeof (msg as { type?: unknown }).type === "string"
+        ? (msg as { type: string }).type
+        : "";
+      if (messageType === "start_turn" || messageType === "message" || messageType === "regenerate") {
+        runner.stopAttempted = false;
+        runner.ended = false;
+        runner.endedStatus = undefined;
+      }
       runner.client.send(msg);
       return Promise.resolve(true);
     },
@@ -3408,27 +3270,6 @@ export function ChatStateAdapterProvider({
       ) {
         return;
       }
-      try {
-        const overview = await getBackgroundTasks(sessionId, options?.signal);
-        setBackgroundTasksBySession((current) => ({ ...current, [sessionId]: overview }));
-        const runner = ensureRunner(sessionId, false);
-        runner.backgroundTurnIds = runner.backgroundTurnIds ?? new Set();
-        for (const task of overview.tasks) {
-          if (
-            task.turn_id &&
-            ["queued", "running", "waiting_input"].includes(task.status)
-          ) {
-            runner.backgroundTurnIds.add(task.turn_id);
-            runner.client.send({
-              type: "subscribe_turn",
-              turn_id: task.turn_id,
-              after_seq: 0,
-            });
-          }
-        }
-      } catch {
-        /* hydration is best-effort; message cards still render */
-      }
       // Frames received during the fetch can still be queued for rendering.
       if (reconcileFrom && (runner !== runnersRef.current.get(sessionId) || runner?.frameCount !== frameCount)) return;
       const key = session.session_id || session.id;
@@ -3523,27 +3364,24 @@ export function ChatStateAdapterProvider({
         clearFailedSubmission(key, record.submissionId);
         return false;
       });
-      const hasWaitingTurn =
-        String(activeTurn?.status || "") === "waiting_input" ||
-        String(session.status || "") === "waiting_input";
       // A background refresh must reconcile pending records exactly like a
       // foreground load; otherwise they vanish until the next full reload.
-      if (loadedStatus !== "running" && !hasWaitingTurn) {
+      if (loadedStatus !== "running") {
         for (const failedRecord of pendingRecords) {
           restoredMessages = [
             ...restoredMessages,
             restoredFailedMessage(
               failedRecord,
-              tipMessageId(buildVisiblePath(
+              buildVisiblePath(
                 restoredMessages,
                 normalizeBranchSelections(session.preferences?.selected_branches),
-              ).messages),
+              ).tipId,
             ),
           ];
           restoredStatus = "failed";
         }
       }
-      if (loadedStatus !== "running" && !hasWaitingTurn) {
+      if (loadedStatus !== "running") {
         for (const local of stateRef.current.sessions[key]?.messages ?? []) {
           if (!local.failedSubmission || !local.failedSubmissionNotSaved ||
               !local.failedSubmissionId ||
@@ -3551,10 +3389,10 @@ export function ChatStateAdapterProvider({
               restoredMessages.some(message => message.failedSubmissionId === local.failedSubmissionId)) continue;
           restoredMessages = [...restoredMessages, {
             ...local,
-            parentMessageId: tipMessageId(buildVisiblePath(
+            parentMessageId: buildVisiblePath(
               restoredMessages,
               normalizeBranchSelections(session.preferences?.selected_branches),
-            ).messages),
+            ).tipId,
           }];
           restoredStatus = "failed";
         }
@@ -3627,15 +3465,6 @@ export function ChatStateAdapterProvider({
         // default. The dedicated selector is the durable conversation choice.
         language: replyLanguageOverride ?? readStoredResponseLanguage(),
         replyLanguageOverride,
-        autoRoute:
-          typeof session.preferences?.auto_route === "boolean"
-            ? session.preferences.auto_route
-            : null,
-        parentSessionId:
-          typeof session.preferences?.parent_session_id === "string" &&
-          session.preferences.parent_session_id.trim()
-            ? session.preferences.parent_session_id.trim()
-            : null,
         selectedBranches: normalizeBranchSelections(
           session.preferences?.selected_branches,
         ),
@@ -3782,6 +3611,27 @@ export function ChatStateAdapterProvider({
       failedRecords: readFailedSubmissions(draftFailedSubmissionKey()),
     });
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Account default persona (#3623): fresh drafts adopt it once it loads,
+  // and again whenever Settings saves a new one. Drafts the learner has
+  // already picked/cleared a persona in are left alone (the reducer
+  // decides); sendMessage reads the loaded cache synchronously.
+  useEffect(() => {
+    let cleanup: (() => void) | undefined;
+    let cancelled = false;
+    void import("@/lib/default-persona").then((m) => {
+      if (!cancelled) {
+        cleanup = m.watchDefaultPersona((persona) => {
+          peekedDefaultPersona = persona;
+          dispatch({ type: "APPLY_DEFAULT_PERSONA", persona });
+        });
+      }
+    });
+    return () => {
+      cancelled = true;
+      cleanup?.();
+    };
+  }, []);
 
   // Idle recovery: if a streaming session receives no events for the
   // configured window (default 180s, set in Settings > Model configuration), re-subscribe
@@ -3934,9 +3784,29 @@ export function ChatStateAdapterProvider({
       // Persona resolution: replay snapshot wins; then an explicit per-call
       // persona (quiz follow-up surface); then the session-level preference.
       // Always a string — "" means Default / no persona.
-      const effectivePersona =
+      let effectivePersona =
         exactReplay ? (replaySnapshot?.persona ?? "") :
         replaySnapshot?.persona ?? persona ?? session.personaSelection ?? "";
+      // Untouched fresh draft: adopt the account default persona (#3623)
+      // from the already-loaded cache. Never await a settings fetch here:
+      // a turn must not wait on (or be dropped by) that read, and the
+      // backend applies the same default server-side. An explicit
+      // pick/clear, a per-call persona, create mode and server sessions
+      // never take the default.
+      if (
+        !exactReplay &&
+        persona === undefined &&
+        !session.sessionId &&
+        !session.personaSelectionExplicit &&
+        !session.createTarget &&
+        !effectivePersona
+      ) {
+        const defaultPersona = peekedDefaultPersona;
+        if (defaultPersona) {
+          effectivePersona = defaultPersona;
+          dispatch({ type: "APPLY_DEFAULT_PERSONA", persona: defaultPersona });
+        }
+      }
       // Replays retain the original resource selection, including one-turn choices.
       const effectiveResources =
         exactReplay ? (replaySnapshot?.resourceSelection ?? emptyResourceSelection()) :
@@ -3978,42 +3848,38 @@ export function ChatStateAdapterProvider({
         questionNotebookReferences;
       const liveReadingFields = exactReplay ? {} : readingTurnFields(effectiveWorkspaceMode);
       const replaySelection = replaySnapshot?.readingSelection;
-      const effectiveReadingTurnFields = exactReplay
-        ? (replaySnapshot?.readingTurnFields ?? (replaySnapshot?.readingMaterialId
-          ? {
-              reading_material_id: replaySnapshot.readingMaterialId,
-              ...(replaySnapshot.readingMaterialRevision
-                ? { reading_material_revision: replaySnapshot.readingMaterialRevision }
-                : {}),
-              ...(replaySelection
-                ? { reading_viewport: { selection: replaySelection.quote,
-                    locator: replaySelection.locator } }
-                : {}),
-            }
-          : {}))
-        : replaySnapshot?.readingMaterialId
+      // A regenerate crops the same marked area, not whatever is marked now.
+      const replayRegion = replaySnapshot?.readingRegion;
+      // A regenerate answers the same passage, not whatever the reader
+      // happens to have selected now.
+      const replayReadingFields: ReturnType<typeof readingTurnFields> | undefined =
+        replaySnapshot?.readingMaterialId
         ? {
             reading_material_id: replaySnapshot.readingMaterialId,
             ...(replaySnapshot.readingMaterialRevision
-              ? {
-                  reading_material_revision:
-                    replaySnapshot.readingMaterialRevision,
-                }
+              ? { reading_material_revision: replaySnapshot.readingMaterialRevision }
               : {}),
-            // A regenerate answers the same passage, not whatever the reader
-            // happens to have selected now.
-            ...(replaySelection
+            ...(replaySelection || replayRegion
               ? {
                   reading_viewport: {
-                    selection: replaySelection.quote,
-                    ...(replaySelection.locator
-                      ? { locator: replaySelection.locator }
+                    ...(replaySelection
+                      ? {
+                          selection: replaySelection.quote,
+                          // An exact replay keeps a zero locator as recorded.
+                          ...(exactReplay || replaySelection.locator
+                            ? { locator: replaySelection.locator }
+                            : {}),
+                        }
                       : {}),
+                    ...(replayRegion ? { region: replayRegion } : {}),
                   },
                 }
               : {}),
           }
-        : liveReadingFields;
+        : undefined;
+      const effectiveReadingTurnFields = exactReplay
+        ? (replaySnapshot?.readingTurnFields ?? replayReadingFields ?? {})
+        : (replayReadingFields ?? liveReadingFields);
       const liveViewport = liveReadingFields.reading_viewport;
       const effectiveReadingSelection: ReadingSelectionSnapshot | undefined =
         replaySelection ??
@@ -4022,6 +3888,11 @@ export function ChatStateAdapterProvider({
               quote: liveViewport.selection,
               locator: liveViewport.locator ?? 0,
             }
+          : undefined);
+      const effectiveReadingRegion: ReadingRegion | undefined =
+        replayRegion ??
+        (liveReadingFields.reading_material_id && liveViewport?.region
+          ? liveViewport.region
           : undefined);
       const effectiveReadingMaterialId =
         effectiveReadingTurnFields.reading_material_id;
@@ -4096,6 +3967,9 @@ export function ChatStateAdapterProvider({
         ...(effectiveReadingSelection
           ? { readingSelection: effectiveReadingSelection }
           : {}),
+        ...(effectiveReadingRegion
+          ? { readingRegion: effectiveReadingRegion }
+          : {}),
         ...(Object.keys(effectiveReadingTurnFields).length
           ? { readingTurnFields: effectiveReadingTurnFields }
           : {}),
@@ -4107,17 +3981,16 @@ export function ChatStateAdapterProvider({
           ? { watchingTurnFields: effectiveWatchingTurnFields }
           : {}),
       };
-      // Default the new message's parent to the tip of the currently-
-      // visible path so the local chat tree stays connected during
+      // Default the new message's parent to the tip of the selected
+      // branch so the local chat tree stays connected during
       // streaming. The wire-level ``parent_message_id`` is computed
       // separately further down: only persisted ids or an
       // explicit ``null`` (root edit) are sent — optimistic negative ids
       // would be meaningless to the server.
-      const visible = buildVisiblePath(
+      const { tipId } = buildVisiblePath(
         session.messages,
         visibleBranchSelections(session),
-      ).messages;
-      const tipId = tipMessageId(visible);
+      );
       const localParentId =
         options?.parentMessageId !== undefined
           ? options.parentMessageId
@@ -4163,7 +4036,7 @@ export function ChatStateAdapterProvider({
         }
         dispatch({
           type: "STREAM_START", key, startedAt: Date.now() / 1000,
-          capability: options?.backgroundTask ? "chat" : effectiveCapability,
+          capability: effectiveCapability,
           ...(session.navigationBranches && options?.displayUserMessage === false && options?.persistUserMessage === false
             ? { parentMessageId: localParentId }
             : {}),
@@ -4238,13 +4111,8 @@ export function ChatStateAdapterProvider({
           typeof subagentConsultBudget === "number"
             ? subagentConsultBudget
             : null,
-        ...(typeof autoRoute === "boolean"
-          ? { autoRoute }
-          : typeof session.autoRoute === "boolean" && !session.sessionId
-            ? { autoRoute: session.autoRoute }
-            : {}),
+        autoRoute: typeof autoRoute === "boolean" ? autoRoute : null,
         capabilityOnce,
-        backgroundTask: Boolean(options?.backgroundTask),
         attachments: effectiveAttachments,
         language: effectiveLanguage,
         // A draft has no session to PATCH yet. Persist its selector with the
@@ -4301,6 +4169,8 @@ export function ChatStateAdapterProvider({
         // negative id, omit the key and let the backend auto-append to
         // the latest persisted row.
         parentMessageId: wireParentId,
+        selectBranchOnSuccess: options?.selectBranchOnSuccess ??
+          (replaySnapshot?.submissionRequest?.select_branch_on_success === true),
         });
       const originalRequest = replaySnapshot?.submissionRequest;
       if (!replacesSubmissionId && submissionId &&
@@ -4416,18 +4286,88 @@ export function ChatStateAdapterProvider({
     if (runner) {
       notify(i18n.t("Cancelling…"), { tone: "info" });
       runner.stopRequested = true;
+      runner.stopAttempted = true;
+      let accepted: boolean;
       try {
-        if (!await runner.client.cancelCurrentTurn()) {
-          notify(i18n.t("Couldn't reach the server. Please check your connection and retry."), { tone: "error" });
-          return;
-        }
-        if (generation !== runtimeGeneration.current) return;
+        accepted = await runner.client.cancelCurrentTurn();
       } catch {
         notify(i18n.t("Couldn't reach the server. Please check your connection and retry."), { tone: "error" });
         return;
       } finally {
         runner.stopRequested = false;
       }
+      if (generation !== runtimeGeneration.current) return;
+
+      const stoppedKey = runner.key;
+      const stoppedSession = stateRef.current.sessions[stoppedKey] ?? session;
+      const cursor = (runner.client as {
+        cursor?: { turnId: string | null; afterSeq: number };
+      }).cursor;
+      const turnId = stoppedSession.activeTurnId ?? cursor?.turnId ?? null;
+      const wasStreaming = session.isStreaming || stoppedSession.isStreaming;
+      if (runnersRef.current.get(stoppedKey) !== runner) return;
+      if (runner.ended) {
+        // A terminal frame was released while the Stop ACK was pending. Its
+        // outcome stands; DONE moved the runner to the post-DONE grace set.
+        if (!runner.postDone) {
+          runner.client.disconnect();
+          runnersRef.current.delete(stoppedKey);
+        }
+        return;
+      }
+
+      if (turnId && wasStreaming) {
+        // The cancel ACK is not the turn's terminal frame. Final content and
+        // DONE can still be in flight after an accepted ACK; a refused ACK can
+        // also mean the server timed out or lost the turn while it keeps
+        // streaming. Keep the stream open for the authoritative outcome
+        // instead of synthesizing a cancelled end.
+        const research = pendingResearchRef.current.get(stoppedKey);
+        if (research) {
+          pendingResearchRef.current.delete(stoppedKey);
+          holdOpenResearch(research.marker.sessionId);
+          scheduleSettle(stoppedKey, { stop: research.marker.submissionId });
+        }
+        if (!accepted) {
+          const sessionId = stoppedSession.sessionId ?? session.sessionId;
+          const unconfirmed = () =>
+            notify(i18n.t("Stop wasn't confirmed. The turn is still running."), { tone: "info" });
+          if (!sessionId) {
+            unconfirmed();
+          } else {
+            void (async () => {
+              try {
+                const remote = await getSession(sessionId);
+                if (generation !== runtimeGeneration.current) return;
+                if (runner.ended || runnersRef.current.get(stoppedKey) !== runner) return;
+                const active = Array.isArray(remote.active_turns)
+                  ? remote.active_turns[0]
+                  : undefined;
+                const activeId = String(active?.turn_id || active?.id || "");
+                if (String(remote.status || "") === "running" || activeId) {
+                  // Still owned on the server: the Stop was not confirmed.
+                  unconfirmed();
+                  return;
+                }
+                // No active turn persists: the turn already ended. Refresh the
+                // transcript/status and settle the dead runner.
+                if (runnersRef.current.get(stoppedKey) === runner) {
+                  runnersRef.current.delete(stoppedKey);
+                  runner.client.disconnect();
+                }
+                await loadSessionRef.current?.(sessionId);
+                if (generation === runtimeGeneration.current) {
+                  notify(i18n.t("This turn has already finished."), { tone: "info" });
+                }
+              } catch {
+                if (generation === runtimeGeneration.current) unconfirmed();
+              }
+            })();
+          }
+        }
+        return;
+      }
+
       runner.client.disconnect();
       runnersRef.current.delete(runner.key);
     }
@@ -4459,7 +4399,6 @@ export function ChatStateAdapterProvider({
       });
     }
   }, [scheduleSettle]);
-
   // Only reads, apart from finishing a Stop the reader already asked for.
   const recoverUnconfirmedStart = useCallback(async (
     key: string, submissionId: string | undefined, stopped: boolean,
@@ -4619,11 +4558,7 @@ export function ChatStateAdapterProvider({
         : newCommandId();
       runner.replyCommand = { fingerprint, commandId };
       message.command_id = commandId;
-      const sent = await sendThroughRunner(key, message, { awaitAck: true });
-      if (sent && !stateRef.current.sessions[key]?.isStreaming) {
-        dispatch({ type: "RESUME_PARKED_TURN", key });
-      }
-      return sent;
+      return sendThroughRunner(key, message, { awaitAck: true });
     },
     [ensureRunner, sendThroughRunner],
   );
@@ -4888,15 +4823,10 @@ export function ChatStateAdapterProvider({
       resourceSelection: current.resourceSelection,
       messages: current.messages,
       isStreaming: current.isStreaming,
+      status: current.status,
       currentStage: current.currentStage,
       language: current.language,
       replyLanguageOverride: current.replyLanguageOverride,
-      autoRoute: current.autoRoute ?? null,
-      parentSessionId: current.parentSessionId ?? null,
-      backgroundTasks: current.sessionId
-        ? backgroundTasksBySession[current.sessionId] ?? null
-        : null,
-      composerReference,
       selectedBranches: visibleBranchSelections(current),
       queuedMessages: current.queuedMessages ?? [],
       lastTurnFailed: isFailedTurnVisible(
@@ -4934,7 +4864,7 @@ export function ChatStateAdapterProvider({
           : "";
       })(),
     };
-  }, [backgroundTasksBySession, composerReference, state]);
+  }, [state]);
 
   const sessionStatuses = useMemo<Record<string, SessionStatusSnapshot>>(() => {
     const entries: Record<string, SessionStatusSnapshot> = {};
@@ -5027,172 +4957,6 @@ export function ChatStateAdapterProvider({
     });
   }, []);
 
-  const setAutoRoute = useCallback(async (autoRoute: boolean) => {
-    const currentState = stateRef.current;
-    const key = currentState.selectedKey;
-    if (!key) return;
-    const session = currentState.sessions[key];
-    if (!session) return;
-    dispatch({ type: "SET_AUTO_ROUTE", key, autoRoute });
-    if (!session.sessionId) return;
-    const updated = await updateSessionAutoRoute(
-      session.sessionId,
-      autoRoute,
-      session.workspaceId ?? undefined,
-    );
-    const saved = updated.preferences?.auto_route;
-    if (typeof saved === "boolean") {
-      dispatch({ type: "SET_AUTO_ROUTE", key, autoRoute: saved });
-    }
-  }, []);
-
-  const returnToChatOnly = useCallback(async () => {
-    const currentState = stateRef.current;
-    const key = currentState.selectedKey;
-    if (!key) return;
-    const session = currentState.sessions[key];
-    if (!session) return;
-    const lastAssistant = [...session.messages]
-      .reverse()
-      .find((message) => message.role === "assistant");
-    const lastUser = [...session.messages]
-      .reverse()
-      .find((message) => message.role === "user");
-    const route =
-      lastAssistant?.capabilityRoute ??
-      readCapabilityRouteFromEvents(lastAssistant?.events) ??
-      lastUser?.requestSnapshot?.capabilityRoute ??
-      null;
-    const confirmPending =
-      route?.outcome === "confirm" ||
-      Boolean(
-        lastAssistant?.events?.length &&
-          (await import("@/components/chat/home/background-task-labels")).readResearchConfirmation(
-            lastAssistant.events,
-          ),
-      );
-    const routedTurnRunning =
-      (session.isStreaming || session.status === "running") &&
-      (shouldShowRoutingNotice(route) || confirmPending);
-    if (routedTurnRunning) {
-      const confirmed = window.confirm(
-        confirmPending
-          ? i18n.t(
-              "A confirmation is waiting. Cancel it and lock this conversation to Chat-only?",
-            )
-          : i18n.t(
-              "This turn is still running. Cancel it and resend the original question in Chat?",
-            ),
-      );
-      if (!confirmed) return;
-      await cancelTurn();
-    }
-    await setAutoRoute(false);
-    notify(i18n.t("Locked to Chat-only. You can switch back to Auto from the mode menu."), {
-      tone: "info",
-      durationMs: 6000,
-      action: {
-        label: i18n.t("Undo"),
-        onClick: () => {
-          void setAutoRoute(true);
-        },
-      },
-    });
-    if (routedTurnRunning && lastUser?.content) {
-      await sendMessage(lastUser.content, lastUser.attachments);
-    }
-  }, [cancelTurn, sendMessage, setAutoRoute]);
-
-  const acceptModeSuggestion = useCallback(async () => {
-    const currentState = stateRef.current;
-    const key = currentState.selectedKey;
-    if (!key) return;
-    const session = currentState.sessions[key];
-    if (!session || session.isStreaming) return;
-    const lastAssistant = [...session.messages]
-      .reverse()
-      .find((message) => message.role === "assistant");
-    const lastUser = [...session.messages]
-      .reverse()
-      .find((message) => message.role === "user");
-    const route =
-      lastAssistant?.capabilityRoute ??
-      readCapabilityRouteFromEvents(lastAssistant?.events) ??
-      null;
-    const suggested = route?.suggested_capability;
-    if (route?.outcome !== "suggest" || !suggested || !lastUser?.content) return;
-    if (route.requires_confirm || suggested === "deep_research") return;
-    await sendMessage(
-      lastUser.content,
-      lastUser.attachments,
-      undefined,
-      undefined,
-      undefined,
-      { capability: suggested },
-    );
-  }, [sendMessage]);
-
-  const cancelBackgroundTask = useCallback(
-    async (childSessionId: string, parentSessionId?: string) => {
-      const sessionId =
-        parentSessionId ||
-        stateRef.current.sessions[stateRef.current.selectedKey || ""]?.sessionId;
-      if (!sessionId) return;
-      try {
-        await cancelBackgroundTaskRequest(sessionId, childSessionId);
-        await refreshBackgroundTasks(sessionId);
-      } catch (err) {
-        notify(
-          err instanceof Error && err.message
-            ? err.message
-            : i18n.t("Failed to cancel background task"),
-          { tone: "error" },
-        );
-      }
-    },
-    [refreshBackgroundTasks],
-  );
-
-  const retryBackgroundTask = useCallback(
-    async (childSessionId: string, parentSessionId?: string) => {
-      const sessionId =
-        parentSessionId ||
-        stateRef.current.sessions[stateRef.current.selectedKey || ""]?.sessionId;
-      if (!sessionId) return;
-      try {
-        const retried = await retryBackgroundTaskRequest(sessionId, childSessionId);
-        await refreshBackgroundTasks(sessionId);
-        const turnId = retried.turn_id;
-        if (turnId) {
-          const runner = ensureRunner(sessionId, false);
-          runner.backgroundTurnIds = runner.backgroundTurnIds ?? new Set();
-          runner.backgroundTurnIds.add(turnId);
-          runner.client.send({
-            type: "subscribe_turn",
-            turn_id: turnId,
-            after_seq: 0,
-          });
-        }
-      } catch (err) {
-        notify(
-          err instanceof Error && err.message
-            ? err.message
-            : i18n.t("Failed to retry background task"),
-          { tone: "error" },
-        );
-      }
-    },
-    [ensureRunner],
-  );
-
-  const referenceBackgroundResult = useCallback((summary: string) => {
-    setComposerReference(summary);
-  }, []);
-
-  const clearComposerReference = useCallback(() => {
-    setComposerReference(null);
-  }, []);
-
   const renameSessionTitle = useCallback(async (title: string) => {
     const trimmed = title.trim();
     if (!trimmed) return;
@@ -5220,6 +4984,13 @@ export function ChatStateAdapterProvider({
         type: "ENSURE_DRAFT_SESSION",
         key,
         failedRecords: readFailedSubmissions(draftFailedSubmissionKey()),
+      });
+      // The fresh draft starts with the account default persona (#3623);
+      // the reducer leaves it alone if the learner picks/clears first.
+      void loadDefaultPersona().then((persona) => {
+        if (persona !== null) {
+          dispatch({ type: "APPLY_DEFAULT_PERSONA", persona });
+        }
       });
       return key;
     },
@@ -5379,6 +5150,7 @@ export function ChatStateAdapterProvider({
         undefined,
         undefined,
         { parentMessageId: parentId,
+          selectBranchOnSuccess: true,
           targetKey: key,
           requestSnapshotOverride: (local?.requestSnapshot ?? original.requestSnapshot)
             ? withCurrentGenerationSettings(
@@ -5512,6 +5284,7 @@ export function ChatStateAdapterProvider({
       if (
         !target ||
         !isPersistedMessageId(target.id) ||
+        target.hasPrunedAssistantReply ||
         generation !== runtimeGeneration.current
       ) {
         return empty();
@@ -5522,7 +5295,7 @@ export function ChatStateAdapterProvider({
           generation !== runtimeGeneration.current)) return empty();
       try {
         const result = await deleteMessage(session.sessionId, effectiveId);
-        if (generation !== runtimeGeneration.current) return empty();
+        if (generation !== runtimeGeneration.current || !result.deletedMessageIds.length) return empty();
         dispatch({
           type: "DELETE_TURN",
           key,
@@ -5533,8 +5306,7 @@ export function ChatStateAdapterProvider({
         // to this bus, so marker/popover/context state refresh together.
         notifySessionsChanged();
         return result;
-      } catch (err) {
-        console.error("Failed to delete turn:", err);
+      } catch {
         return empty();
       }
     },
@@ -5670,14 +5442,6 @@ export function ChatStateAdapterProvider({
       setCreateTarget,
       setLanguage,
       setReplyLanguageOverride,
-      backgroundTasksBySession,
-      setAutoRoute,
-      returnToChatOnly,
-      acceptModeSuggestion,
-      cancelBackgroundTask,
-      retryBackgroundTask,
-      referenceBackgroundResult,
-      clearComposerReference,
       sendMessage,
       queueMessage,
       withdrawQueuedMessage,
@@ -5719,14 +5483,6 @@ export function ChatStateAdapterProvider({
       setCreateTarget,
       setLanguage,
       setReplyLanguageOverride,
-      backgroundTasksBySession,
-      setAutoRoute,
-      returnToChatOnly,
-      acceptModeSuggestion,
-      cancelBackgroundTask,
-      retryBackgroundTask,
-      referenceBackgroundResult,
-      clearComposerReference,
       sendMessage,
       queueMessage,
       withdrawQueuedMessage,

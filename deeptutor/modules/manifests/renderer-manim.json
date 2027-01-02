@@ -26,7 +26,6 @@
         "cli_aliases": [
           "animate"
         ],
-        "routable": true,
         "config_defaults": {
           "output_mode": "video",
           "quality": "medium",

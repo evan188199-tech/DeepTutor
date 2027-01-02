@@ -7,6 +7,7 @@ import { apiFetch, apiUrl } from '@/lib/api'
 import { useChatWorkspaces } from '@/hooks/useChatWorkspaces'
 import { activeWorkspaceId } from '@/lib/workspace-scope'
 import { useSettingsAccess } from '@/features/settings/navigation/SettingsAccessProvider'
+import DataImportPanel from './DataImportPanel'
 
 type Feature = {
   feature: string
@@ -33,6 +34,7 @@ type Operation = {
   error?: string
   download_url?: string
   recovery_path?: string
+  kind?: string
 }
 const endpoint = '/api/settings/workspace/data'
 const labels: Record<string, [string, string]> = {
@@ -89,6 +91,7 @@ export default function DataMigrationSettingsSection() {
   const [operations, setOperations] = useState<Operation[]>([])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [includeTasks, setIncludeTasks] = useState(false)
   const [historical, setHistorical] = useState(false)
   const [conversationIds, setConversationIds] = useState('')
   const label = (key: string) => (labels[key] ? text(...labels[key]) : key)
@@ -152,7 +155,8 @@ export default function DataMigrationSettingsSection() {
     try {
       if (action === 'preview') setPreview(await request<Preview>('/preview', input))
       else {
-        const result = await request<Operation>(`/${action}`, input)
+        const payload = action === 'export' ? { ...input, include_task_board: includeTasks } : input
+        const result = await request<Operation>(`/${action}`, payload)
         setOperations(old => [result, ...old])
         if (action === 'migrate') {
           setPreview(null)
@@ -284,6 +288,14 @@ export default function DataMigrationSettingsSection() {
             ))
           )}
         </div>
+        <label className="flex items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            checked={includeTasks}
+            onChange={event => setIncludeTasks(event.target.checked)}
+          />
+          {t('Include task cards from this workspace in the ZIP')}
+        </label>
         {discovery?.historical.length ? (
           <details className="rounded-lg border border-[var(--border)] p-3 text-sm">
             <summary>
@@ -362,6 +374,14 @@ export default function DataMigrationSettingsSection() {
           </div>
         ) : null}
       </fieldset>
+      <DataImportPanel
+        label={label}
+        onImported={() =>
+          void request<{ operations: Operation[] }>('/operations')
+            .then(value => setOperations(value.operations))
+            .catch(() => {})
+        }
+      />
       {busy ? (
         <p role="status" className="text-sm">
           {text(
@@ -384,7 +404,11 @@ export default function DataMigrationSettingsSection() {
               className="space-y-1 rounded-lg border border-[var(--border)] p-3 text-xs"
             >
               <p>
-                {statusLabel(row.status)} · {new Date(row.created_at).toLocaleString()}
+                {row.kind === 'import' ? `${text('ZIP import', 'ZIP 导入')} · ` : ''}
+                {row.kind === 'import' && row.status === 'failed'
+                  ? text('Failed; nothing was imported', '失败，未导入任何数据')
+                  : statusLabel(row.status)}{' '}
+                · {new Date(row.created_at).toLocaleString()}
               </p>
               {row.error ? <p className="text-[var(--destructive)]">{visibleError(row.error)}</p> : null}
               {row.download_url ? (

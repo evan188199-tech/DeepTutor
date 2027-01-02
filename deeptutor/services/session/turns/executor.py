@@ -14,6 +14,7 @@ from deeptutor.services.session.artifact_attachments import (
     artifact_attachments,
     fill_preview_text,
 )
+from deeptutor.services.session.message_branches import choose_branch
 from deeptutor.services.session.model_history import SOURCE_MESSAGE_METADATA_KEY
 from deeptutor.services.session.provider_response_state import (
     normalize_provider_response_state,
@@ -59,49 +60,6 @@ from ..answer_attachments import answer_block, is_answer, read_answers, with_ans
 from ..quote_attachments import is_quote, quote_block, read_quotes, with_quotes
 from ..source_inventory import records_parents
 from .inbox import TurnInbox
-
-
-def _capability_display_name(capability: str, language: str) -> str:
-    from deeptutor.services.i18n import t
-
-    key = f"capability.{capability}"
-    return t(key, capability, language=language)
-
-
-def _background_confirm_needed(payload: dict[str, Any]) -> str:
-    from deeptutor.services.i18n import t
-
-    return t(
-        "background.confirm_needed",
-        "Deep Research needs confirmation before it starts.",
-        language=str(payload.get("language") or "en"),
-    )
-
-
-def _background_status_summary(capability: str, status: str, language: str) -> str:
-    from deeptutor.services.i18n import t
-
-    label = _capability_display_name(capability, language)
-    key = f"background.status.{status}"
-    return t(key, f"{label} {status}", language=language, name=label)
-
-
-def _research_confirmation_choice(reply: dict[str, Any] | None) -> str | None:
-    if not isinstance(reply, dict):
-        return None
-    hint = str(reply.get("execution_hint") or reply.get("text") or "").strip().lower()
-    if hint in {"background", "foreground", "chat"}:
-        return hint
-    answers = reply.get("answers")
-    if isinstance(answers, list):
-        for item in answers:
-            if not isinstance(item, dict):
-                continue
-            text = str(item.get("text") or "").strip().lower()
-            if text in {"background", "foreground", "chat"}:
-                return text
-    return None
-
 
 if TYPE_CHECKING:
     from deeptutor.runtime.coordination import RuntimeCoordinator
@@ -190,6 +148,19 @@ class TurnExecutor:
 
         async def _flush_buffered_events(self, execution: _TurnExecution) -> None: ...
 
+        async def _await_condensation(self, session_id: str) -> None: ...
+
+        def _start_post_turn_preparation(
+            self,
+            *,
+            session_id: str,
+            leaf_message_id: Any,
+            path_id: str,
+            llm_config: Any,
+            language: str,
+            active_objective: str = "",
+        ) -> None: ...
+
         async def _transition_execution(
             self,
             execution: _TurnExecution,
@@ -198,6 +169,7 @@ class TurnExecutor:
             *,
             failure_code: str = "",
             retryable: bool = False,
+            branch_choices: dict[str, int | str] | None = None,
         ) -> bool: ...
 
         async def _maybe_generate_session_title(
@@ -335,12 +307,11 @@ class TurnExecutor:
             from deeptutor.core.source_context import SourceContext
             from deeptutor.modules.catalog import require_module
             from deeptutor.services.learning_journal import get_learning_journal_store
-            from deeptutor.services.model_selection.runtime import (
-                activate_llm_selection,
-            )
+            from deeptutor.services.llm.config import set_scoped_llm_config
             from deeptutor.services.model_selection.runtime import (
                 reset_llm_selection as reset_active_llm_selection,
             )
+            from deeptutor.services.model_selection.runtime import resolve_llm_config_for_selection
             from deeptutor.services.workspace import get_content_workspace_service
 
             request_config = dict(payload.get("config", {}) or {})
@@ -416,6 +387,10 @@ class TurnExecutor:
             import uuid as _uuid
 
             from deeptutor.services.storage import get_attachment_store
+            from deeptutor.utils.image_normalization import (
+                is_heif_attachment,
+                normalize_attachment_record_for_vision,
+            )
 
             replay_texts = payload.get("_replay_document_texts", {})
             for index, item in enumerate(payload.get("attachments", [])):
@@ -427,8 +402,13 @@ class TurnExecutor:
                     "mime_type": item.get("mime_type", ""),
                     "id": item.get("id", "") or _uuid.uuid4().hex[:12],
                 }
+                if is_heif_attachment(record):
+                    record = await asyncio.to_thread(
+                        normalize_attachment_record_for_vision,
+                        record,
+                    )
                 if index in replay_texts:
-                    record["_replay_text"] = replay_texts[index]
+                    record["_replay_text"], record["_replay_limits"] = replay_texts[index]
                 attachment_records.append(record)
 
             # Persist original bytes to the attachment store before extraction
@@ -497,7 +477,10 @@ class TurnExecutor:
                 str(record.get("id") or ""): str(record.get("filename") or "PDF attachment")
                 for record in pdf_records
             }
-            from deeptutor.services.session.attachment_parsing import parse_chat_pdf_attachments
+            from deeptutor.services.session.attachment_parsing import (
+                attachment_delivery_metadata,
+                parse_chat_pdf_attachments,
+            )
 
             loop = asyncio.get_running_loop()
 
@@ -598,6 +581,10 @@ class TurnExecutor:
                 )
                 for r in attachment_records
             ]
+            is_chat_capability = (capability_name or "") in {"", "chat"}
+            delivery_metadata = attachment_delivery_metadata(
+                attachment_records, chat=is_chat_capability
+            )
             # DB persistence copy: drop base64 unconditionally now that the
             # original bytes live in the attachment store. Image attachments
             # used to keep base64 here (which bloated message rows); the URL
@@ -610,294 +597,6 @@ class TurnExecutor:
                 for r in attachment_records
             ]
 
-            new_user_message_id: int | str | None = None
-            route = payload.get("capability_route")
-            if isinstance(route, dict) and route.get("outcome") == "confirm":
-                from deeptutor.services.session.background_tasks import (
-                    BACKGROUND_CAPABILITIES,
-                )
-
-                if persist_user_message:
-                    parent_kwargs: dict[str, Any] = (
-                        {"parent_message_id": branch_parent_id}
-                        if branch_parent_explicit or branch_parent_id is not None
-                        else {}
-                    )
-                    new_user_message_id = await self.store.add_message(
-                        session_id=session_id,
-                        role="user",
-                        content=raw_user_content,
-                        capability=capability_name,
-                        attachments=persisted_attachment_records,
-                        metadata={
-                            "turn_id": turn_id,
-                            "capability_route": dict(route),
-                        },
-                        **parent_kwargs,
-                    )
-                    fallback_title = " ".join(raw_user_content.split())[:60]
-                    if fallback_title:
-                        session_row = await self.store.get_session(session_id)
-                        existing_title = str((session_row or {}).get("title") or "").strip()
-                        if existing_title.lower() in {
-                            "",
-                            "new chat",
-                            "new conversation",
-                            "untitled",
-                            "untitled session",
-                            "新对话",
-                        }:
-                            with contextlib.suppress(Exception):
-                                if await self.store.update_session_title(
-                                    session_id, fallback_title
-                                ):
-                                    await self._publish_live_event(
-                                        execution,
-                                        StreamEvent(
-                                            type=StreamEventType.SESSION_META,
-                                            source="capability_routing",
-                                            metadata={"title": fallback_title},
-                                        ),
-                                    )
-
-                confirm_target = str(route.get("suggested_capability") or "deep_research")
-                confirm_choices = (
-                    ["background", "foreground", "chat"]
-                    if confirm_target in BACKGROUND_CAPABILITIES
-                    else ["foreground", "chat"]
-                )
-                confirmation = dict(payload.get("research_confirmation") or {})
-                confirmation.update(
-                    {
-                        "turn_id": turn_id,
-                        "status": "waiting_input",
-                        "choices": confirm_choices,
-                        "capability": confirm_target,
-                        "allow_noninteractive": bool(payload.get("allow_auto_route_confirm")),
-                    }
-                )
-                payload["research_confirmation"] = confirmation
-                wait_event = StreamEvent(
-                    type=StreamEventType.WAIT_FOR_INPUT,
-                    source="capability_routing",
-                    content=_background_confirm_needed(payload),
-                    metadata={
-                        "research_confirmation": confirmation,
-                        "capability_route": dict(route),
-                    },
-                )
-                published = await self._publish_live_event(execution, wait_event)
-                assistant_events.append(published)
-                reply = await _wait_for_user_reply()
-                hint = _research_confirmation_choice(reply)
-                if hint == "foreground":
-                    from deeptutor.runtime.registry.capability_registry import (
-                        get_capability_registry,
-                    )
-                    from deeptutor.runtime.request_contracts import (
-                        validate_capability_config,
-                    )
-
-                    target_capability = str(route.get("suggested_capability") or "deep_research")
-                    capability_name = target_capability
-                    payload["capability"] = target_capability
-                    target_config: dict[str, Any] = {}
-                    if target_capability == "deep_research":
-                        target_config.setdefault("mode", "report")
-                        target_config.setdefault("depth", "standard")
-                    payload["config"] = validate_capability_config(target_capability, target_config)
-                    routed_capability = get_capability_registry().get(target_capability)
-                    if routed_capability is not None:
-                        allowed_by_manifest = set(routed_capability.manifest.tools_used)
-                        payload["tools"] = [
-                            tool
-                            for tool in (payload.get("tools") or [])
-                            if tool in allowed_by_manifest
-                        ]
-                    payload["capability_route"] = {
-                        **route,
-                        "capability": target_capability,
-                        "outcome": "route",
-                        "execution_hint": "foreground",
-                        "auto_routed": True,
-                    }
-                elif hint == "background":
-                    from deeptutor.services.session.background_tasks import (
-                        BackgroundTaskLimitError,
-                        start_background_child_turn,
-                    )
-
-                    parent_session = await self.store.get_session(session_id)
-                    if parent_session is None:
-                        raise RuntimeError("Conversation not found in this workspace.")
-                    snapshot = confirmation.get("chat_snapshot") or {}
-                    target_capability = str(route.get("suggested_capability") or "deep_research")
-                    try:
-                        launch = await start_background_child_turn(
-                            self,
-                            parent=parent_session,
-                            capability=target_capability,
-                            payload=payload,
-                        )
-                    except BackgroundTaskLimitError:
-                        if isinstance(snapshot, dict):
-                            if isinstance(snapshot.get("tools"), list):
-                                payload["tools"] = list(snapshot["tools"])
-                            if isinstance(snapshot.get("config"), dict):
-                                payload["config"] = dict(snapshot["config"])
-                        capability_name = "chat"
-                        payload["capability"] = "chat"
-                        language = str(payload.get("language") or "en")
-                        from deeptutor.services.i18n import t
-                        from deeptutor.services.session.background_tasks import (
-                            MAX_RUNNING_CHILDREN,
-                        )
-
-                        payload["background_limit_notice"] = t(
-                            "background.limit_continue",
-                            "This conversation already has {limit} background tasks running. Continuing in this conversation instead.",
-                            language=language,
-                            limit=MAX_RUNNING_CHILDREN,
-                        )
-                        payload["capability_route"] = {
-                            **route,
-                            "capability": "chat",
-                            "execution_hint": "chat",
-                            "auto_routed": False,
-                            "reason": payload["background_limit_notice"],
-                        }
-                    else:
-                        if isinstance(snapshot, dict):
-                            if isinstance(snapshot.get("tools"), list):
-                                payload["tools"] = list(snapshot["tools"])
-                            if isinstance(snapshot.get("config"), dict):
-                                payload["config"] = dict(snapshot["config"])
-                        capability_name = "chat"
-                        payload["capability"] = "chat"
-                        payload["background_launch"] = launch
-                        payload["capability_route"] = {
-                            **route,
-                            "capability": "chat",
-                            "execution_hint": "background",
-                            "auto_routed": False,
-                        }
-                else:
-                    snapshot = confirmation.get("chat_snapshot") or {}
-                    if isinstance(snapshot, dict):
-                        if isinstance(snapshot.get("tools"), list):
-                            payload["tools"] = list(snapshot["tools"])
-                        if isinstance(snapshot.get("config"), dict):
-                            payload["config"] = dict(snapshot["config"])
-                    capability_name = "chat"
-                    payload["capability"] = "chat"
-                    payload["capability_route"] = {
-                        **route,
-                        "capability": "chat",
-                        "execution_hint": hint or "chat",
-                        "auto_routed": False,
-                    }
-                execution.capability = capability_name
-                execution.payload = payload
-                request_config = dict(payload.get("config", {}) or {})
-
-            launch_fast = payload.get("background_launch")
-            if isinstance(launch_fast, dict) and launch_fast.get("session_id"):
-                if persist_user_message and new_user_message_id is None:
-                    parent_kwargs: dict[str, Any] = (
-                        {"parent_message_id": branch_parent_id}
-                        if branch_parent_explicit or branch_parent_id is not None
-                        else {}
-                    )
-                    new_user_message_id = await self.store.add_message(
-                        session_id=session_id,
-                        role="user",
-                        content=raw_user_content,
-                        capability=capability_name,
-                        attachments=persisted_attachment_records,
-                        metadata={
-                            "turn_id": turn_id,
-                            "background_task": dict(launch_fast),
-                        },
-                        **parent_kwargs,
-                    )
-                from deeptutor.services.i18n import t
-
-                moved = t(
-                    "background.moved",
-                    "Moved to background. You can keep chatting while this task runs.",
-                    language=str(payload.get("language") or "en"),
-                )
-                content_ev = StreamEvent(
-                    type=StreamEventType.CONTENT,
-                    source="background_task",
-                    content=moved,
-                    metadata={"background_task": dict(launch_fast)},
-                )
-                published_content = await self._publish_live_event(execution, content_ev)
-                assistant_events.append(published_content)
-                parent_link: dict[str, Any] = {}
-                if new_user_message_id is not None:
-                    parent_link["parent_message_id"] = new_user_message_id
-                elif branch_parent_id is not None:
-                    parent_link["parent_message_id"] = branch_parent_id
-                assistant_message_id = await self.store.add_message(
-                    session_id=session_id,
-                    role="assistant",
-                    content=moved,
-                    capability=capability_name,
-                    events=assistant_events,
-                    metadata={"background_task": dict(launch_fast)},
-                    **parent_link,
-                )
-                await self.store.link_turn_message(turn_id, assistant_message_id)
-                done_meta: dict[str, Any] = {
-                    "status": "completed",
-                    "background_task": dict(launch_fast),
-                }
-                if new_user_message_id is not None:
-                    done_meta["user_message_id"] = new_user_message_id
-                if assistant_message_id is not None:
-                    done_meta["assistant_message_id"] = assistant_message_id
-                if isinstance(payload.get("capability_route"), dict):
-                    done_meta["capability_route"] = dict(payload["capability_route"])
-                await self._flush_buffered_events(execution)
-                transitioned = await self._transition_execution(
-                    execution,
-                    "completed",
-                    None,
-                )
-                if not transitioned:
-                    execution.lease_lost = True
-                    raise asyncio.CancelledError
-                await self._publish_live_event(
-                    execution,
-                    StreamEvent(
-                        type=StreamEventType.DONE,
-                        source="background_task",
-                        metadata=done_meta,
-                    ),
-                )
-                stream_done_sent = True
-                await self._flush_buffered_events(execution)
-                return
-
-            effective_route = payload.get("capability_route")
-            if (
-                isinstance(effective_route, dict)
-                and effective_route.get("auto_routed")
-                and effective_route.get("outcome") == "route"
-            ):
-                route_event = StreamEvent(
-                    type=StreamEventType.PROGRESS,
-                    source="capability_routing",
-                    stage="routing",
-                    content="",
-                    metadata={"capability_route": dict(effective_route)},
-                )
-                published_route = await self._publish_live_event(execution, route_event)
-                assistant_events.append(published_route)
-
-            is_chat_capability = (capability_name or "") in {"", "chat"}
             prior_user_messages = [] if is_chat_capability and new_root else None
             if is_chat_capability and not new_root:
                 from deeptutor.services.session.source_inventory import load_source_user_messages
@@ -914,12 +613,6 @@ class TurnExecutor:
                     == str(payload.get("regenerated_from_message_id"))
                 ):
                     prior_user_messages.pop()
-                if new_user_message_id is not None and prior_user_messages:
-                    prior_user_messages = [
-                        item
-                        for item in prior_user_messages
-                        if str(item.get("id")) != str(new_user_message_id)
-                    ]
 
             # Images attached in earlier turns of this conversation stay
             # readable (#1438): re-attach them (URL-only; the multimodal layer
@@ -986,7 +679,11 @@ class TurnExecutor:
                     )
                     new_root = False
 
-            llm_config, llm_scope_token = activate_llm_selection(payload.get("llm_selection"))
+            llm_config = await asyncio.to_thread(
+                resolve_llm_config_for_selection, payload.get("llm_selection")
+            )
+            # Keep the scope token in the turn task that consumes and resets it.
+            llm_scope_token = set_scoped_llm_config(llm_config)
             builder = (
                 self._create_context_builder(tutoring=True)
                 if workspace_mode == WORKSPACE_MODE_MASTERY
@@ -998,6 +695,8 @@ class TurnExecutor:
                     return
                 await self._publish_live_event(execution, event)
 
+            if workspace_mode == WORKSPACE_MODE_MASTERY:
+                await self._await_condensation(session_id)
             if new_root:
                 # None means "all rows" to a store. An explicit null in the
                 # request means the opposite: the new question has no ancestors.
@@ -1012,9 +711,7 @@ class TurnExecutor:
                     on_event=_emit_context_event,
                     leaf_message_id=branch_parent_id,
                     current_message_id=(
-                        payload.get("regenerated_from_message_id")
-                        if is_regenerate
-                        else new_user_message_id
+                        payload.get("regenerated_from_message_id") if is_regenerate else None
                     ),
                     **(
                         {"request_guard": True}
@@ -1351,7 +1048,8 @@ class TurnExecutor:
             # SQLite returns integer rowids; PocketBase returns its string
             # record ids. Both are opaque to this layer — they only flow into
             # ``parent_message_id`` chaining and the DONE reconcile metadata.
-            if persist_user_message and new_user_message_id is None:
+            new_user_message_id: int | str | None = None
+            if persist_user_message:
                 # Match the exact branch that supplied the history. This also
                 # preserves the link on stores without SQLite's auto-append.
                 parent_kwargs: dict[str, Any] = (
@@ -1366,6 +1064,7 @@ class TurnExecutor:
                     capability=capability_name,
                     attachments=persisted_attachment_records,
                     metadata={
+                        **delivery_metadata,
                         **_request_snapshot_metadata(
                             payload=payload,
                             content=raw_user_content,
@@ -1597,48 +1296,7 @@ class TurnExecutor:
             )
 
             pending_done_event: StreamEvent | None = None
-            launch = payload.get("background_launch")
-            limit_notice = str(payload.get("background_limit_notice") or "").strip()
-            if isinstance(launch, dict) and launch.get("session_id"):
-                language = str(payload.get("language") or "en")
-                from deeptutor.services.i18n import t
-
-                moved = t(
-                    "background.moved",
-                    "Moved to background. You can keep chatting while this task runs.",
-                    language=language,
-                )
-
-                async def _background_events():
-                    yield StreamEvent(
-                        type=StreamEventType.CONTENT,
-                        source="background_task",
-                        content=moved,
-                        metadata={"background_task": dict(launch)},
-                    )
-                    yield StreamEvent(
-                        type=StreamEventType.DONE,
-                        source="background_task",
-                        metadata={"background_task": dict(launch), "status": "completed"},
-                    )
-
-                event_iter = _background_events()
-            else:
-                event_iter = self.turn_engine.execute(context)
-                if limit_notice:
-                    chat_events = event_iter
-
-                    async def _chat_with_limit_notice():
-                        yield StreamEvent(
-                            type=StreamEventType.CONTENT,
-                            source="capability_routing",
-                            content=f"{limit_notice}\n\n",
-                        )
-                        async for event in chat_events:
-                            yield event
-
-                    event_iter = _chat_with_limit_notice()
-            async for event in event_iter:
+            async for event in self.turn_engine.execute(context):
                 if event.type == StreamEventType.SESSION:
                     continue
                 if event.type == StreamEventType.DONE:
@@ -1654,17 +1312,6 @@ class TurnExecutor:
                     continue
                 if event.type == StreamEventType.WAIT_FOR_INPUT:
                     await _park_for_reply()
-                session_row = await self.store.get_session(session_id)
-                if (
-                    session_row is not None
-                    and str((session_row.get("preferences") or {}).get("session_kind") or "")
-                    == "background_task"
-                ):
-                    from deeptutor.services.session.background_tasks import update_child_fields
-
-                    stage = str(getattr(event, "stage", "") or event.metadata.get("stage") or "")
-                    if stage:
-                        await update_child_fields(self.store, session_id, stage=stage)
                 payload_event = await self._publish_live_event(execution, event)
                 if payload_event.get("type") not in {"done", "session"}:
                     # Cards and tool calls render between runs of answer
@@ -1686,11 +1333,6 @@ class TurnExecutor:
                 context.runtime.provider_response_state
             )
             assistant_provider_metadata = {
-                **(
-                    {"background_task": dict(payload["background_launch"])}
-                    if isinstance(payload.get("background_launch"), dict)
-                    else {}
-                ),
                 **(
                     {"provider_response_state": provider_response_state}
                     if provider_response_state
@@ -1808,74 +1450,8 @@ class TurnExecutor:
             }
             if persisted_ids:
                 pending_done_event.metadata = {**pending_done_event.metadata, **persisted_ids}
-            if isinstance(payload.get("background_launch"), dict):
-                pending_done_event.metadata = {
-                    **pending_done_event.metadata,
-                    "background_task": dict(payload["background_launch"]),
-                }
-            session_row = await self.store.get_session(session_id)
-            if (
-                session_row is not None
-                and str((session_row.get("preferences") or {}).get("session_kind") or "")
-                == "background_task"
-            ):
-                from deeptutor.services.session.background_tasks import (
-                    update_child_fields,
-                    write_result_card,
-                )
-
-                child_status = (
-                    "completed"
-                    if turn_status == "completed"
-                    else "cancelled"
-                    if turn_status == "cancelled"
-                    else "failed"
-                )
-                error = None
-                if child_status == "failed":
-                    error = str(
-                        (pending_done_event.metadata or {}).get("error")
-                        or assistant_content
-                        or "Background task failed"
-                    )
-                artifact_ref = {
-                    "session_id": session_id,
-                    "kind": "background_task",
-                    "capability": capability_name,
-                }
-                await update_child_fields(
-                    self.store,
-                    session_id,
-                    status=child_status,
-                    stage=child_status,
-                    error=error,
-                    artifact_ref=artifact_ref,
-                    summary=assistant_content
-                    or _background_status_summary(
-                        capability_name,
-                        child_status,
-                        str(payload.get("language") or "en"),
-                    ),
-                )
-                parent_id = str(
-                    (session_row.get("preferences") or {}).get("parent_session_id") or ""
-                )
-                if parent_id:
-                    summary = assistant_content or _background_status_summary(
-                        capability_name,
-                        child_status,
-                        str(payload.get("language") or "en"),
-                    )
-                    await write_result_card(
-                        self.store,
-                        parent_session_id=parent_id,
-                        child_session_id=session_id,
-                        capability=capability_name,
-                        status=child_status,
-                        summary=summary,
-                        error=error,
-                        artifact_ref=artifact_ref,
-                    )
+                if new_user_message_id is not None:
+                    pending_done_event.metadata.update(delivery_metadata)
             # A learning block's "Generate" ran a pipeline that cannot propose
             # edits itself; file its result on that block before DONE, so the
             # page finds the review as soon as it hears the turn ended.
@@ -1915,12 +1491,20 @@ class TurnExecutor:
             # synchronously flushed, so a reconnect can never observe a
             # terminal row with a missing durable event prefix.
             await self._flush_buffered_events(execution)
+            selections = (
+                choose_branch(await self.store.get_messages(session_id), accepted_user_message_id)
+                if turn_status == "completed"
+                and payload.get("select_branch_on_success")
+                and accepted_user_message_id is not None
+                else None
+            )
             transitioned = await self._transition_execution(
                 execution,
                 turn_status,
                 turn_error,
                 failure_code=failure_code,
                 retryable=retryable,
+                branch_choices=selections,
             )
             if not transitioned:
                 execution.lease_lost = True
@@ -1928,6 +1512,26 @@ class TurnExecutor:
             await self._publish_live_event(execution, pending_done_event)
             stream_done_sent = True
             await self._flush_buffered_events(execution)
+            if (
+                turn_status == "completed"
+                and workspace_mode == WORKSPACE_MODE_MASTERY
+                and assistant_message_id
+            ):
+                # The learner reads now; do the next turn's slow work meanwhile.
+                # Its usage belongs to no turn, so it starts without a tracker.
+                if usage_token is not None:
+                    current_usage.reset(usage_token)
+                    usage_token = None
+                from deeptutor.learning.lesson_prewarm import active_objective
+
+                self._start_post_turn_preparation(
+                    session_id=session_id,
+                    leaf_message_id=assistant_message_id,
+                    path_id=_mastery_path_id(payload.get("mastery_path_id")),
+                    llm_config=llm_config,
+                    language=str(payload.get("language", "en") or "en"),
+                    active_objective=active_objective(assistant_events),
+                )
             if not is_regenerate and turn_status == "completed":
                 # Title generation is post-turn metadata. Keep it after DONE
                 # so the composer and duration clock stop as soon as the
@@ -1935,8 +1539,9 @@ class TurnExecutor:
                 # open briefly so the later ``session_meta`` title update can
                 # still arrive.
                 try:
-                    current_usage.reset(usage_token)
-                    usage_token = None
+                    if usage_token is not None:
+                        current_usage.reset(usage_token)
+                        usage_token = None
                     await self._maybe_generate_session_title(
                         execution=execution,
                         session_id=session_id,
@@ -2172,52 +1777,6 @@ class TurnExecutor:
             if execution.lease is not None and self.coordinator is not None:
                 with contextlib.suppress(Exception):
                     await self.coordinator.release_turn(execution.lease)
-            with contextlib.suppress(Exception):
-                session_row = await self.store.get_session(session_id)
-                prefs = (session_row or {}).get("preferences") or {}
-                if str(prefs.get("session_kind") or "") == "background_task" and str(
-                    prefs.get("status") or ""
-                ) in {"queued", "running", "waiting_input"}:
-                    from deeptutor.services.session.background_tasks import (
-                        update_child_fields,
-                        write_result_card,
-                    )
-
-                    turn_row = await self.store.get_turn(turn_id)
-                    turn_status = str((turn_row or {}).get("status") or "failed")
-                    child_status = "cancelled" if turn_status == "cancelled" else "failed"
-                    error = str((turn_row or {}).get("error") or "Background task failed")
-                    artifact_ref = {
-                        "session_id": session_id,
-                        "kind": "background_task",
-                        "capability": capability_name,
-                    }
-                    await update_child_fields(
-                        self.store,
-                        session_id,
-                        status=child_status,
-                        stage=child_status,
-                        error=error if child_status == "failed" else None,
-                        artifact_ref=artifact_ref,
-                    )
-                    parent_id = str(prefs.get("parent_session_id") or "")
-                    if parent_id:
-                        await write_result_card(
-                            self.store,
-                            parent_session_id=parent_id,
-                            child_session_id=session_id,
-                            capability=capability_name,
-                            status=child_status,
-                            summary=error
-                            if child_status == "failed"
-                            else _background_status_summary(
-                                capability_name,
-                                "cancelled",
-                                str(payload.get("language") or "en"),
-                            ),
-                            error=error if child_status == "failed" else None,
-                            artifact_ref=artifact_ref,
-                        )
             # Release turn-owned references here and let Python's generational
             # GC manage ordinary chat allocations. A full gc.collect() in a
             # worker thread still holds the GIL and delays this turn's DONE

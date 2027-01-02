@@ -417,7 +417,7 @@ class RAGTool(_PromptHintsMixin, BaseTool):
             from deeptutor.multi_user.knowledge_access import resolve_for_rag
             from deeptutor.services.rag.kb_paths import resolve_kb_dir
 
-            resource = resolve_for_rag(kb_name)
+            resource = await asyncio.to_thread(resolve_for_rag, kb_name)
             if resource is None:
                 return ToolResult(
                     content=f"Knowledge base '{kb_name}' is not accessible.", success=False
@@ -2168,11 +2168,11 @@ class AskUserTool(_PromptHintsMixin, BaseTool):
         # Streaming previews can still be waiting for options. Check the
         # finished card after duplicate and incomplete choices are removed.
         for index, question in enumerate(payload.questions, start=1):
-            if question.multi_select and len(question.options) < 2:
+            if question.missing_choices():
                 return ToolResult(
                     content=(
-                        f"Question #{index}: provide at least two distinct options for "
-                        "multi_select or disable multi_select for a free-text question."
+                        f"Question #{index}: include all referenced choices as distinct options "
+                        "(at least two for multi_select) or rewrite as a standalone free-text question."
                     ),
                     success=False,
                 )
@@ -2600,8 +2600,10 @@ CONFIGURABLE_BUILTIN_TOOL_NAMES: tuple[str, ...] = (
     "knowledge_frontier",
     "read_source",
     "propose_book_edit",
+    "propose_calendar_plan",
     "read_memory",
     "write_memory",
+    "claude_mem",
     "learning_status",
     "learning_update",
     "read_skill",
@@ -2629,6 +2631,7 @@ CONFIGURABLE_BUILTIN_TOOL_NAMES: tuple[str, ...] = (
 
 _LAZY_CLASS_EXPORTS = {
     "ExecTool": "deeptutor.tools.exec_tool:ExecTool",
+    "ClaudeMemTool": "deeptutor.tools.claude_mem:ClaudeMemTool",
     "ImagegenTool": "deeptutor.tools.media_gen_tool:ImagegenTool",
     "VideogenTool": "deeptutor.tools.media_gen_tool:VideogenTool",
     "PartnerReadTool": "deeptutor.tools.partner_memory:PartnerReadTool",
@@ -2661,6 +2664,7 @@ __all__ = [
     "USER_TOGGLEABLE_TOOL_NAMES",
     "AskUserTool",
     "BrainstormTool",
+    "ClaudeMemTool",
     "ExecTool",
     "GeoGebraAnalysisTool",
     "GithubTool",

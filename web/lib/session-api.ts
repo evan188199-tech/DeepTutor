@@ -105,6 +105,7 @@ export interface SessionPreferences {
   llm_selection?: LLMSelection | null;
   /** Persistent mastery state associated with this conversation. */
   mastery_path_id?: string;
+  former_mastery_path_id?: string;
   /** "outline" | "study" | "review" — what this mastery conversation is for. */
   mastery_session_mode?: string;
   /** Note page a notebook companion conversation is held beside. */
@@ -117,8 +118,6 @@ export interface SessionPreferences {
   /** Who the conversation is handed to — `partner:<id>` / `subagent:<name>`;
    *  "" / absent when DeepTutor answers. Rewritten with every turn. */
   answer_by?: string;
-  /** Durable Auto lock. Absent means inherit the global Auto setting. */
-  auto_route?: boolean;
   consult_partner_id?: string;
   subagent_consult_budget?: number;
   /** What this conversation narrowed its skill / MCP reach to. Absent or empty
@@ -132,7 +131,7 @@ export interface SessionPreferences {
   /** The conversation a side chat was opened beside. */
   parent_session_id?: string;
   /** ``selection_tutor`` marks a side chat (the name predates side chats). */
-  session_kind?: "chat" | "selection_tutor" | "immersive_reading" | "background_task";
+  session_kind?: "chat" | "selection_tutor" | "immersive_reading";
   /** The partner group a side chat convenes; a partner or an agent answering
    *  one is ``answer_by``. Written by the backend on each turn. */
   side_chat_group_id?: string;
@@ -172,6 +171,7 @@ export interface SessionSummary {
   status?:
     "idle" | "running" | "completed" | "failed" | "cancelled" | "rejected";
   active_turn_id?: string;
+  deleted_at?: number | null;
   preferences?: SessionPreferences;
 }
 
@@ -353,72 +353,6 @@ export async function getSession(
   return expectJson<SessionDetail>(response);
 }
 
-export type BackgroundTaskRecord = {
-  session_id: string;
-  parent_session_id?: string;
-  capability: string;
-  turn_id?: string | null;
-  prompt?: string;
-  stage?: string | null;
-  error?: string | null;
-  status: string;
-  summary?: string | null;
-  artifact_ref?: { session_id?: string; kind?: string } | null;
-  created_at?: number | null;
-  updated_at?: number | null;
-};
-
-export type ParallelTaskOverview = {
-  parent_session_id: string;
-  active_count: number;
-  limit: number;
-  tasks: BackgroundTaskRecord[];
-};
-
-export async function getBackgroundTasks(
-  sessionId: string,
-  signal?: AbortSignal,
-): Promise<ParallelTaskOverview> {
-  const response = await apiFetch(
-    apiUrl(`/api/sessions/${encodeURIComponent(sessionId)}/background-tasks`),
-    { cache: "no-store", signal },
-  );
-  const payload = await expectJson<Partial<ParallelTaskOverview>>(response);
-  return {
-    parent_session_id: payload?.parent_session_id ?? sessionId,
-    active_count:
-      typeof payload?.active_count === "number" ? payload.active_count : 0,
-    limit: typeof payload?.limit === "number" ? payload.limit : 3,
-    tasks: Array.isArray(payload?.tasks) ? payload.tasks : [],
-  };
-}
-
-export async function cancelBackgroundTask(
-  sessionId: string,
-  childSessionId: string,
-): Promise<BackgroundTaskRecord> {
-  const response = await apiFetch(
-    apiUrl(
-      `/api/sessions/${encodeURIComponent(sessionId)}/background-tasks/${encodeURIComponent(childSessionId)}/cancel`,
-    ),
-    { method: "POST" },
-  );
-  return expectJson<BackgroundTaskRecord>(response);
-}
-
-export async function retryBackgroundTask(
-  sessionId: string,
-  childSessionId: string,
-): Promise<BackgroundTaskRecord> {
-  const response = await apiFetch(
-    apiUrl(
-      `/api/sessions/${encodeURIComponent(sessionId)}/background-tasks/${encodeURIComponent(childSessionId)}/retry`,
-    ),
-    { method: "POST" },
-  );
-  return expectJson<BackgroundTaskRecord>(response);
-}
-
 export type SubmissionReplacementReceipt = {
   status: "started"; session_id: string; submission_id: string;
   turn: { id: string; status: string };
@@ -475,24 +409,6 @@ export async function updateSessionTitle(
     body: JSON.stringify({ title }),
   });
   const data = await expectJson<{ session: SessionDetail }>(response);
-  invalidateClientCache("sessions:");
-  return data.session;
-}
-
-export async function updateSessionAutoRoute(
-  sessionId: string,
-  autoRoute: boolean,
-  workspaceId?: string,
-): Promise<{ preferences?: SessionPreferences }> {
-  const response = await apiFetch(
-    apiUrl(scopedUrl(`/api/sessions/${sessionId}/auto-route`, workspaceId)),
-    {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ auto_route: autoRoute }),
-    },
-  );
-  const data = await expectJson<{ session: { preferences?: SessionPreferences } }>(response);
   invalidateClientCache("sessions:");
   return data.session;
 }
@@ -637,6 +553,7 @@ export async function deleteMessage(
     detached_thread_ids?: string[];
     deleted_message_ids?: Array<number | string>;
   }>(response);
+  if (payload.deleted === false) return { detachedThreadIds: [], deletedMessageIds: [] };
   // Older servers omit both lists. Keep the caller's own id as the only known
   // deleted row; never invent thread ids for a response that has none.
   return {

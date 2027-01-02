@@ -5,7 +5,8 @@
   "requires": [],
   "optional": [],
   "paths": [
-    "deeptutor/agents/video_lesson"
+    "deeptutor/agents/video_lesson",
+    "deeptutor/api/routers/video_lessons.py"
   ],
   "capabilities": {
     "video_lesson": {
@@ -22,15 +23,26 @@
         "tools_used": [],
         "cli_aliases": [
           "lesson"
-        ],
-        "routable": true
+        ]
       },
       "order": 6
     }
   },
   "loops": {},
   "tools": {},
-  "routes": [],
+  "routes": [
+    {
+      "reference": "deeptutor.api.routers.video_lessons:router",
+      "options": {
+        "prefix": "/api/video-lessons",
+        "tags": [
+          "video-lessons"
+        ]
+      },
+      "auth": "learning",
+      "order": 787
+    }
+  ],
   "commands": [],
   "navigation": [],
   "services": [],

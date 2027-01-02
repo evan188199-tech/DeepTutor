@@ -1,13 +1,9 @@
 "use client";
 
 import { createElement, type ReactNode } from "react";
-import { MessageSquare, PencilRuler, Shapes, Sparkles } from "lucide-react";
+import { PencilRuler, Shapes } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import {
-  ROUTING_MODE_ORDER,
-  supportsBackgroundCapability,
-  type CapabilityDef,
-} from "@/features/capabilities/presentation";
+import type { CapabilityDef } from "@/features/capabilities/presentation";
 import { useCapabilityLabel } from "@/features/ui-layout/tokens";
 import { TrayList, TrayMenu, TrayOption, type TrayPlacement } from "./ComposerTrayMenu";
 import AnswerModeMenu, { type AnswerModeProps } from "./AnswerModeMenu";
@@ -20,8 +16,6 @@ export interface TrayMode {
   capabilities: CapabilityDef[];
   value: string;
   onChange: (value: string) => void;
-  autoRouteEnabled?: boolean;
-  onAutoRouteChange?: (enabled: boolean) => void;
 }
 
 /** What this conversation is creating, if anything. */
@@ -31,10 +25,11 @@ export interface TrayCreate {
 }
 
 /**
- * The layer under the composer: how this turn works, what it
- * creates, and who answers in what
- * voice. What it draws on — skills, connectors, materials, partners — is
- * picked from the + button or with an @, and shows in the message itself.
+ * The layer beside the composer (under the box on the empty home composer,
+ * above it in a conversation): how this turn works, what it creates, and who
+ * answers in what voice. What it draws on — skills, connectors, materials,
+ * partners — is picked from the + button or with an @, and shows in the
+ * message itself.
  *
  * Picking no mode is plain conversation, so the control names itself until
  * one is chosen and then folds to two marks — its own and the mode's — while
@@ -43,6 +38,7 @@ export interface TrayCreate {
 export function ComposerTray({
   controls,
   placement,
+  position = "below",
   mode,
   create,
   answer,
@@ -50,6 +46,8 @@ export function ComposerTray({
 }: {
   /** Lists open toward the page's free space: below on the home screen, above in a conversation. */
   placement: TrayPlacement;
+  /** Which side of the composer box the sheet sits on. Defaults to its original place below. */
+  position?: "above" | "below";
   controls?: ComposerControls;
   mode?: TrayMode;
   create?: TrayCreate;
@@ -58,7 +56,7 @@ export function ComposerTray({
   end?: ReactNode;
 }) {
   return (
-    <div className="dt-composer-tray" data-placement={placement}>
+    <div className="dt-composer-tray" data-placement={placement} data-position={position}>
       <div className="dt-tray-bar">
         {mode && <ModeMenu {...mode} placement={placement} />}
         {create && controls?.create !== false && <CreateMenu {...create} placement={placement} />}
@@ -69,34 +67,15 @@ export function ComposerTray({
   );
 }
 
-function ModeMenu({
-  capabilities,
-  value,
-  onChange,
-  autoRouteEnabled = false,
-  onAutoRouteChange,
-  placement,
-}: TrayMode & { placement: TrayPlacement }) {
+function ModeMenu({ capabilities, value, onChange, placement }: TrayMode & { placement: TrayPlacement }) {
   const { t } = useTranslation();
   const capabilityLabel = useCapabilityLabel();
   const modes = capabilities.filter((cap) => cap.value !== "" && !cap.legacy);
   const chosen = modes.find((cap) => cap.value === value);
   const ChosenIcon = chosen && modeIcon(chosen);
-  const merged = Boolean(onAutoRouteChange);
-  const displayValue = chosen
-    ? capabilityLabel(chosen)
-    : merged
-      ? autoRouteEnabled
-        ? t("Auto")
-        : t("Chat-only")
-      : undefined;
   const row = (cap: CapabilityDef, close: () => void) => {
     const selected = cap.value === chosen?.value;
     const Icon = modeIcon(cap);
-    const supportsBg = merged && supportsBackgroundCapability(cap.value);
-    const meta = supportsBg
-      ? `${t(cap.description)} · ${t("Supports background")}`
-      : t(cap.description);
     return (
       <TrayOption
         key={cap.value}
@@ -108,7 +87,7 @@ function ModeMenu({
         }}
         leading={<Icon size={22} strokeWidth={1.5} />}
         title={capabilityLabel(cap)}
-        meta={meta}
+        meta={t(cap.description)}
       />
     );
   };
@@ -116,52 +95,14 @@ function ModeMenu({
     <TrayMenu
       icon={<Shapes size={14} strokeWidth={1.7} className="shrink-0" />}
       label={t("Mode")}
-      value={displayValue}
+      value={chosen ? capabilityLabel(chosen) : undefined}
       valueIcon={ChosenIcon && createElement(ChosenIcon, { size: 15, strokeWidth: 1.7, className: "shrink-0" })}
-      active={Boolean(chosen) || merged}
+      active={Boolean(chosen)}
       fold={Boolean(chosen)}
       placement={placement}
     >
       {(close) => (
-        <TrayList label={t("Mode")} bare>
-          {merged ? (
-            <>
-              <TrayOption
-                selected={!chosen && autoRouteEnabled}
-                onSelect={() => {
-                  onChange("");
-                  onAutoRouteChange?.(true);
-                  close();
-                }}
-                leading={<Sparkles size={22} strokeWidth={1.5} />}
-                title={t("Auto (smart routing)")}
-                meta={t("Switches automatically when needed. The conversation stays Chat.")}
-              />
-              <div className="mx-1 my-1.5 border-t border-[color-mix(in_srgb,var(--border)_65%,transparent)]" />
-              <div className="px-2.5 pb-1 text-[11px] text-[var(--muted-foreground)]">
-                {t("Manual fixed modes")}
-              </div>
-              <TrayOption
-                selected={!chosen && !autoRouteEnabled}
-                onSelect={() => {
-                  onChange("");
-                  onAutoRouteChange?.(false);
-                  close();
-                }}
-                leading={<MessageSquare size={22} strokeWidth={1.5} />}
-                title={t("Chat-only")}
-                meta={t("Locks this conversation to Chat.")}
-              />
-            </>
-          ) : null}
-          {[...modes]
-            .sort(
-              (a, b) =>
-                (ROUTING_MODE_ORDER[a.value] ?? 99) -
-                (ROUTING_MODE_ORDER[b.value] ?? 99),
-            )
-            .map((cap) => row(cap, close))}
-        </TrayList>
+        <TrayList label={t("Mode")} bare>{modes.map((cap) => row(cap, close))}</TrayList>
       )}
     </TrayMenu>
   );

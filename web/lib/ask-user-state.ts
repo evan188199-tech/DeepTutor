@@ -131,22 +131,6 @@ function pendingCards(
  * This is the *pause* question: is the turn parked, waiting for a reply that
  * belongs to it? Mastery cards are excluded — see `isLegacyMasteryCard`.
  */
-export function hasPendingResearchConfirm(
-  events: StreamEvent[] | undefined,
-): boolean {
-  if (!events?.length) return false;
-  let pending = false;
-  for (const event of events) {
-    const meta = (event.metadata ?? {}) as Record<string, unknown>;
-    if (event.type === "wait_for_input" && meta.research_confirmation) {
-      pending = true;
-      continue;
-    }
-    if (pending) pending = false;
-  }
-  return pending;
-}
-
 export function hasPendingAskUser(
   events: StreamEvent[] | undefined,
   turnId?: string | null,
@@ -158,11 +142,7 @@ export function hasPendingAskUserInMessages(
   messages: MessageWithEvents[],
   turnId?: string | null,
 ): boolean {
-  return messages.some(
-    (message) =>
-      hasPendingAskUser(message.events, turnId) ||
-      hasPendingResearchConfirm(message.events),
-  );
+  return messages.some((message) => hasPendingAskUser(message.events, turnId));
 }
 
 /** Distinguish retries from a later question with the same answer (#1648). */
@@ -170,17 +150,9 @@ export function pendingAskUserKeyInMessages(
   messages: MessageWithEvents[],
   turnId?: string | null,
 ): string {
-  return JSON.stringify(
-    messages
-      .map((message) => {
-        const keys = [...pendingCards(message.events, turnId, false)];
-        if (hasPendingResearchConfirm(message.events)) {
-          keys.push(`confirm:${turnId ?? "active"}`);
-        }
-        return keys;
-      })
-      .filter((keys) => keys.length > 0),
-  );
+  return JSON.stringify(messages
+    .map((message) => [...pendingCards(message.events, turnId, false)])
+    .filter((keys) => keys.length > 0));
 }
 
 /**

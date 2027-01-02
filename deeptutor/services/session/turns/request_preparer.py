@@ -12,8 +12,7 @@ import uuid
 
 from deeptutor.core.stream import StreamEvent, StreamEventType
 from deeptutor.core.turn_request import TurnRequest
-from deeptutor.runtime.capability_routing import decide_from_payload
-from deeptutor.runtime.capability_routing.signals import resolve_auto_preference
+from deeptutor.runtime.capability_routing import route_explicit_quiz_request
 from deeptutor.services.session.answer_attachments import is_answer
 from deeptutor.services.session.protocol import (
     SUBMISSION_ASSISTANT_FIELD,
@@ -101,6 +100,23 @@ _REPLAY_SNAPSHOT_FIELDS: dict[str, str] = {
     "answer_by": "answerBy",
     "auto_route": "autoRoute",
 }
+
+
+def _restore_ordinary_chat(payload: dict[str, Any], preferences: dict[str, Any]) -> None:
+    former = preferences.get("former_mastery_path_id")
+    if not former or preferences.get("mastery_path_id"):
+        return
+    requested = _mastery_path_id(payload.get("mastery_path_id"))
+    if requested and requested != former and not payload.get("regenerate"):
+        return
+    if payload.get("capability") == "mastery_path":
+        payload["capability"] = "chat"
+    if payload.get("workspace_mode") == WORKSPACE_MODE_MASTERY:
+        payload["workspace_mode"] = ""
+    payload["mastery_path_id"] = ""
+    payload["mastery_session_mode"] = ""
+    payload.pop("mastery_answer", None)
+    payload.pop("mastery_skip", None)
 
 
 def _replay_attachment(record: dict[str, Any]) -> dict[str, Any]:
@@ -273,7 +289,7 @@ class TurnRequestPreparer:
         *,
         replace_assistant_message_id: int | str | None = None,
         persist_llm_selection_only: bool = False,
-        replay_document_texts: dict[int, str] | None = None,
+        replay_document_texts: dict[int, tuple[str, dict | None]] | None = None,
     ) -> tuple[dict[str, Any], dict[str, Any]]:
         await self._ensure_accepting_turns()
         from deeptutor.services.workspace.context import get_workspace_scope
@@ -305,71 +321,29 @@ class TurnRequestPreparer:
         linked_task_ids = raw_config.pop("linked_task_ids", None)
         resource_reuse = raw_config.pop("_resource_reuse", None)
         persistent_kbs = raw_config.pop("_persistent_knowledge_bases", None)
-        from deeptutor.services.config.runtime_settings import load_system_settings
+        per_turn_auto_route = payload.get("auto_route")
+        if per_turn_auto_route is None:
+            from deeptutor.services.config.runtime_settings import load_system_settings
 
-        global_auto_route = _coerce_bool(
-            load_system_settings().get("capability_routing_enabled"), True
-        )
+            routing_enabled = _coerce_bool(
+                load_system_settings().get("capability_routing_enabled"), False
+            )
+        else:
+            routing_enabled = _coerce_bool(per_turn_auto_route, False)
         if (
             payload.get("session_id")
             and await self.store.get_session(payload["session_id"]) is None
         ):
             raise RuntimeError("Conversation not found in this workspace.")
         session = await self.store.ensure_session(payload.get("session_id"))
+        from deeptutor.modules.catalog import module_enabled
+
+        if module_enabled("mastery"):
+            from deeptutor.learning.history import resolve_mastery_history
+
+            session = (await resolve_mastery_history([session]))[0]
         preferences = session.get("preferences") or {}
-        if payload.get("background_task") and payload.get("auto_route") is True:
-            # Auto-routed requests must pass through Auto routing and
-            # confirmation gates instead of bypassing them via background_task.
-            payload = {**payload, "background_task": False}
-        if payload.get("background_task"):
-            from deeptutor.services.session.background_tasks import (
-                BACKGROUND_CAPABILITIES,
-                BACKGROUND_ONLY_MODES_FALLBACK,
-                BackgroundTaskRejected,
-                is_background_session,
-                start_background_child_turn,
-            )
-
-            capability = str(payload.get("capability") or "")
-            from deeptutor.services.i18n import t
-
-            language = str(payload.get("language") or preferences.get("language") or "en")
-            if capability not in BACKGROUND_CAPABILITIES:
-                raise BackgroundTaskRejected(
-                    t(
-                        "background.only_modes",
-                        BACKGROUND_ONLY_MODES_FALLBACK,
-                        language=language,
-                    )
-                )
-            if is_background_session(session):
-                raise BackgroundTaskRejected(
-                    t(
-                        "background.nested_forbidden",
-                        "A background conversation cannot start another background task.",
-                        language=language,
-                    )
-                )
-            launch = await start_background_child_turn(
-                self,
-                parent=session,
-                capability=capability,
-                payload=payload,
-            )
-            payload = {
-                **payload,
-                "capability": "chat",
-                "capability_once": True,
-                "background_task": False,
-                "background_launch": launch,
-            }
-            # Keep Auto as a one-turn execution choice. Persisting auto_route=False
-            # here would lock the parent conversation to Chat-only after a
-            # background launch, which FR-010 forbids.
-            payload.pop("auto_route", None)
-            preferences = (await self.store.get_session(session["id"]) or session).get(
-                "preferences"
-            ) or preferences
+        _restore_ordinary_chat(payload, preferences)
         # A conversation-level choice wins over the account default that the
         # browser sends on every turn. Only the selector's explicit field may
         # change or clear this durable override (#1511).
@@ -511,11 +485,6 @@ class TurnRequestPreparer:
         )
         from deeptutor.multi_user.learning_access import current_learning_policy
 
-        learning_policy = current_learning_policy()
-        granted_capabilities = (
-            tuple(learning_policy.get("allowed_capabilities") or ()) if learning_policy else None
-        )
-
         # A reserved submission already has a session ID on its first turn.
         # Never opt an old conversation, a side chat or a Partner into new defaults.
         normal_chat = (
@@ -530,10 +499,15 @@ class TurnRequestPreparer:
             and not payload.get("regenerate")
             and not payload.get("preserve_session_preferences")
             and not is_partner_user_id(get_current_user().id)
-            and learning_policy is None
+            and current_learning_policy() is None
         )
         if normal_chat:
-            from deeptutor.services.settings.chat_consult import read_defaults, resolve_consult
+            from deeptutor.services.settings.chat_consult import (
+                WorkspaceChatDefaults,
+                persona_choices,
+                read_defaults,
+                resolve_consult,
+            )
             from deeptutor.services.workspace.context import workspace_context
 
             defaults = None
@@ -541,7 +515,27 @@ class TurnRequestPreparer:
                 if not payload.get("session_id") or not await self.store.get_last_message(
                     session["id"]
                 ):
-                    defaults = await asyncio.to_thread(read_defaults)
+                    overrides = WorkspaceChatDefaults.model_validate(
+                        await asyncio.to_thread(
+                            workspace_service.workspace_chat_defaults, content_workspace_id
+                        )
+                    )
+                    defaults = overrides.effective_consult(await asyncio.to_thread(read_defaults))
+                    # Omission leaves the account persona resolver in control. An
+                    # empty workspace persona deliberately selects the plain voice.
+                    if (
+                        overrides.persona is not None
+                        and not persona_explicit
+                        and "persona" not in preferences
+                    ):
+                        if overrides.persona and overrides.persona not in await asyncio.to_thread(
+                            persona_choices
+                        ):
+                            raise RuntimeError(
+                                "The workspace persona is unavailable. Choose another or clear it."
+                            )
+                        payload["persona"] = overrides.persona
+                        persona_explicit = True
             if (
                 defaults
                 or preferences.get("consult_partner_id")
@@ -550,131 +544,14 @@ class TurnRequestPreparer:
                 with workspace_context(content_workspace_id):
                     await asyncio.to_thread(resolve_consult, payload, preferences, defaults)
 
-        partner_turn = is_partner_user_id(get_current_user().id)
-        entry_kind = str(payload.get("entry_kind") or ("partner" if partner_turn else "web"))
-        if partner_turn:
-            entry_kind = "partner"
-        interactive = entry_kind not in {"cli", "sdk", "partner"}
-        auto_preference = resolve_auto_preference(
-            turn_auto_route=payload.get("auto_route"),
-            session_auto_route=preferences.get("auto_route"),
-            global_auto_route=global_auto_route,
-            entry_kind=entry_kind,
-            interactive=interactive,
+        capability_route = route_explicit_quiz_request(
+            payload.get("content"),
+            requested_capability,
+            enabled=routing_enabled,
+            workspace_mode=workspace_mode,
         )
-        routing_enabled = auto_preference.effective_auto_route
-        capability_route = None
-        if routing_enabled:
-            # Follow-up suggestion acceptance (FR-059): if the immediately
-            # preceding assistant message proposed a mode via outcome="suggest"
-            # and the learner replied with a short affirmative/acceptance phrase,
-            # run the suggested mode once against the prior question instead of
-            # falling back to the workspace default.
-            if interactive and not payload.get("capability_once") and session.get("id"):
-                from deeptutor.runtime.capability_routing.policy import (
-                    is_candidate_suggestion_acceptance_reply,
-                    is_suggestion_acceptance_reply,
-                )
-
-                get_messages = getattr(self.store, "get_messages", None)
-                if callable(get_messages) and is_candidate_suggestion_acceptance_reply(
-                    payload.get("content")
-                ):
-                    try:
-                        recent_messages = await get_messages(session["id"])
-                    except Exception:
-                        recent_messages = []
-                    if recent_messages:
-                        from deeptutor.runtime.capability_routing.router import RouteDecision
-
-                        last_assistant_idx = -1
-                        for idx in range(len(recent_messages) - 1, -1, -1):
-                            if str(recent_messages[idx].get("role") or "") == "assistant":
-                                last_assistant_idx = idx
-                                break
-                        if last_assistant_idx >= 0:
-                            last_assistant = recent_messages[last_assistant_idx]
-                            meta = last_assistant.get("metadata") or {}
-                            prev_route = (
-                                meta.get("capability_route") or meta.get("capabilityRoute") or None
-                            )
-                            suggested_cap = (
-                                str(prev_route.get("suggested_capability") or "").strip()
-                                if isinstance(prev_route, dict)
-                                and prev_route.get("outcome") == "suggest"
-                                else ""
-                            )
-                            if suggested_cap and is_suggestion_acceptance_reply(
-                                payload.get("content"), suggested_cap
-                            ):
-                                original_content = ""
-                                for idx in range(last_assistant_idx - 1, -1, -1):
-                                    if str(recent_messages[idx].get("role") or "") == "user":
-                                        original_content = str(
-                                            recent_messages[idx].get("content") or ""
-                                        ).strip()
-                                        break
-                                if original_content:
-                                    from deeptutor.runtime.capability_routing.mode_preferences import (
-                                        load_runtime_mode_preferences,
-                                        mode_requires_confirm,
-                                    )
-
-                                    needs_confirm = mode_requires_confirm(
-                                        suggested_cap, load_runtime_mode_preferences()
-                                    )
-                                    payload = {
-                                        **payload,
-                                        "content": original_content,
-                                        "capability_once": not needs_confirm,
-                                    }
-                                    if needs_confirm:
-                                        capability_route = RouteDecision(
-                                            requested_capability=requested_capability,
-                                            capability=requested_capability,
-                                            default_capability=requested_capability,
-                                            workspace_mode=workspace_mode,
-                                            strategy="suggestion_accept",
-                                            outcome="confirm",
-                                            confidence=1.0,
-                                            margin=1.0,
-                                            reason="Accepted the previous suggestion; confirmation required before starting.",
-                                            suggested_capability=suggested_cap,
-                                            requires_confirm=True,
-                                            auto_routed=False,
-                                        )
-                                    else:
-                                        capability_route = RouteDecision(
-                                            requested_capability=requested_capability,
-                                            capability=suggested_cap,
-                                            default_capability=requested_capability,
-                                            workspace_mode=workspace_mode,
-                                            strategy="suggestion_accept",
-                                            outcome="route",
-                                            confidence=1.0,
-                                            margin=1.0,
-                                            reason="Accepted the previous mode suggestion.",
-                                            auto_routed=True,
-                                        )
-            # Every Auto turn records a decision, including abstain, so history
-            # can distinguish a rule miss, a guard block, and a locked Chat turn.
-            if capability_route is None:
-                capability_route = decide_from_payload(
-                    {
-                        **payload,
-                        "capability": requested_capability,
-                        "workspace_mode": workspace_mode,
-                        "entry_kind": entry_kind,
-                        "partner_session": partner_turn,
-                    },
-                    session_preferences=preferences,
-                    global_auto_route=global_auto_route,
-                    granted_capabilities=granted_capabilities,
-                )
         capability = (
-            capability_route.capability
-            if capability_route is not None and capability_route.outcome == "route"
-            else requested_capability
+            capability_route.capability if capability_route is not None else requested_capability
         )
         try:
             from deeptutor.multi_user.learning_access import apply_learning_policy
@@ -691,26 +568,10 @@ class TurnRequestPreparer:
             # A routed capability owns a different schema. Chat-only options
             # must not be smuggled into the generator; the user request itself
             # carries the desired topic/count.
-            routed_config: dict[str, Any] = (
-                {} if capability_route is not None and capability_route.auto_routed else raw_config
+            validated_public_config = validate_capability_config(
+                capability,
+                {} if capability_route is not None else raw_config,
             )
-            if (
-                capability == "deep_research"
-                and capability_route is not None
-                and capability_route.auto_routed
-            ):
-                routed_config = {"mode": "report", "depth": "standard"}
-            elif capability == "deep_question" and "num_questions" not in routed_config:
-                from deeptutor.services.session.background_tasks import (
-                    extract_requested_question_count,
-                )
-
-                requested_count = extract_requested_question_count(
-                    str(payload.get("content") or "")
-                )
-                if requested_count is not None:
-                    routed_config = {**routed_config, "num_questions": requested_count}
-            validated_public_config = validate_capability_config(capability, routed_config)
         except ValueError as exc:
             raise RuntimeError(str(exc)) from exc
         payload = {
@@ -843,10 +704,36 @@ class TurnRequestPreparer:
         # explicit ``persona`` key in the payload — including an empty string,
         # which means "Default" / no persona — wins and is persisted below.
         # A course default is filled above only when that key was absent; with
-        # neither, the session's stored preference survives reloads.
-        persona_pref = str(
-            (payload.get("persona") if "persona" in payload else preferences.get("persona")) or ""
-        ).strip()
+        # neither, the session's stored preference survives reloads. A chat
+        # with no recorded choice at all is a new chat, so it starts with the
+        # account default persona (#3623) — resolved once and persisted
+        # below, so changing the default later cannot flip this
+        # conversation's voice, and a default deleted since it was saved
+        # falls back to Default instead of persisting a dangling name.
+        # Authoring a persona (create mode) and partner conversations are
+        # not chats with one, so they never inherit the default.
+        persona_default_resolved = False
+        if "persona" in payload:
+            persona_pref = str(payload.get("persona") or "").strip()
+        elif "persona" in preferences:
+            persona_pref = str(preferences.get("persona") or "").strip()
+        elif payload.get("create_target") or preferences.get("create_target"):
+            persona_pref = ""
+        elif is_partner_user_id(get_current_user().id):
+            persona_pref = ""
+        else:
+            from deeptutor.services.settings.interface_settings import (
+                get_default_persona,
+            )
+
+            candidate = get_default_persona()
+            if candidate:
+                from deeptutor.services.persona import visible_persona_exists
+
+                persona_pref = candidate if visible_persona_exists(candidate) else ""
+            else:
+                persona_pref = ""
+            persona_default_resolved = True
         payload = {**payload, "persona": persona_pref}
         # Which skills and MCP servers this conversation narrowed itself to,
         # resolved the same way as persona and the KB scope: an explicit key in
@@ -863,7 +750,8 @@ class TurnRequestPreparer:
         raw_llm_selection = payload.get("llm_selection")
         if raw_llm_selection is None:
             raw_llm_selection = preferences.get("llm_selection")
-        llm_selection = resolve_turn_model_selection(raw_llm_selection)
+        # Validating a selected model can wait on the catalog's settings lock.
+        llm_selection = await asyncio.to_thread(resolve_turn_model_selection, raw_llm_selection)
         # If the caller didn't pin a per-turn tool list (e.g. non-web
         # channels or the new web UI which sources tools from
         # /settings/tools), back-fill from the user's saved toggleable-tool
@@ -890,17 +778,6 @@ class TurnRequestPreparer:
             payload = {
                 **payload,
                 "tools": [t for t in (payload.get("tools") or []) if t in allowed_tools],
-            }
-        if capability_route is not None and capability_route.outcome == "confirm":
-            # Keep the unstripped chat tools and config so a later Chat-only
-            # confirmation can restore them. Direct routes still validate an
-            # empty capability config above.
-            payload["research_confirmation"] = {
-                "status": "waiting_input",
-                "chat_snapshot": {
-                    "tools": list(payload.get("tools") or []),
-                    "config": dict(raw_config),
-                },
             }
         if capability_route is not None and capability_route.auto_routed:
             from deeptutor.runtime.registry.capability_registry import (
@@ -947,9 +824,6 @@ class TurnRequestPreparer:
         if payload.get("capability_once"):
             # One turn in another mode; the conversation keeps its own.
             preference_update.pop("capability")
-        if isinstance(payload.get("auto_route"), bool):
-            # Persist Auto only when the learner explicitly set it on this turn.
-            preference_update["auto_route"] = payload["auto_route"]
         if "reply_language_override" in payload:
             preference_update["reply_language_override"] = reply_language_override
         if content_workspace_enabled and "workspace_id" not in preferences:
@@ -959,6 +833,12 @@ class TurnRequestPreparer:
         # non-empty legacy capability is persisted as part of migration.
         if workspace_mode_explicit or workspace_mode:
             preference_update["workspace_mode"] = workspace_mode
+
+        if preferences.get("former_mastery_path_id") and not mastery_path_id:
+            preference_update.update(
+                former_mastery_path_id=preferences["former_mastery_path_id"],
+                mastery_session_mode="",
+            )
 
         if payload.get("note_document_id"):
             preference_update["note_document_id"] = payload["note_document_id"]
@@ -1057,8 +937,9 @@ class TurnRequestPreparer:
                 )
         if llm_selection:
             preference_update["llm_selection"] = llm_selection
-        if persona_explicit:
-            # Persist explicit set AND explicit clear ("" = back to Default).
+        if persona_explicit or persona_default_resolved:
+            # Persist explicit set AND explicit clear ("" = back to Default),
+            # and freeze a default-resolved new chat's persona the same way.
             preference_update["persona"] = persona_pref
         if "create_target" in payload:
             # Same explicit-set-and-explicit-clear shape as persona: the web
@@ -1582,6 +1463,8 @@ class TurnRequestPreparer:
 
         if replay_snapshot:
             payload["preserve_session_preferences"] = True
+            if snapshot.get("selectBranchOnSuccess") is True:
+                payload["select_branch_on_success"] = True
             # The ordinary Regenerate path intentionally uses current session
             # preferences for many fields. Resend instead repeats the failed
             # message's saved request. Keys absent from an older snapshot keep
@@ -1622,7 +1505,7 @@ class TurnRequestPreparer:
         # Keep the original order even when several documents have the same name.
         # PDFs have their own storage-backed parser; inline inputs use _replay_attachment.
         texts = {
-            i: text
+            i: (text, att.get("extraction_limits"))
             for i, att in enumerate(saved_attachments)
             if att.get("type") == "file"
             and not att.get("base64")

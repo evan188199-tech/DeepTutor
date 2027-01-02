@@ -11,7 +11,21 @@ import {
 } from 'react'
 import dynamic from 'next/dynamic'
 import type { FavoriteSnapshot } from '@/lib/favorite-content'
+import {
+  CODE_BLOCK_SETTINGS_EVENT,
+  normalizeCodeBlockTheme,
+  readStoredCodeBlockShowLineNumbers,
+  readStoredCodeBlockTheme,
+  readStoredCodeBlockWrapLongLines,
+} from '@/context/app-shell-storage'
 import NoteFavoriteBlock from './NoteFavoriteBlock'
+import { noteCodeBlock } from './noteCodeBlock'
+import {
+  notePrismHighlight,
+  setNotePrismLineNumbers,
+  setNotePrismStylesheet,
+} from './notePrismHighlight'
+import type { PrismStylesheet } from './notePrismTokens'
 import {
   createExtension,
   BlockNoteSchema,
@@ -84,6 +98,7 @@ import {
 } from 'lucide-react'
 import Tooltip from '@/shared/ui/Tooltip'
 import { isMacPlatform, shortcutKeys } from '@/lib/shortcuts'
+import { normalizeNoteHref } from '@/lib/note-href'
 import { subscribeToThemeChanges } from '@/lib/theme'
 import { parseNoteMarkdown } from '../model/markdown'
 import { opensInsertMenu } from '../model/insert-trigger'
@@ -122,6 +137,20 @@ import {
   taskView,
   noteDate,
 } from './NoteRichBlocks'
+
+type NoteCodeBlockSettings = {
+  theme: string
+  lineNumbers: boolean
+  wrap: boolean
+}
+
+function readNoteCodeBlockSettings(): NoteCodeBlockSettings {
+  return {
+    theme: readStoredCodeBlockTheme(),
+    lineNumbers: readStoredCodeBlockShowLineNumbers(),
+    wrap: readStoredCodeBlockWrapLongLines(),
+  }
+}
 
 const Markdown = dynamic(() => import('@/components/common/MarkdownRenderer'), { ssr: false })
 const LearningContent = dynamic(() => import('./NoteLearningContent'), { ssr: false })
@@ -322,6 +351,7 @@ const schema = BlockNoteSchema.create({
     webCard: webCard(),
     htmlEmbed: htmlEmbed(),
     taskView: taskView(),
+    codeBlock: noteCodeBlock,
   },
   inlineContentSpecs: { ...defaultInlineContentSpecs, pageLink, inlineMath, noteDate },
 })
@@ -810,6 +840,52 @@ export default function NoteEditor({
     () => (document.documentElement.classList.contains('dark') ? 'dark' : 'light'),
     () => 'light'
   )
+  // The appearance settings live in the app shell; read them from storage and
+  // follow the change event (including partial event.detail payloads) so notes
+  // code blocks track the chat renderer.
+  const [codeBlockSettings, setCodeBlockSettings] = useState(readNoteCodeBlockSettings)
+  useEffect(() => {
+    const syncStorage = () => setCodeBlockSettings(readNoteCodeBlockSettings())
+    const syncEvent = (event: Event) => {
+      const detail = (
+        event as CustomEvent<{
+          codeBlockTheme?: string
+          codeBlockShowLineNumbers?: boolean
+          codeBlockWrapLongLines?: boolean
+        }>
+      ).detail
+      if (!detail) {
+        setCodeBlockSettings(readNoteCodeBlockSettings())
+        return
+      }
+      setCodeBlockSettings(prev => ({
+        theme:
+          detail.codeBlockTheme !== undefined
+            ? normalizeCodeBlockTheme(detail.codeBlockTheme)
+            : prev.theme,
+        lineNumbers:
+          detail.codeBlockShowLineNumbers !== undefined
+            ? Boolean(detail.codeBlockShowLineNumbers)
+            : prev.lineNumbers,
+        wrap:
+          detail.codeBlockWrapLongLines !== undefined
+            ? Boolean(detail.codeBlockWrapLongLines)
+            : prev.wrap,
+      }))
+    }
+    window.addEventListener(CODE_BLOCK_SETTINGS_EVENT, syncEvent)
+    window.addEventListener('storage', syncStorage)
+    return () => {
+      window.removeEventListener(CODE_BLOCK_SETTINGS_EVENT, syncEvent)
+      window.removeEventListener('storage', syncStorage)
+    }
+  }, [])
+  // `::before` line numbers only map 1:1 to visual lines when lines do not
+  // soft-wrap, so omit the gutter under soft wrap to prevent drifted numbers.
+  const showCodeLineNumbers = codeBlockSettings.lineNumbers && !codeBlockSettings.wrap
+  useEffect(() => {
+    setNotePrismLineNumbers(showCodeLineNumbers)
+  }, [showCodeLineNumbers])
   const ready = useRef(false)
   const container = useRef<HTMLDivElement>(null)
   const [containerEl, setContainerEl] = useState<HTMLDivElement | null>(null)
@@ -817,6 +893,26 @@ export default function NoteEditor({
     container.current = el
     setContainerEl(el)
   }, [])
+  // Paint code blocks from the appearance theme, exactly like the chat
+  // renderer does: the stylesheet drives token colours, while the card surface
+  // and base text colour come from the appearance theme catalog in notes.css
+  // (`--dt-note-code-background` / `--dt-note-code-foreground`, published on
+  // :root by AppShellProvider).
+  useEffect(() => {
+    let cancelled = false
+    // Keep this import dynamic: `code-block-themes` carries all ~40 Prism
+    // themes inline. Importing it statically from the notes route makes webpack
+    // hoist it into the shared app-shell chunk, where it costs every route
+    // ~7.5KB (only this route ever needs it).
+    void import('@/components/common/code-block-themes').then(({ getCodeBlockTheme }) => {
+      if (cancelled) return
+      const stylesheet = getCodeBlockTheme(codeBlockSettings.theme) as unknown as PrismStylesheet
+      setNotePrismStylesheet(stylesheet)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [codeBlockSettings.theme])
   // BlockNote hides the block handles whenever the page scrolls and shows
   // them again only on the next mouse move; once the scroll settles, show
   // them for the block under a pointer that has not moved.
@@ -862,7 +958,7 @@ export default function NoteEditor({
     {
       schema,
       tables: { headers: true },
-      extensions: [noteInputRules, noteTableKeys()],
+      extensions: [noteInputRules, noteTableKeys(), notePrismHighlight],
       pasteHandler: ({ event, editor, defaultPasteHandler }) => {
         const selection = readChatMathClipboard(event.clipboardData)
         if (!selection) return defaultPasteHandler()
@@ -870,6 +966,10 @@ export default function NoteEditor({
           $from.depth === 3 && $from.parent.type.name === 'paragraph' && $from.sameParent($to)
         )
         if (!intoTopLevelParagraph) return defaultPasteHandler()
+        const inline = (parts: Extract<(typeof selection)[number], { kind: 'paragraph' }>['parts']) =>
+          parts.map(part => part.kind === 'inlineMath'
+            ? { type: 'inlineMath' as const, props: { formula: part.value } }
+            : { type: 'text' as const, text: part.value, styles: part.kind === 'code' ? { code: true } : {} })
         const blocks = selection.map((block): NonNullable<Parameters<typeof editor.blocksToFullHTML>[0]>[number] => {
           switch (block.kind) {
             case 'displayMath':
@@ -877,11 +977,21 @@ export default function NoteEditor({
             case 'codeBlock':
               return { type: 'codeBlock', props: { language: block.language }, content: block.value }
             case 'paragraph':
+              return { type: 'paragraph', content: inline(block.parts) }
+            case 'table':
               return {
-                type: 'paragraph',
-                content: block.parts.map(part => part.kind === 'inlineMath'
-                  ? { type: 'inlineMath', props: { formula: part.value } }
-                  : { type: 'text', text: part.value, styles: part.kind === 'code' ? { code: true } : {} }),
+                type: 'table',
+                content: {
+                  type: 'tableContent',
+                  headerRows: 1,
+                  rows: block.rows.map(row => ({
+                    cells: block.alignments ? row.map((parts, column) => ({
+                      type: 'tableCell' as const,
+                      props: { textAlignment: block.alignments?.[column] ?? 'left' },
+                      content: inline(parts),
+                    })) : row.map(inline),
+                  })),
+                },
               }
           }
         })
@@ -894,6 +1004,18 @@ export default function NoteEditor({
         // Keep the literal whitespace in our serialized slice when ProseMirror parses it.
         editor.pasteHTML(`<div style="white-space: pre-wrap">${html}</div>`, true)
         return true
+      },
+      // Older notes may link a page by its bare id; open the co-writer page.
+      links: {
+        onClick: (event: MouseEvent) => {
+          const anchor = (event.target as Element | null)?.closest?.(
+            'a[data-inline-content-type="link"]'
+          ) as HTMLAnchorElement | null
+          const raw = anchor?.getAttribute('href')
+          if (!raw) return false
+          window.open(normalizeNoteHref(raw), anchor?.target || '_blank')
+          return true
+        },
       },
       dictionary: (() => {
         const base = i18n.language.startsWith('zh') ? zh : en
@@ -1545,8 +1667,15 @@ export default function NoteEditor({
   return (
     <div
       ref={attachContainer}
-      className="dt-note-editor"
-      style={{ '--dt-note-table-hint': tableHint } as CSSProperties}
+      className={showCodeLineNumbers ? 'dt-note-editor dt-code-numbers' : 'dt-note-editor'}
+      style={
+        {
+          '--dt-note-table-hint': tableHint,
+          '--dt-note-code-white-space': codeBlockSettings.wrap ? 'pre-wrap' : 'pre',
+          '--dt-note-code-overflow-x': codeBlockSettings.wrap ? 'hidden' : 'auto',
+          '--dt-note-code-overflow-wrap': codeBlockSettings.wrap ? 'break-word' : 'normal',
+        } as CSSProperties
+      }
       onPointerDownCapture={e => {
         // Cards (learning blocks, embeds) take no text cursor, so a click on
         // one is the only sign the learner is looking at it.

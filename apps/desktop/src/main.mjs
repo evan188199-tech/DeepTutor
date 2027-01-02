@@ -1,15 +1,16 @@
 import { app, BrowserWindow, WebContentsView, Menu, Tray, ipcMain, shell, dialog, session, nativeImage, nativeTheme, screen } from 'electron';
 import { fork } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { watch } from 'node:fs';
+import { existsSync, watch } from 'node:fs';
 import { mkdir, readFile, writeFile, rename, cp, appendFile } from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-import { installBundle, bundleConfig, startupRuntime } from './bundles.mjs';
+import { fileURLToPath } from 'node:url';
+import { installBundle, bundleConfig, startupRuntime, verifiedInstalledManifest } from './bundles.mjs';
+import { connectionChoice, remotePartition, confineRemote } from './connection.mjs';
 import { externalURL } from './config.mjs';
 import { mountFileMenu } from './file-menu.mjs';
 import { resolveLanguage, translate } from './i18n.mjs';
-import { WINDOWS, LINUX, agentMarker, edition, targetId } from './platform.mjs';
+import { WINDOWS, LINUX, agentMarker, edition, frameFileURL, targetId } from './platform.mjs';
 import { createContentZoom } from './content-zoom.mjs';
 import { minWindowSize, restoreWindowBounds } from './window-bounds.mjs';
 import { createWindowTray } from './window-tray.mjs';
@@ -20,13 +21,15 @@ if (WINDOWS) app.setAppUserModelId('org.deeptutor.open-desktop');
 const EDITION = edition();
 const desktopFileKey = WINDOWS ? randomBytes(32).toString('hex') : '';
 const sourceDirectory = path.dirname(fileURLToPath(import.meta.url));
-const shellURL = pathToFileURL(path.join(sourceDirectory, 'index.html')).href;
+const shellURL = frameFileURL(path.join(sourceDirectory, 'index.html'));
 // Runtimes are large and machine-specific, so Windows keeps them out of the roaming profile.
 const userRoot = process.env.OPEN_DEEPTUTOR_TEST_HOME
   || path.join(WINDOWS ? process.env.LOCALAPPDATA ?? app.getPath('appData') : app.getPath('appData'), 'Open DeepTutor');
 app.setPath('userData', userRoot);
 const runtimeHome = path.join(userRoot, 'workspace');
 const logPath = path.join(userRoot, 'logs/runtime.log');
+const connectionFile = path.join(userRoot, 'connection.json');
+let connection;
 const activeFile = path.join(userRoot, 'active.json');
 const windowStateFile = path.join(userRoot, 'window-state.json');
 const zoomFile = path.join(userRoot, 'content-zoom.json');
@@ -193,9 +196,11 @@ function snapshot() {
   const failed = state.phase === 'error';
   return {
     phase: state.phase, step: state.step, contentVisible, theme: ui.theme, palette: ui.palette, chromeBg: currentChromeBackground(), language: ui.language,
-    title: failed ? t('errorTitle') : state.phase === 'stopped' ? t('stoppedTitle') : '',
-    message: failed ? t('errorBody') : state.step ? t(state.step) : '',
-    detail: failed ? state.message ?? '' : '',
+    remote: Boolean(state.remote), server: connection?.url,
+    localLabel: t('local'), serverLabel: t('server'), connectLabel: t('connect'), chooseLabel: t('choose'),
+    title: failed && state.remote ? t('remoteError') : failed ? t('errorTitle') : state.phase === 'stopped' ? t('stoppedTitle') : '',
+    message: state.remote ? (connection?.url ?? '') : failed ? t('errorBody') : state.step ? t(state.step) : '',
+    detail: failed || state.phase === 'choose' ? state.message ?? '' : '',
     tagline: t('tagline'), slowHint: t('slowHint'), retry: t('retry'), logs: t('logs'),
     minimizeToTray: WINDOWS ? t('minimizeToTray') : undefined,
     edition: `${EDITION.full} v${coreVersion()}`,
@@ -353,7 +358,7 @@ function updateInterface(next) {
   buildMenu();
   applyThemeChrome();
   publish();
-  if (WINDOWS && webViewReady() && (languageChanged || themePrefChanged)) {
+  if (WINDOWS && !state.remote && webViewReady() && (languageChanged || themePrefChanged)) {
     void syncViewInterfaceStorage(view.webContents, {
       forceLanguage: languageChanged && next.hasSavedLanguage,
       forceTheme: themePrefChanged && next.hasSavedTheme,
@@ -447,7 +452,7 @@ function webViewReady() {
 
 /** Refresh checked preferences from page storage before showing the menu. */
 async function syncPreferencesFromView() {
-  if (!webViewReady()) return;
+  if (!webViewReady() || state.remote) return;
   try {
     const live = await view.webContents.executeJavaScript(`(() => {
       try {
@@ -682,46 +687,60 @@ async function openContent(ready, installed) {
   const origin = new URL(ready.url).origin;
   const nextView = new WebContentsView({ webPreferences: {
     contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true,
-    partition: 'persist:deeptutor',
+    partition: ready.remote ? remotePartition(origin) : 'persist:deeptutor',
   } });
   view = nextView;
   nextView.setBackgroundColor(currentChromeBackground());
   nextView.setVisible(false);
   const content = nextView.webContents;
-  if (WINDOWS) {
-    contentZoom.attach(content);
-    content.on('did-finish-load', () => scheduleChromeColorSync(120));
-    content.on('did-navigate-in-page', () => scheduleChromeColorSync(120));
-    const { pythonPath } = bundleConfig(installed.destination, runtimeHome, installed.manifest.runtimeId);
-    mountFileMenu(window, content, origin, desktopFileKey, t, pythonPath);
-  }
-  content.setWindowOpenHandler(({ url: target }) => {
-    if (target.startsWith(origin + '/') || target.startsWith(`blob:${origin}/`)) {
-      return { action: 'allow', overrideBrowserWindowOptions: {
-        webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true },
-      } };
+  if (WINDOWS) contentZoom.attach(content);
+  if (ready.remote) {
+    confineRemote(content, origin, () => view === nextView && !quitting,
+      () => status({ phase: 'error', step: null, message: '' }),
+      async () => (await dialog.showMessageBox(window, {
+        type: 'question', message: t('mediaPrompt'), detail: origin,
+        buttons: [t('deny'), t('allow')], defaultId: 0, cancelId: 0,
+      })).response === 1);
+  } else {
+    if (WINDOWS) {
+      content.on('did-finish-load', () => scheduleChromeColorSync(120));
+      content.on('did-navigate-in-page', () => scheduleChromeColorSync(120));
+      const { pythonPath } = bundleConfig(installed.destination, runtimeHome, installed.manifest.runtimeId);
+      mountFileMenu(window, content, origin, desktopFileKey, t, pythonPath, runtimeHome);
     }
-    if (externalURL(target)) void shell.openExternal(target);
-    return { action: 'deny' };
-  });
-  const restrict = (event, target) => {
-    if (new URL(target).origin !== origin) {
-      event.preventDefault();
+    content.setWindowOpenHandler(({ url: target }) => {
+      if (target.startsWith(origin + '/') || target.startsWith(`blob:${origin}/`)) {
+        return { action: 'allow', overrideBrowserWindowOptions: {
+          // Same partition as the main view so a popup keeps the session cookies
+          // and stays inside the permission handler's origin check.
+          webPreferences: {
+            contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true,
+            partition: 'persist:deeptutor',
+          },
+        } };
+      }
       if (externalURL(target)) void shell.openExternal(target);
-    }
-  };
-  content.on('will-navigate', restrict);
-  content.on('will-redirect', restrict);
-  content.on('will-attach-webview', event => event.preventDefault());
-  content.on('render-process-gone', () => status({ phase: 'error', step: null, message: t('pageGone') }));
+      return { action: 'deny' };
+    });
+    const restrict = (event, target) => {
+      if (new URL(target).origin !== origin) {
+        event.preventDefault();
+        if (externalURL(target)) void shell.openExternal(target);
+      }
+    };
+    content.on('will-navigate', restrict);
+    content.on('will-redirect', restrict);
+    content.on('will-attach-webview', event => event.preventDefault());
+    content.on('render-process-gone', () => status({ phase: 'error', step: null, message: t('pageGone') }));
+  }
   // Mount and size while hidden so Next.js hydrates at the real viewport width without flashing white.
   window.contentView.addChildView(nextView);
   layout();
   // Load the canonical chat route directly; the Next.js root redirects to it.
   // The splash waits for this load, so a load that never settles must still end in Retry.
-  await withinTime(content.loadURL(new URL('/chat', ready.url).href), CONTENT_LOAD_TIMEOUT_MS,
+  await withinTime(content.loadURL(ready.remote ? origin : new URL('/chat', ready.url).href), CONTENT_LOAD_TIMEOUT_MS,
     `The learning space did not finish loading within ${CONTENT_LOAD_TIMEOUT_MS / 1000} seconds.`);
-  if (WINDOWS && !content.isDestroyed()) {
+  if (WINDOWS && !ready.remote && !content.isDestroyed()) {
     void content.setVisualZoomLevelLimits(1, 1).catch(() => {});
     await syncViewInterfaceStorage(content, {
       forceLanguage: ui.hasSavedLanguage,
@@ -736,7 +755,7 @@ async function openContent(ready, installed) {
     content.focus();
     if (WINDOWS) {
       buildMenu();
-      scheduleChromeColorSync(120);
+      if (!ready.remote) scheduleChromeColorSync(120);
     }
     return true;
   }
@@ -834,7 +853,14 @@ async function startupManifest() {
   if (replaceUntrusted) return { manifestFile: seed, replaceUntrusted: true };
   if (seedError) console.error(seedError);
   const installed = path.join(userRoot, 'runtimes', current.runtimeId, 'installed.json');
-  return upgrade ? { manifestFile: seed, previous: current, installed } : { manifestFile: installed };
+  const verified = await verifiedInstalledManifest(installed, publicKey);
+  if (!verified || verified.signature !== current.signature) {
+    // A fallback seed may be older than the manually installed runtime.
+    // Preserve the workspace before it opens the data, just like an upgrade.
+    return { manifestFile: seed, replaceUntrusted: true };
+  }
+  if (upgrade) return { manifestFile: seed, previous: current, installed };
+  return { manifestFile: installed };
 }
 
 async function boot() {
@@ -923,6 +949,64 @@ async function installUpdate() {
     await dialog.showMessageBox(window, { type: 'error', message: t('updateFailed'), detail: error.message, buttons: [t('reopen')] });
     busy = false;
     await boot();
+  } finally { busy = false; }
+}
+
+async function chooseConnection(message = '') {
+  if (busy || quitting) return;
+  if (contentVisible) {
+    const choice = await dialog.showMessageBox(window, {
+      message: t('switchConfirm'), buttons: [t('cancel'), t('choose')], defaultId: 0, cancelId: 0,
+    });
+    if (choice.response !== 1 || busy || quitting) return;
+  }
+  status({ phase: 'choose', step: null, message, url: null, backendURL: null });
+  buildMenu();
+}
+
+async function restoreConnection() {
+  try {
+    const saved = await readJSON(connectionFile);
+    if (saved) connection = connectionChoice(saved);
+    else if (existsSync(activeFile) || existsSync(interfaceFile)) connection = { mode: 'local' };
+  } catch { return chooseConnection(t('invalidServer')); }
+  if (!connection) return chooseConnection();
+  await startConnection();
+}
+
+async function connect(value) {
+  if (state.phase !== 'choose' || busy || quitting) return;
+  let next;
+  try { next = connectionChoice(value); }
+  catch { return chooseConnection(t('invalidServer')); }
+  busy = true;
+  try {
+    await writeJSON(connectionFile, next);
+    connection = next;
+  } catch {
+    status({ phase: 'choose', message: t('saveError') });
+    return;
+  } finally { busy = false; }
+  await startConnection();
+}
+
+async function startConnection() {
+  if (busy || quitting) return;
+  const remote = connection?.mode === 'remote';
+  status({ phase: 'starting', remote, url: null, backendURL: null, message: '', step: 'starting' });
+  buildMenu();
+  if (!remote) { watchInterface(); return boot(); }
+  busy = true;
+  try {
+    interfaceWatcher?.close();
+    interfaceWatcher = undefined;
+    clearTimeout(interfaceTimer);
+    await stopWorker();
+    active = undefined;
+    if (quitting) return;
+    await openContent({ phase: 'ready', step: 'attached', remote, url: connection.url, owned: false });
+  } catch {
+    if (!quitting) status({ phase: 'error', step: null, message: '' });
   } finally { busy = false; }
 }
 
@@ -1046,7 +1130,10 @@ function buildMenu() {
     { role: 'togglefullscreen', label: t('fullscreen') },
   ];
 
-  const coreSubmenu = [
+  const switchItem = { label: t('choose'), click: () => void chooseConnection() };
+  if (state.remote) preferencesSubmenu.splice(0, preferencesSubmenu.length, settingsItem);
+  const coreSubmenu = state.remote || state.phase === 'choose' ? [switchItem] : [
+    switchItem, { type: 'separator' },
     { label: t('restartCore'), click: async () => {
       const choice = await dialog.showMessageBox(window, { message: t('restartConfirm'), buttons: [t('cancel'), t('restart')], defaultId: 0, cancelId: 0 });
       if (choice.response === 1) void boot();
@@ -1157,9 +1244,20 @@ else {
   const coreSession = session.fromPartition('persist:deeptutor');
   // The web UI reads this marker to name the client, e.g. "Open DeepTutor for MacOS with Apple Silicon".
   coreSession.setUserAgent(`${coreSession.getUserAgent()} ${agentMarker(app.getVersion())}`);
-  coreSession.setPermissionCheckHandler((_contents, permission) => permission === 'clipboard-sanitized-write');
+  // Clipboard writes belong to the app's own page. A popup or any other page in
+  // the same session must not inherit the permission.
+  coreSession.setPermissionCheckHandler((contents, permission) => (
+    permission === 'clipboard-sanitized-write'
+    && Boolean(state.url)
+    && contents === view?.webContents
+    && contents?.getURL().startsWith(`${state.url}/`)
+  ));
   coreSession.setPermissionRequestHandler(async (contents, permission, callback, details) => {
-    if (permission === 'clipboard-sanitized-write') return callback(true);
+    if (permission === 'clipboard-sanitized-write') {
+      return callback(Boolean(state.url && contents === view?.webContents &&
+        contents?.getURL().startsWith(state.url + '/') &&
+        (!details.requestingUrl || details.requestingUrl.startsWith(state.url + '/'))));
+    }
     if (permission !== 'media' || contents !== view?.webContents || details.requestingUrl && !details.requestingUrl.startsWith(state.url + '/')) return callback(false);
     const result = await dialog.showMessageBox(window, { type: 'question', message: t('mediaPrompt'), buttons: [t('deny'), t('allow')], defaultId: 0, cancelId: 0 });
     callback(result.response === 1);
@@ -1261,7 +1359,9 @@ else {
   });
   for (const [channel, handler] of Object.entries({
     status: () => snapshot(),
-    restart: () => { void boot(); },
+    restart: () => void startConnection(),
+    choose: () => void chooseConnection(),
+    connect: choice => connect(choice),
     minimizeToTray: () => {
       if (WINDOWS && !quitting && !window.isDestroyed()) windowTray.minimize(t);
     },
@@ -1287,7 +1387,7 @@ else {
     });
   }
   await window.loadURL(shellURL);
-  void boot();
+  await restoreConnection();
   }).catch(async error => {
     await logStartupFailure(error);
     dialog.showErrorBox('Open DeepTutor', error.message);

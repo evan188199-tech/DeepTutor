@@ -63,6 +63,7 @@ from deeptutor.services.cli_apps.state import (
     now_stamp,
     record_install,
 )
+from deeptutor.utils.process import no_window_kwargs
 
 logger = logging.getLogger(__name__)
 
@@ -336,6 +337,8 @@ def _clean_env() -> dict[str, str]:
             env[key] = os.environ[key]
     env["PIP_DISABLE_PIP_VERSION_CHECK"] = "1"
     env["PYTHONDONTWRITEBYTECODE"] = "1"
+    # pip writes in the ANSI code page otherwise; its output is read as UTF-8.
+    env["PYTHONUTF8"] = "1"
     return env
 
 
@@ -347,8 +350,11 @@ def _run(argv: list[str], *, env: dict[str, str]) -> tuple[int, str]:
             env=env,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=INSTALL_TIMEOUT_S,
             check=False,
+            **no_window_kwargs(),
         )
     except FileNotFoundError:
         return 127, f"{argv[0]}: not found in this image"

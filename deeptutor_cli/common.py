@@ -149,15 +149,10 @@ async def run_turn_and_render(
         status = await stream_turn_as_json(app=app, turn_id=turn["id"])
         return session, {**turn, "status": status or "failed"}
 
-    executed_out: list[str] = []
-    summary, status = await render_turn_stream(
-        app=app, turn_id=turn["id"], executed_out=executed_out
-    )
-    executed = (
-        executed_out[-1] if executed_out else str(turn.get("capability") or request.capability)
-    )
+    summary, status = await render_turn_stream(app=app, turn_id=turn["id"])
     console.print(
-        f"[dim]session={session['id']} turn={turn['id']} capability={executed}{summary}[/]",
+        f"[dim]session={session['id']} turn={turn['id']} "
+        f"capability={request.capability}{summary}[/]",
         highlight=False,
     )
     return session, {**turn, "status": status or "failed"}
@@ -235,16 +230,10 @@ async def stream_turn_as_json(*, app: DeepTutorApp, turn_id: str) -> str | None:
     return status
 
 
-async def render_turn_stream(
-    *,
-    app: DeepTutorApp,
-    turn_id: str,
-    executed_out: list[str] | None = None,
-) -> tuple[str, str | None]:
+async def render_turn_stream(*, app: DeepTutorApp, turn_id: str) -> tuple[str, str | None]:
     """Render a turn's event stream; returns a ``key=value`` summary suffix
     (rounds / tools / tokens / cost) for the caller's session line, and the
-    turn's final status. When ``executed_out`` is provided, appends the
-    auto-routed capability name if Auto switched modes.
+    turn's final status.
 
     Ctrl-C while the turn is streaming cancels the turn server-side and
     returns control to the caller (the REPL keeps running) instead of
@@ -265,17 +254,11 @@ async def render_turn_stream(
 
     sigint = _SigintInterceptor(_on_sigint)
     renderer = TurnStreamRenderer(app=app, turn_id=turn_id, sigint=sigint)
-    executed_capability: str | None = None
     sigint.resume()
     status = None
     try:
         async for item in app.stream_turn(turn_id):
             status = _final_status(item) or status
-            route = (item.get("metadata") or {}).get("capability_route")
-            if isinstance(route, dict) and route.get("auto_routed") and route.get("capability"):
-                executed_capability = str(route["capability"])
-                if executed_out is not None:
-                    executed_out.append(executed_capability)
             await renderer.handle(item)
     except TurnInterrupted:
         await _cancel_interrupted_turn(app=app, turn_id=turn_id, renderer=renderer)
@@ -788,10 +771,10 @@ def _render_tool_call(item: dict[str, Any]) -> None:
     overhead = len(f"  ● {tool_name}()")
     budget = max(20, (console.width or 100) - overhead)
     summary = _summarize_call_args(args, max_len=budget)
+    header = Text.assemble("  ", ("●", "yellow"), " ", tool_name)
     if summary:
-        console.print(f"  [yellow]●[/] {tool_name}([dim]{escape(summary)}[/])", highlight=False)
-    else:
-        console.print(f"  [yellow]●[/] {tool_name}", highlight=False)
+        header.append("(").append(summary, style="dim").append(")")
+    console.print(header)
 
 
 def _render_tool_result(item: dict[str, Any]) -> None:
@@ -803,26 +786,24 @@ def _render_tool_result(item: dict[str, Any]) -> None:
     label = str(metadata.get("tool") or "tool")
     entry = tool_results.remember(label, body)
     head, hidden = tool_results.truncate(body)
+    marker = Text.assemble("  ", ("└", "green"), (f" #{entry.index} {label}", "dim"))
 
     # Empty result still gets a marker so the user can see the call closed.
     if not head.strip() and not hidden:
-        console.print(
-            f"  [green]└[/] [dim]#{entry.index} {label} → (empty result)[/]", highlight=False
-        )
+        console.print(marker.append(" → (empty result)", style="dim"))
         return
 
     if head:
         for line in head.split("\n"):
-            console.print(f"  [green]│[/] {escape(line)}", highlight=False)
+            console.print(Text.assemble("  ", ("│", "green"), " ", line))
     if hidden:
-        console.print(
-            f"  [green]└[/] [dim]#{entry.index} {label} — +{hidden} more line"
-            f"{'s' if hidden != 1 else ''}; "
-            f"run [bold]/show {entry.index}[/] (or [bold]/show last[/]) to expand[/]",
-            highlight=False,
+        marker.append(
+            Text.from_markup(
+                f"[dim] — +{hidden} more line{'s' if hidden != 1 else ''}; "
+                f"run [bold]/show {entry.index}[/] (or [bold]/show last[/]) to expand[/]"
+            )
         )
-    else:
-        console.print(f"  [green]└[/] [dim]#{entry.index} {label}[/]", highlight=False)
+    console.print(marker)
 
 
 def _summarize_call_args(args: Any, max_len: int = 120) -> str:
@@ -866,8 +847,8 @@ def render_tool_result_entry(entry: ToolResultEntry) -> None:
 
     console.print(
         Panel(
-            escape(entry.body) if entry.body else "[dim](empty result)[/]",
-            title=f"#{entry.index} {entry.label}",
+            Text(entry.body) if entry.body else Text("(empty result)", style="dim"),
+            title=Text(f"#{entry.index} {entry.label}"),
             border_style="green",
         ),
         highlight=False,
@@ -886,8 +867,6 @@ def build_turn_request(
     config_json: str | None,
     notebook_refs: list[str],
     history_refs: list[str],
-    auto_route: bool | None = None,
-    allow_auto_route_confirm: bool = False,
 ) -> TurnRequest:
     config = parse_json_object(config_json)
     config.update(parse_config_items(config_items))
@@ -901,9 +880,6 @@ def build_turn_request(
         config=config,
         notebook_references=parse_notebook_references(notebook_refs),
         history_references=[item.strip() for item in history_refs if item.strip()],
-        auto_route=auto_route,
-        allow_auto_route_confirm=allow_auto_route_confirm,
-        entry_kind="cli",
     )
 
 

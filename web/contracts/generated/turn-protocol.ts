@@ -17,7 +17,6 @@ export type ClientCommand =
   | UserInputCommand
   | CheckActiveTurnCommand
   | PingCommand;
-export type AllowAutoRouteConfirm = boolean;
 export type AnswerBy = string | null;
 export type Base64 = string | null;
 export type Filename = string | null;
@@ -27,7 +26,6 @@ export type Type = string;
 export type Url = string | null;
 export type Attachments = OutgoingAttachment[];
 export type AutoRoute = boolean | null;
-export type BackgroundTask = boolean;
 export type BookId = string;
 export type PageIds = string[];
 export type BookReferences = BookReference[];
@@ -37,7 +35,6 @@ export type ClientSubmissionId = string | null;
 export type ConsultPartnerId = string | null;
 export type Content = string;
 export type CreateTarget = string | null;
-export type EntryKind = string | null;
 export type FollowupQuestionContext = {
   [k: string]: unknown;
 } | null;
@@ -83,6 +80,9 @@ export type MaterialId = string;
 export type Revision = number;
 export type ReadingReferences = ReadingReference[];
 export type Locator = number | null;
+export type Region = {
+  [k: string]: unknown;
+} | null;
 export type Selection = string | null;
 export type TimeSeconds = number | null;
 export type ReadingWorkspaceId = string | null;
@@ -91,6 +91,7 @@ export type RegeneratedFromMessageId = number | string | null;
 export type ReplyLanguageOverride = string | null;
 export type ResearchOutlineMessageId = number | null;
 export type ResearchRestartOf = string | null;
+export type SelectBranchOnSuccess = boolean;
 export type SelectionTutorContext = {
   [k: string]: unknown;
 } | null;
@@ -131,7 +132,6 @@ export type Answers1 = UserAnswer[] | null;
 export type Questionid = string;
 export type Text1 = string;
 export type CommandId1 = string;
-export type ExecutionHint = string | null;
 export type ProtocolVersion7 = "2.0";
 export type Text2 = string | null;
 export type TurnId4 = string;
@@ -301,11 +301,9 @@ export interface TurnProtocolDocument {
  * via the `definition` "StartTurnCommand".
  */
 export interface StartTurnCommand {
-  allow_auto_route_confirm?: AllowAutoRouteConfirm;
   answer_by?: AnswerBy;
   attachments?: Attachments;
   auto_route?: AutoRoute;
-  background_task?: BackgroundTask;
   book_references?: BookReferences;
   capability?: Capability;
   capability_once?: CapabilityOnce;
@@ -314,7 +312,6 @@ export interface StartTurnCommand {
   consult_partner_id?: ConsultPartnerId;
   content: Content;
   create_target?: CreateTarget;
-  entry_kind?: EntryKind;
   followup_question_context?: FollowupQuestionContext;
   history_references?: HistoryReferences;
   knowledge_bases?: KnowledgeBases;
@@ -348,6 +345,7 @@ export interface StartTurnCommand {
   reply_language_override?: ReplyLanguageOverride;
   research_outline_message_id?: ResearchOutlineMessageId;
   research_restart_of?: ResearchRestartOf;
+  select_branch_on_success?: SelectBranchOnSuccess;
   selection_tutor_context?: SelectionTutorContext;
   session_id?: SessionId;
   skills?: Skills;
@@ -460,6 +458,7 @@ export interface ReadingReference {
  */
 export interface ReadingViewport {
   locator?: Locator;
+  region?: Region;
   selection?: Selection;
   time_seconds?: TimeSeconds;
 }
@@ -540,7 +539,6 @@ export interface Overrides {
 export interface SubmitUserReplyCommand {
   answers?: Answers1;
   command_id: CommandId1;
-  execution_hint?: ExecutionHint;
   protocol_version: ProtocolVersion7;
   text?: Text2;
   turn_id: TurnId4;

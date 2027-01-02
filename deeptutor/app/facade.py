@@ -131,8 +131,6 @@ class DeepTutorApp:
     ) -> tuple[dict[str, Any], dict[str, Any]]:
         if isinstance(request, dict):
             request = TurnRequest(**request)
-        if request.entry_kind is None:
-            request = request.model_copy(update={"entry_kind": "sdk"})
         await self.container.start()
         resolved_capability = self.resolve_capability(request.capability)
         from deeptutor.services.workspace.context import current_workspace_id, workspace_context
@@ -196,7 +194,6 @@ class DeepTutorApp:
         text: str | None = None,
         *,
         answers: list[dict[str, Any]] | None = None,
-        execution_hint: str | None = None,
     ) -> bool:
         """Deliver the user's reply to a turn paused on ``ask_user``."""
         await self.container.start()
@@ -207,9 +204,7 @@ class DeepTutorApp:
             if turn_id in self._turn_workspaces
             else self._workspace_context()
         ):
-            return await self.turns.submit_user_reply(
-                turn_id, text=text, answers=answers, execution_hint=execution_hint
-            )
+            return await self.turns.submit_user_reply(turn_id, text=text, answers=answers)
 
     @_in_app_workspace
     async def regenerate_last_turn(

@@ -9,7 +9,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { Loader2 } from "lucide-react";
+import { Loader2, MessageCircleQuestion, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import {
   loadPdfjs,
@@ -29,6 +29,7 @@ import {
   cleanQuote,
   selectionTextWithoutLineNumbers,
   locatorOfSelection,
+  pdfPageSelectionParts,
   normaliseRects,
   type Box,
 } from "@/lib/reading-selection";
@@ -51,7 +52,8 @@ import {
   zoomedPageWidth,
   type PdfZoomPreference,
 } from "@/lib/reading-zoom";
-import { measurePageInkBox, type NormalisedBox } from "@/lib/pdf-page-geometry";
+import { boxToTuple, measurePageInkBox, type NormalisedBox } from "@/lib/pdf-page-geometry";
+import { randomUuid } from "@/lib/random-uuid";
 import { isEditableTarget } from "@/lib/shortcuts";
 import { PdfImageZoomOverlay } from "./PdfImageZoomOverlay";
 import { PdfPage } from "./PdfPage";
@@ -105,6 +107,8 @@ export interface SelectionPayload {
    */
   text?: string;
   rects: NormalisedRect[];
+  /** Present for a multi-page PDF selection; empty means its geometry is incomplete. */
+  pdfHighlights?: Array<{ annotation_id: string; locator: number; quote: string; rects: NormalisedRect[] }>;
   sourceAnchor?: string;
   selectors?: ReadingTextSelector[];
   /** Viewport coordinates of the selection, for popover placement. */
@@ -127,6 +131,15 @@ export interface PdfDocumentViewProps {
   onSelection: (payload: SelectionPayload | null) => void;
   onAnnotationClick?: (annotation: AnnotationItem) => void;
   onVisibleLocatorChange?: (locator: number) => void;
+  /**
+   * Ask about a marked page area (#2741). Present only where a reading
+   * conversation can take the question; without it there is no area mode.
+   * `prompt` sends a ready question (Explain) instead of focusing the box.
+   */
+  onAskRegion?: (
+    region: { locator: number; box: [number, number, number, number] },
+    prompt?: string,
+  ) => void;
   onScrollStart?: () => void;
   onPositionChange?: (locator: number, jumpNonce?: number) => void;
 }
@@ -149,10 +162,45 @@ export function PdfDocumentView({
   onSelection,
   onAnnotationClick,
   onVisibleLocatorChange,
+  onAskRegion,
   onScrollStart,
   onPositionChange,
 }: PdfDocumentViewProps) {
   const { t } = useTranslation();
+  // Area mode (#2741): while on, a drag on a page marks a rectangle instead of
+  // scrolling or selecting text. Off by default, and off again once the area
+  // is handed to the conversation, so ordinary reading is never affected.
+  const [regionMode, setRegionMode] = useState(false);
+  const [markedRegion, setMarkedRegion] = useState<{
+    locator: number;
+    box: NormalisedBox;
+  } | null>(null);
+  const toggleRegionMode = useCallback(() => {
+    setRegionMode((on) => !on);
+    setMarkedRegion(null);
+  }, []);
+  const askRegion = useCallback(
+    (prompt?: string) => {
+      if (!markedRegion || !onAskRegion) return;
+      onAskRegion(
+        { locator: markedRegion.locator, box: boxToTuple(markedRegion.box) },
+        prompt,
+      );
+      setMarkedRegion(null);
+      setRegionMode(false);
+    },
+    [markedRegion, onAskRegion],
+  );
+  useEffect(() => {
+    if (!regionMode && !markedRegion) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setMarkedRegion(null);
+      setRegionMode(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [regionMode, markedRegion]);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const observedScrollTop = useRef(0);
   const scrollVersion = useRef(0);
@@ -1053,31 +1101,63 @@ export function PdfDocumentView({
       return;
     }
 
-    // Attribute the selection to the page it started on, and measure against
-    // that page's box so the rects are in its own normalised space.
-    const startElement =
-      range.startContainer.nodeType === Node.ELEMENT_NODE
-        ? (range.startContainer as HTMLElement)
-        : range.startContainer.parentElement;
-    const page = startElement?.closest<HTMLElement>("[data-reader-unit]");
-    const locator = locatorOfSelection([
-      Number(page?.dataset.readerUnit ?? "0") || null,
-    ]);
-    if (!page || !locator) {
+    const pageFor = (node: Node) =>
+      (node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement)
+        ?.closest<HTMLElement>("[data-reader-unit]");
+    const startPage = pageFor(range.startContainer);
+    const endPage = pageFor(range.endContainer);
+    const clientRects = [...range.getClientRects()];
+    const last = clientRects[clientRects.length - 1];
+    if (!last) {
       onSelection(null);
       return;
     }
 
-    const clientRects = [...range.getClientRects()];
-    // Page space: a cropped page's strip is narrower than the page the marks
-    // are painted on, and `data-page-width`/`data-page-offset-x` are what turn
-    // strip pixels back into page fractions.
-    const rects = normaliseRects(clientRects, pageSpaceBox(page));
+    // Endpoints can lie in the next page's wrapper without touching text.
+    // Only split a real cross-page selection; keep the original single-page
+    // geometry path and its selection affordances otherwise.
+    if (startPage !== endPage || !startPage) {
+      const parts = pdfPageSelectionParts(range, root, pageSpaceBox);
+      if (parts.length) {
+        const first = parts[0];
+        const text = selectionTextWithoutLineNumbers(range);
+        let pdfHighlights: SelectionPayload["pdfHighlights"];
+        if (parts.length > 1) {
+          // No partial saves: a missing/unmeasurable page must not disappear
+          // while its text is still in the selection presented to the reader.
+          pdfHighlights = parts.length <= 100 && parts.every(p => p.rects.length)
+            ? parts.map(part => ({ ...part, annotation_id: randomUuid() }))
+            : [];
+        } else if (!first.rects.length) {
+          onSelection(null);
+          return;
+        }
+        onSelection({
+          locator: first.locator,
+          quote: parts.length > 1 ? quote : first.quote,
+          ...(text ? { text } : {}),
+          rects: first.rects,
+          ...(pdfHighlights ? { pdfHighlights } : {}),
+          anchor: { x: last.left + last.width / 2, y: last.top },
+        });
+        return;
+      }
+      onSelection(null);
+      return;
+    }
+
+    const locator = locatorOfSelection([
+      Number(startPage.dataset.readerUnit) || null,
+    ]);
+    if (!locator) {
+      onSelection(null);
+      return;
+    }
+    const rects = normaliseRects(clientRects, pageSpaceBox(startPage));
     if (!rects.length) {
       onSelection(null);
       return;
     }
-    const last = clientRects[clientRects.length - 1];
     const text = selectionTextWithoutLineNumbers(range);
     onSelection({
       locator,
@@ -1165,6 +1245,45 @@ export function PdfDocumentView({
                   onImageClick={(targetLocator, box) =>
                     setZoomTarget({ locator: targetLocator, box })
                   }
+                  regionSelecting={regionMode}
+                  markedRegion={
+                    markedRegion?.locator === locator ? markedRegion.box : null
+                  }
+                  onRegionSelect={
+                    onAskRegion
+                      ? (targetLocator, box) =>
+                          setMarkedRegion({ locator: targetLocator, box })
+                      : undefined
+                  }
+                  regionActions={
+                    markedRegion?.locator === locator ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => askRegion()}
+                          className="inline-flex h-7 items-center gap-1 rounded-md bg-[var(--primary)] px-2 text-[12px] font-medium text-[var(--primary-foreground)] hover:opacity-90"
+                        >
+                          <MessageCircleQuestion size={13} />
+                          {t("Ask about this area")}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => askRegion(t("Explain this area"))}
+                          className="inline-flex h-7 items-center rounded-md px-2 text-[12px] text-[var(--foreground)] hover:bg-[var(--muted)]"
+                        >
+                          {t("Explain")}
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={t("Remove marked area")}
+                          onClick={() => setMarkedRegion(null)}
+                          className="inline-flex size-7 items-center justify-center rounded-md text-[var(--muted-foreground)] hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
+                        >
+                          <X size={13} />
+                        </button>
+                      </>
+                    ) : undefined
+                  }
                   onInternalLinkClick={handleInternalLinkClick}
                 />
               ),
@@ -1189,7 +1308,10 @@ export function PdfDocumentView({
         <PdfZoomControls
           preference={zoom}
           effectivePercent={zoomPercent}
-          visible={controlsVisible}
+          // Kept up while area mode is on: the toggle is how to leave it.
+          visible={controlsVisible || regionMode}
+          regionMode={onAskRegion ? regionMode : undefined}
+          onToggleRegionMode={onAskRegion ? toggleRegionMode : undefined}
           // Asked of the same function the buttons call, so a control is
           // disabled exactly when pressing it would draw the same width.
           canZoomIn={canStepPdfZoom(

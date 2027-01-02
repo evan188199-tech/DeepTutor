@@ -1,67 +1,34 @@
-import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
+import { createBudgetDraft } from "@/features/chat/model/context-budget";
+import { CHAT_CAPABILITIES } from "@/features/capabilities/presentation";
+import ModeSuggestionBar, { suggestMode } from "@/components/chat/home/ModeSuggestionBar";
 
-import { initI18n } from "@/i18n/init";
-import ModeSuggestionBar from "@/components/chat/home/ModeSuggestionBar";
-import { shouldShowModeSuggestion } from "@/features/chat/routing/capability-route";
+vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (s: string) => s }) }));
+it("only recognizes a clear single intent", () => {
+  expect(suggestMode("请帮我深入研究蛋白质")).toBe("deep_research");
+  expect(suggestMode("Quiz me on fractions")).toBe("deep_question");
+  expect(suggestMode("Please visualize a torus")).toBe("visualize");
+  for (const input of ["Don't solve it", "Solve x and plot y", "请不要深度研究", "Explain why we solve equations", "Quiz me\nsolve x", "plot " + "x".repeat(1300)]) expect(suggestMode(input)).toBeNull();
+});
 
-initI18n("en");
-
-describe("mode suggestion bar", () => {
-  it("shows only for a suggest outcome", () => {
-    expect(
-      shouldShowModeSuggestion({
-        auto_routed: false,
-        outcome: "suggest",
-        capability: "mastery_path",
-        suggested_capability: "deep_question",
-      }),
-    ).toBe(true);
-    expect(
-      shouldShowModeSuggestion({
-        auto_routed: true,
-        outcome: "route",
-        capability: "deep_question",
-      }),
-    ).toBe(false);
-  });
-
-  it("renders a compact dashed single-row suggestion bar and accepts once", () => {
-    const onAccept = vi.fn();
-    render(
-      <ModeSuggestionBar
-        route={{
-          auto_routed: false,
-          outcome: "suggest",
-          capability: "mastery_path",
-          suggested_capability: "deep_question",
-          reason: "The user explicitly asked to generate a quiz question set.",
-        }}
-        onAccept={onAccept}
-      />,
-    );
-    const bar = screen.getByRole("status");
-    expect(bar.className).toContain("min-h-[28px]");
-    expect(bar.className).toContain("border-dashed");
-    fireEvent.click(screen.getByRole("button", { name: "Use Quiz once" }));
-    expect(onAccept).toHaveBeenCalledTimes(1);
-  });
-
-  it("lets the learner dismiss the suggestion", () => {
-    const onDismiss = vi.fn();
-    render(
-      <ModeSuggestionBar
-        route={{
-          auto_routed: false,
-          outcome: "suggest",
-          capability: "mastery_path",
-          suggested_capability: "deep_question",
-        }}
-        onAccept={vi.fn()}
-        onDismiss={onDismiss}
-      />,
-    );
-    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
-    expect(onDismiss).toHaveBeenCalledTimes(1);
-  });
+it("waits for a preview and explicit acceptance and invalidates changed drafts", () => {
+  const draft = createBudgetDraft();
+  draft.update("Quiz me on fractions");
+  const onAccept = vi.fn();
+  const props = {draft,capabilities:CHAT_CAPABILITIES,label:(cap: {label:string})=>cap.label,onAccept};
+  const view = render(<ModeSuggestionBar {...props} />);
+  expect(screen.queryByText("Use this")).toBeNull();
+  fireEvent.click(screen.getByText("Suggest a mode"));
+  expect(screen.getByText("Use this")).toBeTruthy();
+  expect(onAccept).not.toHaveBeenCalled();
+  act(() => draft.update("Quiz me on geometry"));
+  expect(screen.queryByText("Use this")).toBeNull();
+  fireEvent.click(screen.getByText("Suggest a mode"));
+  fireEvent.click(screen.getByText("Use this"));
+  expect(onAccept).toHaveBeenCalledWith("deep_question");
+  expect(draft.snapshot()).toBe("Quiz me on geometry");
+  view.rerender(<ModeSuggestionBar {...props} capabilities={[]} />);
+  fireEvent.click(screen.getByText("Suggest a mode"));
+  expect(screen.queryByText("Use this")).toBeNull();
 });

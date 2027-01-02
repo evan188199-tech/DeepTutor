@@ -92,6 +92,10 @@ class ReadingViewport(BaseModel):
     selection: str | None = None
     # Playback position of a video material, reported by the reader on each turn.
     time_seconds: float | None = Field(default=None, ge=0)
+    # A marked PDF page area: ``{"locator": n, "box": [x0, y0, x1, y1]}`` in
+    # page-normalised coordinates. Loosely typed on purpose: an unusable area
+    # is dropped by the session layer instead of failing the whole turn.
+    region: dict[str, Any] | None = None
 
 
 class TimedMediaViewport(BaseModel):
@@ -229,6 +233,8 @@ class TurnRequest(BaseModel):
     timed_media_viewport: TimedMediaViewport | None = None
     # SQLite rowid (int) or PocketBase opaque record id (str).
     parent_message_id: int | str | None = None
+    # A successful edit chooses its new branch for later readers.
+    select_branch_on_success: bool = False
 
     # Runtime options are explicit and never passed to a capability schema.
     persist_user_message: bool = True
@@ -259,12 +265,6 @@ class TurnRequest(BaseModel):
     # ``deeptutor.capabilities.handoff``.
     answer_by: str | None = Field(default=None, pattern=r"^(partner|subagent):\S.*$")
     auto_route: bool | None = None
-    # Non-interactive explicit allow for a confirmation-gated Auto mode.
-    allow_auto_route_confirm: bool = False
-    # Entry surface for Auto defaults: web | cli | sdk | partner.
-    entry_kind: str | None = Field(default=None, pattern=r"^(web|cli|sdk|partner)$")
-    # Explicit learner action that starts a hidden background child session.
-    background_task: bool = False
 
     @field_validator("reply_language_override")
     @classmethod

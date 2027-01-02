@@ -17,6 +17,7 @@ from .common import OutputFormat, build_turn_request, console, maybe_run
 from .config_cmd import register as register_config
 from .doctor import register as register_doctor
 from .init_cmd import register as register_init
+from .mcp_server import register as register_mcp_server
 from .module import register as register_module
 from .plugin import register as register_plugin
 from .provider_cmd import register as register_provider
@@ -41,6 +42,7 @@ config_app = typer.Typer(help="Inspect and apply configuration.")
 session_app = typer.Typer(help="Manage shared sessions.")
 provider_app = typer.Typer(help="Manage provider OAuth login.")
 workspace_app = typer.Typer(help="Manage the user content workspace.")
+mcp_app = typer.Typer(help="Serve explicitly shared learning resources to local MCP clients.")
 
 app.add_typer(chat_app, name="chat")
 app.add_typer(skill_app, name="skill")
@@ -50,6 +52,7 @@ app.add_typer(config_app, name="config")
 app.add_typer(session_app, name="session")
 app.add_typer(provider_app, name="provider")
 app.add_typer(workspace_app, name="workspace")
+app.add_typer(mcp_app, name="mcp")
 
 register_chat(chat_app)
 register_skill(skill_app)
@@ -58,6 +61,7 @@ register_config(config_app)
 register_session(session_app)
 register_provider(provider_app)
 register_workspace(workspace_app)
+register_mcp_server(mcp_app)
 for owner, module in manifests().items():
     if not module_enabled(owner):
         continue
@@ -100,16 +104,6 @@ def run_capability(
     fmt: OutputFormat = typer.Option(
         OutputFormat.rich, "--format", "-f", help="Output format: rich | json."
     ),
-    auto_route: bool = typer.Option(
-        False,
-        "--auto-route",
-        help="Enable Auto routing for this invocation. Omitted Auto stays off.",
-    ),
-    yes: bool = typer.Option(
-        False,
-        "--yes",
-        help="Allow a confirmation-gated Auto mode such as Deep Research to start.",
-    ),
 ) -> None:
     """Run any capability in a single turn (agent-first entry point)."""
     from deeptutor.app import DeepTutorApp
@@ -127,8 +121,6 @@ def run_capability(
         config_json=config_json,
         notebook_refs=notebook_ref,
         history_refs=history_ref,
-        auto_route=True if auto_route else None,
-        allow_auto_route_confirm=yes,
     )
     client = DeepTutorApp(workspace_id=workspace) if workspace is not None else DeepTutorApp()
     result = maybe_run(run_turn_and_render(app=client, request=request, fmt=fmt))

@@ -115,6 +115,7 @@ export function buildStartTurnInput(input: StartTurnInput): StartTurnCommand {
     ...(input.parentMessageId !== undefined
       ? { parent_message_id: input.parentMessageId }
       : {}),
+    ...(input.selectBranchOnSuccess ? { select_branch_on_success: true } : {}),
     persist_user_message: input.persistUserMessage ?? true,
     ...(input.researchOutlineMessageId != null
       ? { research_outline_message_id: input.researchOutlineMessageId }
@@ -129,9 +130,8 @@ export function buildStartTurnInput(input: StartTurnInput): StartTurnCommand {
     ...(input.consultPartnerId != null ? { consult_partner_id: input.consultPartnerId } : {}),
     ...(input.partnerDiscussionGroupId ? { partner_discussion_group_id: input.partnerDiscussionGroupId } : {}),
     ...(input.answerBy ? { answer_by: input.answerBy } : {}),
-    ...(typeof input.autoRoute === "boolean" ? { auto_route: input.autoRoute } : {}),
+    auto_route: input.autoRoute ?? null,
     ...(input.capabilityOnce ? { capability_once: true } : {}),
-    ...(input.backgroundTask ? { background_task: true } : {}),
   });
 }
 
