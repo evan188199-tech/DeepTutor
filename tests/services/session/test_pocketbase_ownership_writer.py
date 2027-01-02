@@ -306,12 +306,16 @@ def test_real_writer_revalidates_the_native_records_before_event_and_link(
         },
     )
 
-    def change_after_create(response, row, config):
+    send = client.send
+
+    def change_after_create(path, req_config):
+        row = send(path, req_config)
+        config = req_config
         # Fixture-only changes between requests: check detection of persisted
         # divergence, not production concurrency or atomicity.
-        if config["method"] != "POST" or response.is_error:
+        if config.get("method") != "POST":
             return row
-        if response.request.url.path == "/api/collections/turns/records":
+        if path == "/api/collections/turns/records":
             session = f"/api/collections/sessions/records/{row['session_ref']}"
             if change == "deleted session":
                 _request(http, "PATCH", session, json={"deleted_at": 1})
@@ -323,22 +327,19 @@ def test_real_writer_revalidates_the_native_records_before_event_and_link(
                 _request(
                     http,
                     "PATCH",
-                    f"{response.request.url.path}/{row['id']}",
+                    f"{path}/{row['id']}",
                     json={"session_ref": other["id"]},
                 )
-        if (
-            response.request.url.path == "/api/collections/messages/records"
-            and row["role"] == "assistant"
-        ):
+        if path == "/api/collections/messages/records" and row["role"] == "assistant":
             invalid = {
                 "changed assistant parent": {"session_ref": other["id"]},
                 "unbound assistant": {"session_ref": ""},
                 "wrong assistant role": {"role": "user"},
             }[change]
-            _request(http, "PATCH", f"{response.request.url.path}/{row['id']}", json=invalid)
+            _request(http, "PATCH", f"{path}/{row['id']}", json=invalid)
         return row
 
-    client.after_send = change_after_create
+    client.send = change_after_create
     with _authenticated_scope(tmp_path):
         with pytest.raises(ValueError, match=f"Cannot verify {rejected_collection} binding"):
             _write(client)

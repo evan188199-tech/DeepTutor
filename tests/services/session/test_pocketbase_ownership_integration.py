@@ -84,7 +84,8 @@ async def test_product_writer_binds_turn_messages_and_event_replay(
                 raise OSError("PocketBase turn ownership lookup unavailable")
             return path, request
 
-        offline.setattr(client, "before_send", fail_read)
+        send = client.send
+        offline.setattr(client, "send", lambda path, req_config: send(*fail_read(path, req_config)))
         with pytest.raises(OSError, match="ownership lookup unavailable"):
             await store.transition_turn(tid, "cancelled", fencing_token=7)
     assert await store.transition_turn(tid, "completed", fencing_token=7)
@@ -310,7 +311,10 @@ async def test_cancel_preserves_journal_durability(
         return path, request
 
     with monkeypatch.context() as outage:
-        outage.setattr(client, "before_send", block_event_writes)
+        send = client.send
+        outage.setattr(
+            client, "send", lambda path, req_config: send(*block_event_writes(path, req_config))
+        )
         _, turn = await runtime.start_turn({"content": "Explain this", "auto_route": False})
         turn_id = turn["id"]
         await asyncio.wait_for(streamed.wait(), timeout=5)
@@ -420,7 +424,10 @@ async def test_admission_interruption_preserves_protected_terminal_recovery(
     monkeypatch.setattr(store, "begin_turn", delay_committed_receipt)
     with monkeypatch.context() as outage:
         if failure == "cancel-write":
-            outage.setattr(client, "before_send", fail_terminal_write)
+            send = client.send
+        outage.setattr(
+            client, "send", lambda path, req_config: send(*fail_terminal_write(path, req_config))
+        )
         admission = asyncio.create_task(runtime.start_turn({"content": "Explain this"}))
         await asyncio.wait_for(receipt_ready.wait(), timeout=5)
         if failure == "uncancelled-receipt":

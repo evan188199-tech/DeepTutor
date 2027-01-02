@@ -37,8 +37,13 @@ def _account_workspace(root, owner, workspace):
 async def test_protected_pocketbase_resources_use_the_product_api(
     protected_pocketbase, tmp_path, monkeypatch
 ):
+    from deeptutor.learning.storage import LearningStore
     from deeptutor.services.session.pocketbase_ownership_runtime import pocketbase_turn_writes
 
+    # The fixture only creates PB sessions. Its synthetic workspace has no local learning DB.
+    monkeypatch.setattr(
+        LearningStore, "default_db_path", staticmethod(lambda: tmp_path / "learning.sqlite3")
+    )
     _, pb = protected_pocketbase
     # 旧格式的数据仍存在，但不是资源目录的可信来源。
     pb.collection("sessions").create(
