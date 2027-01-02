@@ -7643,5 +7643,19 @@
   "bankImport.restoreResults": "Kérdésbank eredményekkel",
   "bankImport.restoreHint": "A válaszok, értékelések, megoldási állapotok és dátumok visszaállítása DeepTutor-exportból. A meglévő értékelések megmaradnak, az ismétlések új ütemezést kapnak.",
   "Insert result {{result}}": "Eredmény beszúrása: {{result}}",
-  "Copy result {{result}}": "Eredmény másolása: {{result}}"
+  "Copy result {{result}}": "Eredmény másolása: {{result}}",
+  "Search annotations…": "Megjegyzések keresése…",
+  "No matching annotations": "Nincs megfelelő megjegyzés",
+  "Try a different word, or clear the search.": "Próbáljon másik szót, vagy törölje a keresést.",
+  "Download annotated PDF": "Megjegyzésekkel ellátott PDF letöltése",
+  "Download as Markdown": "Letöltés Markdown formátumban",
+  "Annotated original when available, otherwise the marks": "Az eredeti fájl megjegyzésekkel, ha elérhető, egyébként a megjegyzések",
+  "Change colour": "Szín módosítása",
+  "Document order": "Dokumentum szerinti sorrend",
+  "Select annotations": "Megjegyzések kijelölése",
+  "Filter by colour": "Szűrés szín szerint",
+  "All colours": "Minden szín",
+  "Could not copy to the clipboard.": "Nem sikerült a vágólapra másolni.",
+  "Some annotations could not be removed.": "Néhány megjegyzést nem sikerült törölni.",
+  "This annotation was removed. Copy your draft before closing.": "Ezt a megjegyzést törölték. Bezárás előtt másolja ki a piszkozatot."
 }

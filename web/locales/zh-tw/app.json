@@ -7643,5 +7643,19 @@
   "bankImport.restoreResults": "題庫（還原作答結果）",
   "bankImport.restoreHint": "從 DeepTutor 匯出檔還原作答、評分、已解決狀態和日期。保留現有成績，重新安排複習。",
   "Insert result {{result}}": "插入結果 {{result}}",
-  "Copy result {{result}}": "複製結果 {{result}}"
+  "Copy result {{result}}": "複製結果 {{result}}",
+  "All colours": "所有顏色",
+  "Annotated original when available, otherwise the marks": "優先使用含批註的原檔，否則僅匯出標記",
+  "Change colour": "變更顏色",
+  "Could not copy to the clipboard.": "無法複製到剪貼簿。",
+  "Document order": "文件順序",
+  "Download annotated PDF": "下載含批註的 PDF",
+  "Download as Markdown": "下載為 Markdown",
+  "Filter by colour": "依顏色篩選",
+  "No matching annotations": "沒有符合條件的批註",
+  "Search annotations…": "搜尋批註…",
+  "Select annotations": "選取批註",
+  "Some annotations could not be removed.": "無法移除部分批註。",
+  "This annotation was removed. Copy your draft before closing.": "此批註已移除。關閉前請先複製草稿。",
+  "Try a different word, or clear the search.": "請嘗試其他字詞或清除搜尋。"
 }
