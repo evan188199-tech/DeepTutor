@@ -324,6 +324,8 @@ def _collect_references(value, prefs, ids, selected):
             if related:
                 selected.add(related)
         for key, child in value.items():
+            if child and key in {"kb_name", "knowledge_bases", "kbName", "knowledgeBases"}:
+                selected.add("knowledge_bases")
             if (
                 key in {"session_id", "source_session_id", "chat_session_id", "followup_session_id"}
                 and isinstance(child, str)

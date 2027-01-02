@@ -112,6 +112,7 @@ LLM/Task 按提供方选 **API format**，**Auto** 自动路由；默认 URL 随
 | <img src="/provider-icons/zhipu-color.svg" alt="" width="16" height="16" /> Zhipu AI | `zhipu` | `embedding-3` | 2048 |
 | <img src="/provider-icons/baiducloud-color.svg" alt="" width="16" height="16" /> Baidu Qianfan | `qianfan` | `qwen3-embedding-8b` | 4096 |
 | Tencent TokenHub | `tencent_tokenhub` | `kinfra-text-embedding-4b` | 2560 |
+| NVIDIA NIM | `nvidia_nim` | `nvidia/nemotron-3.5-embed-1b` | 2048 |
 | Custom OpenAI SDK    | `custom_openai_sdk` | —                    |      —      |
 
 ### 配置
@@ -126,6 +127,13 @@ API key: sk-xxx
 Base URL: https://api.openai.com/v1/embeddings
 Dimension: 3072
 ```
+
+如需用文字检索文档原图，请选择 **NVIDIA NIM**，填写上表中 Nemotron 3.5 Embed
+[1B](https://build.nvidia.com/nvidia/nemotron-3_5-embed-1b/apireference)
+或 [8B](https://build.nvidia.com/nvidia/nemotron-3_5-embed-8b/apireference)
+的模型 ID。服务端须支持 NIM 图像输入。建立索引时，LlamaIndex 会将解析器提取的
+PNG 和 JPEG 原图分别发给配置的图片描述模型和向量服务。查询只支持文字。
+要检索先前跳过的图片，请为已有文档重建索引。
 
 :::caution
 建好知识库之后再换 embedding 模型会引发维度不匹配。DeepTutor 会检测到并提醒你 —— 换了模型就要把知识库重建。
@@ -145,13 +153,16 @@ Dimension: 3072
 | Parallel | `parallel` | API key | 附较长的网页摘录 |
 | Valyu | `valyu` | API key | 附带网页正文 |
 | Kagi | `kagi` | API key | 返回搜索结果 |
+| TinyFish | API key | 带摘要的排序结果（默认美国/英文） |
 | You.com | `you` | API key | 搜索结果，附相关段落 |
 | Firecrawl | `firecrawl` | API key | 可附带整页抽取 |
+| Olostep | `olostep` | API key | 带描述的排序链接 |
 | Serper | `serper` | API key | Google 结果；网页与 Scholar |
 | Serply | `serply` | API key | Google 结果；网页、News 与 Scholar |
 | SerpApi | `serpapi` | API key | Google 结果 |
 | SearchApi | `searchapi` | API key | Google 结果；网页、News 与 Scholar |
 | SpecStream | `specstream` | API key | 直接返回答案 |
+| <img src="/provider-icons/openai.svg" alt="" width="16" height="16" /> OpenAI 联网搜索 | `openai_responses` | API key | 通过 Responses API 联网搜索并直接给出答案 |
 | <img src="/provider-icons/deepseek-color.svg" alt="" width="16" height="16" /> DeepSeek | `deepseek` | API key | 国内托管；与对话模型共用 key |
 | <img src="/provider-icons/moonshot.svg" alt="" width="16" height="16" /> Moonshot (Kimi) | `moonshot` | API key | 国内托管；与对话模型共用 key |
 | <img src="/provider-icons/zhipu-color.svg" alt="" width="16" height="16" /> Zhipu 智谱 | `zhipu` | API key | 国内托管；与对话模型共用 key |
@@ -189,7 +200,7 @@ API key: your-api-key
 | **语音合成（TTS）** | `openai`、`azure_openai`、`gemini`、`mistral`、`xai`、`groq`、`openrouter`、`siliconflow`、`dashscope`、`volcengine_speech`、`minimax`、`xiaomi_mimo`、`deepseek`、`zhipu`、`stepfun`、`deepgram`、`edge`、`vllm`、`custom` | 助手回复和阅读材料的朗读。 |
 | **语音识别（STT）** | `openai`、`azure_openai`、`mistral`、`xai`、`groq`、`openrouter`、`siliconflow`、`dashscope`、`volcengine_speech`、`deepgram`、`vllm`、`custom` | 输入框上的麦克风。 |
 | **文生图** | `openai`、`azure_openai`、`gemini`、`xai`、`volcengine`（Seedream）、`dashscope`（Qwen-Image、Wan）、`minimax`、`zhipu`、`tencent_tokenhub`（混元）、`vidu`、`siliconflow`、`openrouter`、`atlascloud`、`modelflare`、`custom`、`custom_chat` | `imagegen` 聊天工具。 |
-| **文生视频** | `volcengine`（Seedance）、`dashscope`（Wan、HappyHorse）、`gemini`、`xai`、`minimax`（Hailuo）、`zhipu`（CogVideoX）、`tencent_tokenhub`（混元）、`vidu`、`siliconflow`、`openrouter`、`atlascloud`、`modelflare`、`custom` | `videogen` 聊天工具。 |
+| **文生视频** | `volcengine`（Seedance）、`dashscope`（Wan、HappyHorse）、`gemini`、`xai`、`minimax`（Hailuo）、`zhipu`（CogVideoX）、`tencent_tokenhub`（混元）、`vidu`、`siliconflow`、`openrouter`、`atlascloud`、`modelflare`、`loopling`、`custom` | `videogen` 聊天工具。 |
 
 图像与视频生成是**工具，不是模式**：配好模型之后，用自然语言要一张图，智能体就会调用工具，并把结果内联预览、附上可下载的文件。视频生成以异步任务运行，所以这一轮会报告进度，而不是干等着。
 

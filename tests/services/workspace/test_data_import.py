@@ -720,3 +720,351 @@ def test_each_newer_store_is_reported_by_name(source, importer):
     preview = preview_import(io.BytesIO(_rebuild(source["zip"], manifest=newer)))
     stores = [row["store"] for row in preview["blockers"] if row["code"] == "newer_schema"]
     assert sorted(stores) == ["chat", "sessions"]
+
+
+def _seed_portable_kb(name, payload):
+    paths = get_path_service()
+    root = paths.get_knowledge_bases_root()
+    folder = root / name / "raw"
+    folder.mkdir(parents=True)
+    (folder / "field notes.txt").write_bytes(payload)
+    (root / name / "rag_storage").mkdir()
+    (root / name / "rag_storage" / "index.bin").write_bytes(b"old index")
+    (root / "kb_config.json").write_text(
+        json.dumps(
+            {
+                "knowledge_bases": {
+                    name: {
+                        "name": name,
+                        "description": "Study",
+                        "status": "ready",
+                        "linked_folders": [{"path": "/old/home"}],
+                        "api_key": "not-portable",
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+
+def test_import_reopens_own_knowledge_offline_without_reusing_same_name(
+    tmp_path, source, importer, client
+):
+    from urllib.parse import quote
+
+    from deeptutor.api.routers import knowledge
+    from deeptutor.services.workspace.knowledge import qualified_kb_id
+
+    name = "Thermal 中文"
+    old = source["workspace_id"]
+    ref = qualified_kb_id(name, old)
+    with user_context(_user(tmp_path, "alice")):
+        with workspace_context(old):
+            _seed_portable_kb(name, b"alice-original")
+            with closing(sqlite3.connect(get_path_service().get_chat_history_db())) as conn, conn:
+                conn.execute(
+                    "UPDATE sessions SET preferences_json=?",
+                    (json.dumps({"knowledge_bases": [ref]}),),
+                )
+                conn.execute(
+                    "UPDATE messages SET content=? WHERE role='user'",
+                    (
+                        f"/api/knowledge-bases/{quote(ref, safe='')}/files/field%20notes.txt?dt_workspace={old}",
+                    ),
+                )
+        zip_data = export_path(export_data(old, ["chat"])["id"]).read_bytes()
+    entries = _entries(zip_data)
+    assert b"not-portable" not in entries["knowledge_bases/kb_config.json"]
+    assert not any("rag_storage" in p or p.startswith("parse_cache/") for p in entries)
+    assert str(tmp_path).encode() not in entries["manifest.json"]
+    foreign = qualified_kb_id(name, "ws_" + "1" * 32)
+    edited = _with_database(
+        zip_data,
+        "UPDATE sessions SET preferences_json='"
+        + json.dumps({"knowledge_bases": [foreign]})
+        + "';",
+    )
+    assert "knowledge_base" in _codes(preview_import(io.BytesIO(edited)))
+    with workspace_context(""):
+        _seed_portable_kb(name, b"other-account")
+    report = preview_import(io.BytesIO(zip_data))
+    assert not report["blockers"], report
+    assert report["knowledge_bases"] == [name]
+    assert "knowledge_rebuild" in [warning["code"] for warning in report["warnings"]]
+    wid = import_bundle(report["preview_id"], "Restored")["workspace_id"]
+    new_ref = qualified_kb_id(name, wid)
+    with workspace_context(wid):
+        paths = get_path_service()
+        kb = paths.get_knowledge_bases_root()
+        assert (kb / name / "raw" / "field notes.txt").read_bytes() == b"alice-original"
+        config = json.loads((kb / "kb_config.json").read_text())["knowledge_bases"][name]
+        assert config["needs_reindex"] and "linked_folders" not in config
+        with closing(sqlite3.connect(paths.get_chat_history_db())) as conn:
+            assert json.loads(conn.execute("SELECT preferences_json FROM sessions").fetchone()[0])[
+                "knowledge_bases"
+            ] == [new_ref]
+            url = conn.execute("SELECT content FROM messages WHERE role='user'").fetchone()[0]
+            assert old not in url and quote(new_ref, safe="") in url
+    client.app.include_router(knowledge.router, prefix="/api")
+    response = client.get(url, headers={"X-DeepTutor-Workspace": wid})
+    assert response.status_code == 200, response.text
+    assert response.content == b"alice-original"
+    with workspace_context(""):
+        assert (
+            get_path_service().get_knowledge_bases_root() / name / "raw" / "field notes.txt"
+        ).read_bytes() == b"other-account"
+    missing = _rebuild(
+        zip_data,
+        manifest=lambda doc: doc["sha256"].update(
+            knowledge_bases={"kb_config.json": doc["sha256"]["knowledge_bases"]["kb_config.json"]}
+        ),
+        drop={"knowledge_bases/" + name + "/raw/field notes.txt"},
+    )
+    assert "knowledge_base" in _codes(preview_import(io.BytesIO(missing)))
+
+
+def test_offline_progress_is_scoped_reopenable_and_never_resumes_workers(
+    tmp_path, source, importer, client
+):
+    from deeptutor.learning.models import LearningProgress
+    from deeptutor.learning.storage import LearningStore
+    from deeptutor.services.notebook.service import NotebookManager
+    from deeptutor.services.task_board import (
+        CreateCard,
+        LinkStatus,
+        LinkTasks,
+        UpdateCard,
+        get_task_board_store,
+        workspace_board,
+    )
+
+    old, sid = source["workspace_id"], source["session_id"]
+    with user_context(_user(tmp_path, "alice")):
+        board = get_task_board_store()
+        board.create(CreateCard(title="Private to another workspace"), "")
+        board.create(CreateCard(title="复习", due_date="2027-02-01"), old, card_id="task")
+        board.update("task", UpdateCard(status="doing"), workspace_id=old)
+        board.link_tasks(sid, LinkTasks(workspace_id=old, task_ids=["task"]))
+        board.link_status(sid, LinkStatus(workspace_id=old, enabled=False))
+        with workspace_context(old):
+            notebook = NotebookManager().create_notebook("笔记")
+            store = LearningStore()
+            store.save(
+                LearningProgress(book_id="path", name="力学", mastery_levels={"speed": 0.75})
+            )
+            with closing(sqlite3.connect(store.db_path)) as conn, conn:
+                conn.execute("INSERT INTO mastery_path_leases VALUES ('path',?,'turn1',1)", (sid,))
+                conn.execute(
+                    "CREATE TRIGGER old_trigger AFTER UPDATE ON mastery_paths BEGIN SELECT 1; END"
+                )
+            db = get_path_service().get_chat_history_db()
+            store = get_sqlite_session_store()
+            jobs = {
+                status: asyncio.run(store.create_session(status))["id"]
+                for status in ("queued", "running", "waiting_input")
+            }
+            with closing(sqlite3.connect(db)) as conn, conn:
+                for status, session in jobs.items():
+                    conn.execute(
+                        "INSERT INTO turns(id,session_id,status,created_at,updated_at,owner_id) VALUES (?,?,?,1,2,'worker')",
+                        (status, session, status),
+                    )
+        selected = ["chat", "notebook", "learning"]
+        assert "task_board/board.json" not in _entries(
+            export_path(export_data(old, selected)["id"]).read_bytes()
+        )
+        data = export_path(export_data(old, selected, include_task_board=True)["id"]).read_bytes()
+        assert b"Private to another" not in _entries(data)["task_board/board.json"]
+        with closing(sqlite3.connect(db)) as conn:
+            assert conn.execute(
+                "SELECT COUNT(*) FROM turns WHERE status='running' AND owner_id='worker'"
+            ).fetchone() == (1,)
+
+    get_task_board_store().create(CreateCard(title="Existing"), "", card_id="task")
+    with pytest.raises(WorkspaceError, match="learning module"):
+        preview_import(io.BytesIO(data))
+    response = _upload(client, data)
+    assert response.status_code == 200, response.text
+    report = response.json()
+    assert not report["blockers"], report
+    assert (
+        report["task_count"],
+        report["notebook_count"],
+        report["mastery_count"],
+        report["interrupted_count"],
+    ) == (1, 1, 1, 3)
+    assert "interrupted" in [w["code"] for w in report["warnings"]]
+    response = client.post(
+        "/api/settings/workspace/data/import",
+        json={"preview_id": report["preview_id"], "workspace_name": "New"},
+    )
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result == import_bundle(report["preview_id"], "New")
+    assert {item["id"] for item in result["interrupted_sessions"]} == set(jobs.values())
+    wid = result["workspace_id"]
+    with workspace_context(wid):
+        assert NotebookManager().list_notebooks()[0]["id"] == notebook["id"]
+        restored = LearningStore()
+        assert restored.load("path").mastery_levels == {"speed": 0.75}
+        with closing(sqlite3.connect(restored.db_path)) as conn:
+            assert not conn.execute("SELECT * FROM mastery_path_leases").fetchall()
+            assert not conn.execute(
+                "SELECT name FROM sqlite_master WHERE name='old_trigger'"
+            ).fetchall()
+        with closing(sqlite3.connect(get_path_service().get_chat_history_db())) as conn:
+            assert conn.execute(
+                "SELECT DISTINCT status,owner_id,failure_code FROM turns"
+            ).fetchall() == [("cancelled", "", "migration_interrupted")]
+    account = get_task_board_store().read()
+    assert workspace_board(account, "").cards[0].title == "Existing"
+    local = workspace_board(account, wid)
+    assert len(local.cards) == 1
+    card = local.cards[0]
+    assert (card.title, card.status, card.due_date) == ("复习", "doing", "2027-02-01")
+    assert card.id != "task" and local.session_links[0].task_ids == [card.id]
+    assert (
+        local.session_links[0].session_id == sid and not local.session_links[0].status_link_enabled
+    )
+    assert get_task_board_store().read() == account
+    document = json.loads(_entries(data)["task_board/board.json"])
+    document["session_links"][0]["task_ids"] = ["missing"]
+    bad = _rebuild(data, put={"task_board/board.json": json.dumps(document).encode()})
+    response = _upload(client, bad)
+    assert response.status_code == 409 and "task card link" in response.text
+    assert get_task_board_store().read() == account
+
+
+def test_chat_export_finds_historical_citations_without_packing_unrelated_sources(
+    tmp_path, source, importer
+):
+    with user_context(_user(tmp_path, "alice")):
+        old = source["workspace_id"]
+        with workspace_context(old):
+            _seed_portable_kb("Past", b"used")
+            paths = get_path_service()
+            root = paths.get_knowledge_bases_root()
+            other = root / "Other" / "raw"
+            other.mkdir(parents=True)
+            (other / "other.txt").write_bytes(b"other")
+            config = root / "kb_config.json"
+            raw = json.loads(config.read_text())
+            raw["knowledge_bases"]["Other"] = {}
+            config.write_text(json.dumps(raw))
+            with closing(sqlite3.connect(paths.get_chat_history_db())) as conn, conn:
+                conn.execute(
+                    "UPDATE messages SET content='/api/knowledge-bases/Past/files/field%20notes.txt' WHERE role='user'"
+                )
+        chat = export_path(export_data(old, ["chat"])["id"]).read_bytes()
+        complete = export_path(export_data(old, ["knowledge_bases"])["id"]).read_bytes()
+    assert not any("Other/" in path for path in _entries(chat))
+    assert preview_import(io.BytesIO(chat))["knowledge_bases"] == ["Past"]
+    preview = preview_import(io.BytesIO(complete))
+    assert preview["knowledge_bases"] == ["Other", "Past"]
+    assert not preview["blockers"]
+    wid = import_bundle(preview["preview_id"], "Sources")["workspace_id"]
+    with workspace_context(wid):
+        assert (
+            get_path_service().get_knowledge_bases_root() / "Other" / "raw" / "other.txt"
+        ).read_bytes() == b"other"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("completed", [False, True])
+async def test_transfer_preserves_research_confirmation_and_blocks_unverified_restart(
+    tmp_path, source, importer, completed
+):
+    from deeptutor.services.session.protocol import (
+        HIDDEN_SUBMISSION_PREFIX,
+        ResearchAttempt,
+        ResearchOutlineRejected,
+    )
+
+    sid = source["session_id"]
+    old = source["workspace_id"]
+    digest = f"{HIDDEN_SUBMISSION_PREFIX}digest"
+    with user_context(_user(tmp_path, "alice")):
+        with workspace_context(old):
+            store = get_sqlite_session_store()
+            outline = await store.add_message(
+                sid,
+                "assistant",
+                "Outline",
+                capability="deep_research",
+                events=[
+                    {
+                        "type": "result",
+                        "metadata": {
+                            "outline_preview": True,
+                            "topic": "Physics",
+                            "sub_topics": [{"title": "Motion", "overview": "Speed"}],
+                        },
+                    }
+                ],
+            )
+            await store.reserve_submission("first", digest, sid)
+            turn = await store.begin_turn(
+                sid,
+                "deep_research",
+                submission_id="first",
+                research_attempt=ResearchAttempt(outline),
+            )
+            if completed:
+                await store.update_turn_status(turn["id"], "completed")
+            await store.retire_submission(sid, "withdrawn")
+        data = export_path(export_data(old, ["chat"])["id"]).read_bytes()
+    report = preview_import(io.BytesIO(data))
+    assert not report["blockers"]
+    wid = import_bundle(report["preview_id"], "Research")["workspace_id"]
+    with workspace_context(wid):
+        store = get_sqlite_session_store()
+        assert (await store.submission_status(sid, "withdrawn"))["state"] == "retired"
+        attempts = await store.outline_attempts(sid, outline)
+        assert len(attempts) == 1 and attempts[0]["submission_id"] == "first"
+        assert (
+            attempts[0]["turn"]["id"] == turn["id"] and attempts[0]["execution_ended"] is completed
+        )
+        messages = (await store.get_session_with_messages(sid))["messages"]
+        assert next(m for m in messages if m["id"] == outline)["events"][0]["metadata"][
+            "outline_preview"
+        ]
+        await store.reserve_submission("second", digest, sid)
+        with pytest.raises(ResearchOutlineRejected):
+            await store.begin_turn(
+                sid,
+                "deep_research",
+                submission_id="second",
+                research_attempt=ResearchAttempt(outline),
+            )
+        confirmed = ResearchAttempt(outline, "first")
+        if completed:
+            restarted = await store.begin_turn(
+                sid, "deep_research", submission_id="second", research_attempt=confirmed
+            )
+            assert restarted["id"] != turn["id"]
+        else:
+            with pytest.raises(ResearchOutlineRejected, match="may still be running"):
+                await store.begin_turn(
+                    sid, "deep_research", submission_id="second", research_attempt=confirmed
+                )
+
+
+def test_export_rebinds_only_owned_legacy_catalog_references(tmp_path, source, importer):
+    with user_context(_user(tmp_path, "alice")):
+        with workspace_context(""):
+            _seed_portable_kb("Legacy", b"mine")
+
+            async def create():
+                store = get_sqlite_session_store()
+                session = await store.create_session("Legacy")
+                await store.update_session_preferences(
+                    session["id"], {"knowledge_bases": ["admin:kb:Legacy"]}
+                )
+
+            asyncio.run(create())
+        data = export_path(export_data("", ["chat"])["id"]).read_bytes()
+    foreign = _rebuild(data, manifest=lambda doc: doc["plan"].update(owned_kb_prefix="user:kb:"))
+    assert "knowledge_base" in _codes(preview_import(io.BytesIO(foreign)))
+    report = preview_import(io.BytesIO(data))
+    assert not report["blockers"] and report["knowledge_bases"] == ["Legacy"]

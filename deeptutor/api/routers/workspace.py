@@ -117,6 +117,7 @@ class DataMigrationPayload(BaseModel):
     target_workspace_id: str = ""
     features: list[str] = Field(min_length=1)
     include_historical: bool = False
+    include_task_board: bool = False
     session_ids: list[str] | None = Field(default=None, min_length=1, max_length=1000)
 
 
@@ -198,6 +199,7 @@ async def export_workspace_data(payload: DataMigrationPayload) -> dict:
         payload.source_workspace_id,
         payload.features,
         include_historical=payload.include_historical,
+        include_task_board=payload.include_task_board,
     )
 
 
@@ -234,6 +236,16 @@ async def download_workspace_export(operation_id: str) -> FileResponse:
 class DataImportPayload(BaseModel):
     preview_id: str = Field(min_length=32, max_length=32)
     workspace_name: str = Field(min_length=1, max_length=100)
+
+
+def _restore_mastery(source, workspace, rebind):
+    try:
+        from deeptutor.learning.portable import restore_mastery
+    except ImportError as exc:
+        raise WorkspaceError(
+            "Install the learning module before importing Mastery Path data."
+        ) from exc
+    return restore_mastery(source, workspace, rebind)
 
 
 async def _limited_body(request: Request, limit: int):
@@ -296,7 +308,7 @@ async def preview_workspace_import(request: Request) -> dict:
         upload = form.get("file")
         if not isinstance(upload, UploadFile):
             raise HTTPException(status_code=400, detail="Choose a ZIP file to import.")
-        return await _data_operation(preview_import, upload.file)
+        return await _data_operation(preview_import, upload.file, restore_mastery=_restore_mastery)
     finally:
         await form.close()
 
@@ -305,7 +317,9 @@ async def preview_workspace_import(request: Request) -> dict:
 async def import_workspace_data(payload: DataImportPayload) -> dict:
     from deeptutor.services.workspace.data_import import import_bundle
 
-    return await _data_operation(import_bundle, payload.preview_id, payload.workspace_name)
+    return await _data_operation(
+        import_bundle, payload.preview_id, payload.workspace_name, restore_mastery=_restore_mastery
+    )
 
 
 @settings_router.get("/registrations")
