@@ -1,5 +1,9 @@
 import type { LearningOrigin } from "@/lib/learning-library";
 import { apiUrl, apiFetch } from "./api";
+import { invalidateClientCache } from "@/lib/client-cache";
+import { notifySessionsChanged } from "@/lib/session-events";
+import { compareFolders } from "./mastery-folders";
+import { scopedUrl } from "./workspace-scope";
 
 export interface ModuleInit {
   id: string;
@@ -257,6 +261,9 @@ export interface ObjectiveAttempt {
   is_correct: boolean;
   error_type: string;
   at: number;
+  /** Kept for the audit trail but excluded from every effective count. */
+  voided?: boolean;
+  void_reason?: string;
 }
 
 export interface ObjectiveReview {
@@ -316,6 +323,8 @@ export interface ObjectiveReport extends FirstPassProgress {
   threshold: number | null;
   attempts: ObjectiveAttempt[];
   correct_count: number;
+  /** Attempts still carrying live evidence (voided ones excluded). */
+  attempt_count?: number;
   explanation: string;
   review: ObjectiveReview | null;
   // These fields were added after the initial objective report contract.
@@ -323,7 +332,11 @@ export interface ObjectiveReport extends FirstPassProgress {
   // readable while the current server includes both values.
   evidence?: LearningEvidence[];
   evidence_count?: number;
+  deferred_note?: string;
+  /** Identifies the current deferral; send it back unchanged to resume. */
+  deferred_at?: number | null;
   errors: ObjectiveErrorRecord[];
+  repeated_failure_candidate?: { count: number; question_ids: string[] } | null;
 }
 
 export async function fetchObjectiveReport(
@@ -368,6 +381,9 @@ export async function deleteProgress(bookId: string) {
     { method: "DELETE" },
   );
   if (!res.ok) throw new Error(`Failed to delete progress: ${res.status}`);
+  invalidateClientCache("sessions:");
+  invalidateClientCache("navigation:learning-index");
+  notifySessionsChanged();
   return res.json();
 }
 
@@ -476,6 +492,19 @@ export interface TopicMetadata {
   status: "active" | "archived";
   created_at: number;
   updated_at: number;
+  pinned?: boolean;
+  /** The folder the path is filed in; "" (or absent) means Uncategorized. */
+  folder_id?: string;
+}
+
+/** A single-level folder that groups Mastery Paths in lists. */
+export interface MasteryFolder {
+  folder_id: string;
+  name: string;
+  created_at: number;
+  updated_at: number;
+  /** Active paths filed in it. */
+  path_count: number;
 }
 
 export interface TopicReview {
@@ -493,11 +522,14 @@ export interface TopicReview {
   desired_retention: number;
   lapse_count: number;
   recent_failure: boolean;
+  repeated_independent_failures?: number;
+  recommended_rank?: number | null;
   evidence_source?: string;
   evidence_id?: string;
 }
 
 export interface MasteryReviewSettings {
+  paused: boolean;
   desired_retention: number;
   scope: "path";
   strategy?: ReviewStrategy | null;
@@ -527,16 +559,88 @@ export interface MasteryTopic extends LearningOrigin {
   path_id: string;
   name: string;
   metadata: TopicMetadata;
+  /** Memberships travel with the topic for the learning sidebar. */
+  folders?: Pick<MasteryFolder, "folder_id" | "name">[];
+  /** First membership for single-folder clients. */
+  folder_name?: string;
   sources: TopicSource[];
   path_revision: number;
+  study_selections?: Record<string, string>;
+  prerequisite_check?: PrerequisiteCheck | null;
   next: NextStep;
   map: MasteryMap;
   reviews: TopicReview[];
+  module_checks?: ModuleCheckSummary[];
   review_settings?: MasteryReviewSettings;
   /** Null until the tutor has asked the learner about themselves. */
   learner_profile: LearnerProfile | null;
   session_count: number;
   updated_at: number;
+}
+
+export interface PrerequisiteCheckResult {
+  result: "correct" | "incorrect" | "partial";
+  independent: boolean | null;
+  assessment_scope?: string;
+}
+
+export interface PrerequisiteCandidate {
+  knowledge_point_id: string;
+  name: string;
+  reason: "recent_failure" | "review_due" | "visual_evidence_needed" | "learner_declared" | "unassessed" | "previously_assessed" | "gate_not_met";
+  latest_result: PrerequisiteCheckResult | null;
+  assessed_mastered: boolean;
+}
+
+export interface PrerequisiteCheck {
+  check_id: string;
+  status: "checking" | "returning" | "stale";
+  origin_id: string;
+  origin_name: string;
+  prerequisite_id: string;
+  prerequisite_name: string;
+  focus_id: string;
+  origin_session_id: string;
+  check_session_id: string;
+  return_session_id: string;
+  latest_result?: PrerequisiteCheckResult | null;
+  assessed_mastered?: boolean;
+}
+
+export type ModuleCheckStatus = "in_progress" | "paused" | "finished" | "cancelled" | "stale";
+export type ModuleCheckAction = "resume" | "pause" | "finish" | "cancel";
+
+export interface ModuleCheckCriterion {
+  criterion_id: string;
+  knowledge_point_id: string;
+  name: string;
+  kind: "quiz" | "qualitative" | "visual";
+  visual_task: string;
+  result: "unchecked" | "invalidated" | "unverified" | "partial_coverage" | "independent_correct" | "assisted_correct" | "qualitative_correct" | "partial" | "incorrect";
+  feedback?: string;
+  receipt_id?: string;
+  question_ids: string[];
+  evidence_ids: string[];
+}
+
+export interface ModuleCheckSummary {
+  run_id: string;
+  module_id: string;
+  module_name: string;
+  session_id: string;
+  status: ModuleCheckStatus;
+  full_scope: boolean;
+  path_revision: number;
+  created_at: number;
+  total: number;
+  checked: number;
+  independent_correct: number;
+  qualitative_correct: number;
+  has_pending_question: boolean;
+}
+
+export interface ModuleCheck extends ModuleCheckSummary {
+  criteria: ModuleCheckCriterion[];
 }
 
 /** One selected document the generated outline did not account for. */
@@ -588,6 +692,8 @@ export interface CreateTopicInput extends Omit<GenerateTopicInput, "name"> {
   emoji?: string;
   /** Empty when the outline is to be designed in the goal's first session. */
   modules: ModuleInit[];
+  /** Empty selection means Uncategorized. */
+  folder_ids?: string[];
 }
 
 /** Mirrors deeptutor/learning/models.py LearnerProfile. */
@@ -612,7 +718,40 @@ export interface TopicSession {
   last_message: string;
   pinned: boolean;
   archived: boolean;
+  is_module_check?: boolean;
   has_pending_question: boolean;
+}
+
+/** A failed mastery request; the status lets callers tell a conflict apart. */
+export class MasteryRequestError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "MasteryRequestError";
+    this.status = status;
+  }
+}
+
+export function selectStudyPoint(
+  pathId: string,
+  sessionId: string,
+  pointId: string,
+  revision: number,
+): Promise<MasteryTopic> {
+  return masteryJson(
+    `/api/mastery-paths/topics/${encodeURIComponent(pathId)}/study-point`,
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        session_id: sessionId,
+        knowledge_point_id: pointId,
+        expected_revision: revision,
+      }),
+    },
+    "select a knowledge point",
+  );
 }
 
 export async function masteryJson<T>(
@@ -629,7 +768,10 @@ export async function masteryJson<T>(
     } catch {
       // The status remains actionable when an upstream proxy returns HTML.
     }
-    throw new Error(`Failed to ${action} (${res.status})${detail}`);
+    throw new MasteryRequestError(
+      `Failed to ${action} (${res.status})${detail}`,
+      res.status,
+    );
   }
   return res.json() as Promise<T>;
 }
@@ -704,18 +846,33 @@ export function fetchMasteryTopic(
   );
 }
 
+export function setMasteryTopicArchived(
+  pathId: string,
+  archived: boolean,
+): Promise<MasteryTopic> {
+  return masteryJson(
+    `/api/mastery-paths/topics/${encodeURIComponent(pathId)}/archive`,
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ archived }),
+    },
+    "update topic archive status",
+  );
+}
+
 export function updateMasteryReviewSettings(
   pathId: string,
-  desiredRetention: number,
+  settings: { desired_retention: number } | { paused: boolean },
 ): Promise<MasteryTopic> {
   return masteryJson(
     `/api/mastery-paths/topics/${encodeURIComponent(pathId)}/review-settings`,
     {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ desired_retention: desiredRetention }),
+      body: JSON.stringify(settings),
     },
-    "update review target",
+    "update review settings",
   );
 }
 
@@ -896,4 +1053,94 @@ export async function fetchMasteryTopicSessions(
     );
   }
   return result.sessions;
+}
+
+export function setMasteryTopicPinned(
+  pathId: string,
+  pinned: boolean,
+  workspaceId?: string,
+): Promise<{ pinned: boolean }> {
+  return masteryJson(
+    scopedUrl(`/api/mastery-paths/topics/${encodeURIComponent(pathId)}/pin`, workspaceId),
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ pinned }),
+    },
+    "update topic pin",
+  );
+}
+
+export async function fetchMasteryFolders(
+  init?: RequestInit,
+): Promise<MasteryFolder[]> {
+  const result = await masteryJson<{ folders: MasteryFolder[] }>(
+    "/api/mastery-paths/folders",
+    init,
+    "load folders",
+  );
+  // The server orders by SQLite NOCASE; menus and the atlas must agree on one
+  // order, so folders are sorted the way the atlas groups them.
+  return Array.isArray(result.folders)
+    ? [...result.folders].sort((a, b) =>
+        compareFolders(
+          { id: a.folder_id, name: a.name },
+          { id: b.folder_id, name: b.name },
+        ),
+      )
+    : [];
+}
+
+export function createMasteryFolder(name: string): Promise<MasteryFolder> {
+  return masteryJson(
+    "/api/mastery-paths/folders",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name }),
+    },
+    "create folder",
+  );
+}
+
+export function renameMasteryFolder(
+  folderId: string,
+  name: string,
+): Promise<MasteryFolder> {
+  return masteryJson(
+    `/api/mastery-paths/folders/${encodeURIComponent(folderId)}`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name }),
+    },
+    "rename folder",
+  );
+}
+
+/** Delete a folder; the paths in it move to Uncategorized. */
+export function deleteMasteryFolder(
+  folderId: string,
+): Promise<{ deleted: boolean }> {
+  return masteryJson(
+    `/api/mastery-paths/folders/${encodeURIComponent(folderId)}`,
+    { method: "DELETE" },
+    "delete folder",
+  );
+}
+
+/** Replace only the topic's folder memberships. */
+export function setMasteryTopicFolders(
+  pathId: string,
+  folderIds: string[],
+): Promise<MasteryTopic> {
+  return masteryJson(
+    `/api/mastery-paths/topics/${encodeURIComponent(pathId)}/folder`,
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ folder_ids: folderIds }),
+    },
+    "move topic",
+  );
 }

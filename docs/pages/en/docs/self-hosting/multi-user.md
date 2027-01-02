@@ -28,6 +28,17 @@ deeptutor start
 ```
 
 
+### Learner access
+
+Learners start with chat and reading. A guardian can restrict these grants.
+Shared books have their own grant. Personal display preferences and the redacted
+workspace list remain available to a reading-only account. Access to a learning
+page does not grant access to another user's records or to server settings.
+
+Each learning API operation is checked by HTTP method and matched route.
+For example, a learner can browse an assigned knowledge base without permission
+to change its indexing configuration. New operations are denied until reviewed.
+
 ## What the admin sees
 
 - **Full Settings page** at `/settings` — manage reusable vendor Connections and profiles for LLM, Task Models, embedding, search, TTS, STT, image, and video services. Task Models handle conversation titles, Home starting points, reading helpers, and Math Animator/Video Lesson repairs; an empty task service inherits the LLM.
@@ -48,7 +59,7 @@ deeptutor start
 
 ## Workspace layout
 
-Everything lives under `data/` — one tree to mount and back up:
+DeepTutor stores accounts, grants, and the default workspaces under `data/`.
 
 ```text
 data/
@@ -60,7 +71,7 @@ data/
 │   ├── guardians.json           # Guardian ↔ learner authorizations
 │   ├── grants/<uid>.json        # Per-user resource grants (admin-managed)
 │   ├── audit/usage.jsonl        # Audit trail
-│   └── user-secrets/<owner>/    # Per-owner credentials (Codex OAuth tokens)
+│   └── user-secrets/<owner>/    # Per-owner credentials (Codex OAuth tokens, GitHub connection for feedback)
 ├── cli-apps/                    # Installed CLI apps (read-only in the sandbox)
 ├── users/<uid>/
 │   ├── user/
@@ -71,6 +82,10 @@ data/
 │   └── knowledge_bases/...
 └── partners/<id>/               # Partner workspaces
 ```
+
+Each custom workspace stores its chat history and learning progress in `<workspace>/.deeptutor/data/`. Check **Settings → Workspaces** in each account for folders outside `data/`. The `deeptutor workspace show` command lists only the CLI's active workspace.
+
+With Docker Compose, check the host folder mounted at `/workspace`. `DEEPTUTOR_WORKSPACE_HOST` defaults to `./data/user/workspace`. If you set it to a folder outside `./data`, back up that folder separately.
 
 Deployments upgraded from the pre-v1.5 layout (a sibling `multi-user/` directory next to `data/`) are migrated automatically on first start: `multi-user/_system` moves to `data/system`, each `multi-user/<uid>` to `data/users/<uid>`.
 
@@ -97,7 +112,7 @@ Deployments upgraded from the pre-v1.5 layout (a sibling `multi-user/` directory
 - ✅ Set `cookie_secure: true` in `auth.json` to require HTTPS for the session cookie
 - ✅ Put DeepTutor behind a reverse proxy (Caddy, nginx, Traefik) with TLS termination, pointed at the frontend port (the frontend proxies `/api/*` to the backend internally — no API base needed unless backend and frontend run separately)
 - ✅ Set `cors_origins` to the exact frontend origin when auth is enabled and Web/API are cross-origin
-- ✅ Back up `data/` regularly — accounts, grants, and every workspace live under this one tree
+- ✅ Regularly back up `data/` and each external workspace, including its hidden `.deeptutor/` directory. Stop DeepTutor and all Partner processes before copying files
 - ✅ Docker: keep the `./data:/app/data` volume from `docker-compose.yml`. The sandbox runner no longer mounts `data/user/workspace` or `data/users`: it now gets `/workspace` read-only plus a writable `/workspace/outputs`, and `DEEPTUTOR_RUNNER_ALLOWED_WORKDIRS=/workspace/outputs` rejects any other workdir. `data/system`, `data/users`, and admin `data/user/settings` are no longer visible to it
 - ✅ Docker: all three Compose files set `DEEPTUTOR_WORKSPACE_ROOT=/workspace`, so every account — admin or not — is locked to that one shared content workspace, not `data/users/<uid>/user/workspace`
 

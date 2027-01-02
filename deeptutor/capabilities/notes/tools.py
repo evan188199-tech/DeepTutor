@@ -1,16 +1,30 @@
 import copy
 import json
+import re
 
 from deeptutor.co_writer.storage import get_co_writer_storage
 from deeptutor.core.tool_protocol import BaseTool, ToolDefinition, ToolParameter, ToolResult
 from deeptutor.notes.proposals import propose
+from deeptutor.notes.threads import find_thread
+
+
+def _page_link(page_id: str, title: str) -> str:
+    """A ready-made Markdown link to a notebook page.
+
+    Handed to the model whole: given only a bare path, some models rewrite it
+    into a made-up host (``https://co-writer/<id>``) that opens nothing.
+    """
+    # Angle brackets too: the page renders raw HTML once it sees a tag, so a
+    # title like ``</a><a href=...>`` would otherwise escape the link.
+    label = re.sub(r"([\\\[\]<>])", r"\\\1", " ".join(title.split()))
+    return f"[{label or 'Untitled'}](/co-writer/{page_id})"
 
 
 class NoteReadTool(BaseTool):
     def get_definition(self):
         return ToolDefinition(
             name="note_read",
-            description="Read the open notebook page with block IDs, structure and Markdown. Large pages return an outline; read a specific block_id to inspect its body.",
+            description="Read the open notebook page with block IDs, structure and Markdown. Large pages return an outline; read a specific block_id to inspect its body. When present, conversation.block_id is the block this conversation is about.",
             parameters=[
                 ToolParameter(
                     name="block_id",
@@ -25,7 +39,8 @@ class NoteReadTool(BaseTool):
         if not kwargs.get("_note_document_id"):
             return ToolResult(content="No notebook page is bound to this turn", success=False)
         try:
-            doc = get_co_writer_storage().load_document(kwargs["_note_document_id"])
+            storage = get_co_writer_storage()
+            doc = storage.load_document(kwargs["_note_document_id"])
             if doc is None:
                 raise ValueError("Page not found")
             from deeptutor.notes.blocks import walk_blocks
@@ -59,6 +74,14 @@ class NoteReadTool(BaseTool):
                 }
             else:
                 payload = doc.model_dump()
+            # The page files where a new conversation is held just after its
+            # first turn starts, so the prompt may have been built without it.
+            thread = find_thread(storage, doc.id, str(kwargs.get("_session_id") or ""))
+            if thread is not None:
+                payload["conversation"] = {
+                    "block_id": thread["block_id"],
+                    "selected_text": thread.get("quote") or "",
+                }
             return ToolResult(content=json.dumps(payload, ensure_ascii=False), success=True)
         except ValueError as exc:
             return ToolResult(content=str(exc), success=False)
@@ -142,7 +165,7 @@ class WriteNoteTool(BaseTool):
     def get_definition(self):
         return ToolDefinition(
             name="write_note",
-            description="Create an authored notebook page. To preserve an original conversation use save_favorite. Existing pages are edited through reviewable note_suggest in their editor.",
+            description="Create an authored notebook page. To preserve an original conversation use save_favorite. Existing pages are edited through reviewable note_suggest in their editor. To point the user at the new page, paste the returned `link` exactly as given.",
             parameters=[
                 ToolParameter(name="title", type="string", description="Page title"),
                 ToolParameter(
@@ -162,7 +185,12 @@ class WriteNoteTool(BaseTool):
         doc = get_co_writer_storage().create_document(title=title[:200], content=content)
         return ToolResult(
             content=json.dumps(
-                {"id": doc.id, "title": doc.title, "url": f"/co-writer/{doc.id}"},
+                {
+                    "id": doc.id,
+                    "title": doc.title,
+                    "url": f"/co-writer/{doc.id}",
+                    "link": _page_link(doc.id, doc.title),
+                },
                 ensure_ascii=False,
             ),
             success=True,
@@ -173,7 +201,7 @@ class SearchNotesTool(BaseTool):
     def get_definition(self):
         return ToolDefinition(
             name="search_notes",
-            description="Find authored notebook pages by title or full text; returns excerpts and page links. Empty query lists recent pages. Read a whole page with page_id.",
+            description="Find authored notebook pages by title or full text; returns excerpts and page links. Empty query lists recent pages. Read a whole page with page_id. To point the user at a page, paste its `link` exactly as given.",
             parameters=[
                 ToolParameter(
                     name="query", type="string", description="Text to find", required=False
@@ -201,6 +229,8 @@ class SearchNotesTool(BaseTool):
             query = str(kwargs.get("query", "")).casefold()
             results = []
             for summary in storage.list_documents():
+                if summary.archived:
+                    continue
                 doc = storage.load_document(summary.id)
                 if doc is None:
                     continue
@@ -213,6 +243,7 @@ class SearchNotesTool(BaseTool):
                             "title": doc.title,
                             "excerpt": text[max(0, pos - 100) : pos + 600],
                             "url": f"/co-writer/{doc.id}",
+                            "link": _page_link(doc.id, doc.title),
                         }
                     )
                 if len(results) >= 20:

@@ -37,9 +37,16 @@ export function ObjectiveDetail({
   };
   const evidence = report.evidence ?? [];
   const evidenceCount = report.evidence_count ?? evidence.length;
+  const effective = report.attempt_count ?? report.attempts.filter((a) => !a.voided).length;
+  const voided = report.attempts.length - effective;
   return (
     <div className="mt-1 mb-2 ml-5 space-y-3 border-l border-[var(--border)] pl-3">
-      <GateBar report={report} />
+      <GateBar report={report} effective={effective} />
+      {report.repeated_failure_candidate && (
+        <Row label={t("Possible recurring difficulty")}>
+          {t("Repeated independent failures: {{count}}", { count: report.repeated_failure_candidate.count })}
+        </Row>
+      )}
 
       {report.review && (
         <Row label={t("Spaced review")}>
@@ -78,10 +85,16 @@ export function ObjectiveDetail({
       {report.attempts.length > 0 && (
         <div>
           <div className="text-xs text-[var(--muted-foreground)]">
-            {t("Attempts ({{correct}}/{{total}} correct)", {
-              correct: report.correct_count,
-              total: report.attempts.length,
-            })}
+            {voided > 0
+              ? t("Attempts ({{correct}}/{{effective}} effective, {{voided}} voided)", {
+                  correct: report.correct_count,
+                  effective,
+                  voided,
+                })
+              : t("Attempts ({{correct}}/{{total}} correct)", {
+                  correct: report.correct_count,
+                  total: effective,
+                })}
           </div>
           <ul className="mt-1 space-y-1.5">
             {[...report.attempts].reverse().map((attempt, index) => (
@@ -89,17 +102,21 @@ export function ObjectiveDetail({
                 key={`${attempt.question_id}-${index}`}
                 className="flex gap-2 text-xs"
               >
-                {attempt.result === "partial" ? (
+                {attempt.voided ? (
+                  <span className="shrink-0 text-[var(--muted-foreground)]" title={attempt.void_reason || undefined}>
+                    {t("voided")}
+                  </span>
+                ) : attempt.result === "partial" ? (
                   <span className="shrink-0 text-amber-600 dark:text-amber-400">
                     {t("Partially correct")}
                   </span>
-                ) : attempt.is_correct ? (
+                ) : (attempt.result ? attempt.result === "correct" : attempt.is_correct) ? (
                   <Check className="mt-0.5 h-3 w-3 shrink-0 text-green-500" />
                 ) : (
                   <X className="mt-0.5 h-3 w-3 shrink-0 text-red-500" />
                 )}
                 <div className="min-w-0">
-                  <div className="text-[var(--foreground)]">
+                  <div className={attempt.voided ? "text-[var(--muted-foreground)] line-through" : "text-[var(--foreground)]"}>
                     {attempt.prompt || t("(prompt unavailable)")}
                   </div>
                   <div className="text-[var(--muted-foreground)]">
@@ -141,7 +158,7 @@ export function ObjectiveDetail({
           {missingTasks.map((task) => visualTaskLabels[task] ?? task).join(" · ")}
         </p>
       )}
-      {report.attempts.some((attempt) => attempt.independent === false) && <p className="text-xs text-[var(--muted-foreground)]">{t("Assisted practice is recorded separately from independent mastery.")}</p>}
+      {report.attempts.some((attempt) => !attempt.voided && attempt.independent === false) && <p className="text-xs text-[var(--muted-foreground)]">{t("Assisted practice is recorded separately from independent mastery.")}</p>}
       {evidence.length > 0 && (
         <div>
           <div className="text-xs text-[var(--muted-foreground)]">
@@ -185,7 +202,7 @@ export function ObjectiveDetail({
 }
 
 /** Mastery against the gate it has to clear. */
-function GateBar({ report }: { report: ObjectiveReport }) {
+function GateBar({ report, effective }: { report: ObjectiveReport; effective: number }) {
   const { t } = useTranslation();
   const qualitative = report.gate === "qualitative";
   if (report.first_pass_target != null) {
@@ -220,8 +237,8 @@ function GateBar({ report }: { report: ObjectiveReport }) {
   const thresholdPct = Math.round((report.threshold ?? 0) * 100);
   const perfectButBelowGate =
     report.gate === "quantitative" &&
-    report.attempts.length > 0 &&
-    report.correct_count === report.attempts.length &&
+    effective > 0 &&
+    report.correct_count === effective &&
     report.threshold != null &&
     report.mastery < report.threshold;
   return (
@@ -258,11 +275,11 @@ function GateBar({ report }: { report: ObjectiveReport }) {
         <p className="mt-1.5 text-[11px] leading-4 text-[var(--muted-foreground)]">
           {t(
             "Even with {{correct}}/{{total}} correct so far, mastery also weighs evidence volume, difficulty, and recent consistency. One more discriminating practice can raise it further.",
-            { correct: report.correct_count, total: report.attempts.length },
+            { correct: report.correct_count, total: effective },
           )}
         </p>
       )}
-      {qualitative && !report.mastered && report.attempts.length > 0 && (
+      {qualitative && !report.mastered && effective > 0 && (
         <p className="mt-1.5 text-[11px] leading-4 text-[var(--muted-foreground)]">
           {t(
             "Practice questions do not open this gate — it opens when you explain the idea in your own words and your tutor records that. Your answers here still count as practice.",
