@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+from collections import Counter
 import json
 import logging
 from typing import Any
 import uuid
+
+from pydantic import ValidationError
 
 from deeptutor.config.settings import limits
 from deeptutor.learning import prompts as learning_prompts
@@ -434,14 +437,24 @@ def materialize_modules(
                 reserved_objectives.add(objective_id)
             else:
                 objective_id = _new_entity_id(f"{module_id}_kp", reserved_objectives)
-            knowledge_points.append(
-                KnowledgePoint(
+            try:
+                point = KnowledgePoint(
                     id=objective_id,
                     name=name,
                     type=KnowledgeType(kp_type),
                     module_id=module_id,
+                    **(
+                        {"first_pass_target": raw_kp["first_pass_target"]}
+                        if "first_pass_target" in raw_kp
+                        else {}
+                    ),
                 )
-            )
+            except ValidationError as exc:
+                raise TopicGenerationError(
+                    f"Invalid first_pass_target for {name!r}. Use a positive integer "
+                    "for memory or procedure objectives only."
+                ) from exc
+            knowledge_points.append(point)
         if knowledge_points:
             modules.append(
                 LearningModule(
@@ -510,25 +523,32 @@ def _coverage_report(
 ) -> dict[str, Any]:
     """What the route left out, per selected source.
 
-    Matching is on the document names the model was handed, in both
-    directions: a model that answers with ``"lecture03.pdf"`` for a document
-    listed as ``"slides/lecture03.pdf"`` has covered it, and saying otherwise
-    would send the learner regenerating a route that is already complete.
+    Prefer a full path. A bare filename can stand in for a path only when
+    it identifies a single selected document, even across sources.
     """
-    covered = _covered_documents(raw_modules)
-    folded = [name.casefold() for name in covered]
+
+    def path_key(name: str) -> str:
+        return name.replace("\\", "/").casefold()
+
+    covered = {path_key(name) for name in _covered_documents(raw_modules)}
+    documents = [
+        (source.label, name, path_key(name))
+        for source in sorted(sources, key=lambda item: item.position)
+        for name in source_documents(source)
+    ]
+    path_counts = Counter(path for _, _, path in documents)
+    basename_counts = Counter(path.rsplit("/", 1)[-1] for _, _, path in documents)
     missing: list[dict[str, str]] = []
-    total = 0
-    for source in sorted(sources, key=lambda item: item.position):
-        for name in source_documents(source):
-            total += 1
-            needle = name.casefold()
-            if any(needle in item or item in needle for item in folded):
-                continue
-            missing.append({"label": source.label, "document": name})
+    for label, name, path in documents:
+        basename = path.rsplit("/", 1)[-1]
+        if (path in covered and path_counts[path] == 1) or (
+            basename in covered and basename_counts[basename] == 1
+        ):
+            continue
+        missing.append({"label": label, "document": name})
     return {
-        "documents": total,
-        "covered": max(0, total - len(missing)),
+        "documents": len(documents),
+        "covered": len(documents) - len(missing),
         # Empty when the model named nothing at all: claiming every document
         # was missed is worse than admitting the route did not say.
         "missing": missing if covered else [],
@@ -583,6 +603,14 @@ async def generate_topic_draft(
                     f"region {item['index']}: {item['reason']}" for item in discarded_modules
                 ),
             )
+    # Only raw regions retain materials. Discards use one-based positions,
+    # including regions past the cap.
+    discarded_indices = {item["index"] for item in discarded_modules}
+    retained = [
+        region
+        for index, region in enumerate(raw_modules, start=1)
+        if index not in discarded_indices
+    ]
     return {
         "description": str(data.get("description") or "").strip()[:500],
         "modules": [module.model_dump(mode="json") for module in modules],
@@ -590,7 +618,7 @@ async def generate_topic_draft(
         "discarded_module_count": len(discarded_modules),
         "discarded_modules": discarded_modules,
         "module_limit": module_limit,
-        "coverage": _coverage_report(grounded_sources, raw_modules),
+        "coverage": _coverage_report(grounded_sources, retained),
     }
 
 

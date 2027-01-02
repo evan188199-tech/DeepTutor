@@ -1,6 +1,6 @@
-"""A demonstrated pass survives later partial or wrong attempts, and a targeted
-completion of a partial answer is a correction, not new independent evidence
-(#2458).
+"""A demonstrated pass survives later partial or wrong attempts. A correct
+completion of a partial answer is practice, while a failed or partial one
+can still supply independent evidence (#2458).
 
 The gate is earned only by independent attempts. Once that evidence has
 cleared it, later attempts keep shaping the recent quality score and the
@@ -21,14 +21,17 @@ from deeptutor.learning.models import (
     KnowledgeType,
     LearningModule,
     LearningProgress,
+    QuizAttempt,
 )
 from deeptutor.learning.policy import (
     find_knowledge_point,
     is_assessed_mastered,
     is_mastered,
     next_objective,
+    objective_report,
     reviewable_tasks,
 )
+from deeptutor.learning.review_advice import repeated_failure_candidates
 from deeptutor.learning.scheduler import SpacedRepetitionScheduler
 from deeptutor.learning.service import LearningService
 from deeptutor.learning.storage import LearningStore
@@ -92,6 +95,77 @@ def service(tmp_path):
 
 
 # ── before a pass: honest gating is unchanged ─────────────────────────────
+
+
+@pytest.mark.parametrize("kind", [KnowledgeType.MEMORY, KnowledgeType.PROCEDURE])
+def test_count_goal_survives_a_miss_and_reload_but_not_a_void(service, kind):
+    progress = _progress(kind)
+    _kp(progress).first_pass_target = 2
+    _grade(service, progress, 1)
+    _grade(service, progress, 0)
+    service.save(progress)
+    progress = service.get_or_create(progress.book_id)
+    step = next_objective(progress, now=0).to_dict()
+    assert step["first_pass_correct"] == 1
+    assert step["first_pass_target"] == 2
+    assert step["threshold"] is None
+
+    _grade(service, progress, 1)
+    assert progress.mastery_levels["kp"] == pytest.approx(1.85 / 2.8)
+    assert next_objective(progress, now=0).knowledge_point_id == "kp2"
+    _grade(service, progress, 0)
+    assert is_assessed_mastered(progress, _kp(progress))
+    assert progress.repetition_states["kp"].review_count == 4
+
+    progress.quiz_attempts[0].voided = True
+    service._recompute_objective_state(progress, "kp", SpacedRepetitionScheduler())
+    report = objective_report(progress, "kp")
+    assert report["first_pass_correct"] == 1
+    assert not report["mastered"]
+
+
+def test_count_goal_requires_distinct_independent_cards_even_at_full_score(service):
+    progress = _progress()
+    point = _kp(progress)
+    point.first_pass_target = 5
+    for _ in range(4):
+        _grade(service, progress, 1)
+    assert progress.mastery_levels["kp"] == 1
+    assert not is_mastered(progress, point)
+    _grade(service, progress, 1, independent=False)
+    _grade(service, progress, 0.5)
+    _grade(service, progress, 0)
+    _grade(service, progress, 1, kp="kp2")
+    for question_id in ("kp-q0", "kp-q4", "kp-q5", "kp-q6"):
+        progress.quiz_attempts.append(
+            QuizAttempt(question_id=question_id, knowledge_point_id="kp", is_correct=True)
+        )
+    progress.quiz_attempts.append(
+        QuizAttempt(
+            question_id="completion",
+            knowledge_point_id="kp",
+            completes_question_id="kp-q5",
+            is_correct=True,
+            independent=False,
+        )
+    )
+    assert next_objective(progress, now=0).to_dict()["first_pass_correct"] == 4
+    _grade(service, progress, 1)
+    assert is_mastered(progress, point)
+
+
+def test_count_goal_never_bypasses_required_visual_evidence(service):
+    progress = _progress()
+    point = _kp(progress)
+    point.first_pass_target = 1
+    point.required_visual_tasks = ["identification"]
+    _grade(service, progress, 1)
+    assert not is_assessed_mastered(progress, point)
+    progress.learning_evidence[-1].visual_context = {
+        "task": "identification",
+        "key_status": "verified",
+    }
+    assert is_assessed_mastered(progress, point)
 
 
 def test_initial_incomplete_answers_never_open_the_gate(service):
@@ -290,6 +364,7 @@ async def test_targeted_completion_corrects_without_independent_credit(path_id):
     assert (first.result, first.independent) == ("partial", True)
     assert completion.independent is False
     assert completion.completes_question_id == partial["question_id"]
+    assert not repeated_failure_candidates(progress)
     assert progress.mastery_levels[kp_id] == before
     assert "fresh" in graded["instruction"]
 
@@ -334,18 +409,25 @@ async def test_completion_link_is_refused_unless_it_names_an_open_partial(path_i
 
 
 @pytest.mark.asyncio
-async def test_a_wrong_or_partial_completion_is_still_independent_evidence(path_id):
+@pytest.mark.parametrize(
+    ("answer", "result"), [("nonsense", "incorrect"), ("PARTIAL: only one plan", "partial")]
+)
+async def test_a_wrong_or_partial_completion_is_still_independent_evidence(path_id, answer, result):
     """The completion label must never hide a failure from the gate."""
     kp_id = await _build(path_id)
     await _ask(path_id, kp_id)
     first = await _answer(path_id, "PARTIAL: 42 but no annual comparison")
     await _ask(path_id, kp_id, expected="7", completes_question_id=first["question_id"])
-    wrong = await _answer(path_id, "nonsense")
+    completion = await _answer(path_id, answer)
 
-    assert wrong["is_correct"] is False
-    assert wrong["result"]["independent"] is True
-    attempts = _load(path_id).quiz_attempts
-    assert [a.independent for a in attempts] == [True, True]
+    assert completion["result"]["result"] == result
+    assert completion["is_correct"] is (False if result == "incorrect" else None)
+    assert completion["result"]["independent"] is True
+    progress = _load(path_id)
+    assert [a.independent for a in progress.quiz_attempts] == [True, True]
+    assert repeated_failure_candidates(progress) == {
+        kp_id: {"count": 2, "question_ids": [first["question_id"], completion["question_id"]]}
+    }
 
 
 @pytest.mark.asyncio

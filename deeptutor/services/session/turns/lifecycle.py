@@ -67,6 +67,9 @@ class TurnLifecycle:
         # frontend sends the v2 ``ask_user`` shape.
         self._inboxes: dict[str, TurnInbox] = {}
         self._reply_queues: dict[str, asyncio.Queue[dict[str, Any] | None]] = {}
+        self._warming: dict[str, asyncio.Task[None]] = {}
+        self._background: set[asyncio.Task[None]] = set()
+        self._condensing: dict[str, asyncio.Task[None]] = {}
 
     async def close(self, *, drain_timeout_seconds: float = 0.0) -> None:
         """Stop accepting work and deterministically release runtime resources."""
@@ -99,6 +102,9 @@ class TurnLifecycle:
             await asyncio.gather(*tasks, return_exceptions=True)
         async with self._lock:
             self._executions.clear()
+        stop_background = getattr(self, "_stop_background", None)
+        if stop_background is not None:
+            await stop_background()
 
         close_store = getattr(self.store, "close", None)
         if callable(close_store):
@@ -199,6 +205,7 @@ class TurnLifecycle:
         *,
         failure_code: str = "",
         retryable: bool = False,
+        branch_choices: dict[str, int | str] | None = None,
     ) -> bool:
         # A turn parked on ``ask_user`` sits at ``waiting_input``, and the
         # waiter's ``finally`` fires its restore to ``running`` through
@@ -222,6 +229,7 @@ class TurnLifecycle:
                 error=error,
                 failure_code=failure_code,
                 retryable=retryable,
+                **({"branch_choices": branch_choices} if branch_choices else {}),
             ):
                 return True
         return False

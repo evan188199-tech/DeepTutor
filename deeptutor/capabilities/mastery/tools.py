@@ -20,6 +20,7 @@ import json
 import logging
 import random
 import re
+import time
 from typing import TYPE_CHECKING, Any
 import uuid
 
@@ -54,6 +55,7 @@ from deeptutor.core.tool_protocol import BaseTool, ToolDefinition, ToolParameter
 # are imported lazily inside the call paths instead (same pattern as the other
 # builtin tools).
 from deeptutor.learning.models import (
+    MAX_FIRST_PASS_TARGET,
     InteractionStatus,
     KnowledgePoint,
     KnowledgeType,
@@ -71,13 +73,14 @@ from deeptutor.learning.policy import (
     QUALITATIVE_TYPES,
     display_mastery,
     find_knowledge_point,
+    first_pass_progress,
     gate_kind,
-    gate_threshold,
     is_mastered,
     learning_stage,
     map_summary,
     next_objective,
     path_display_name,
+    score_threshold,
     visual_achievements,
 )
 from deeptutor.learning.question_card import (
@@ -116,6 +119,16 @@ MASTERY_TOOL_NAMES: tuple[str, ...] = (
 
 _QUESTION_TYPES = ("choice", "short", "open")
 _ALLOWED_KP_TYPES = {t.value for t in KnowledgeType}
+_FIRST_PASS_TARGET = {
+    "type": ["integer", "null"],
+    "minimum": 1,
+    "maximum": MAX_FIRST_PASS_TARGET,
+    "description": (
+        "Agreed count of independent correct cards for memory/procedure only. "
+        "Omit to inherit. To reset, use null in mastery_revise. "
+        "A null in mastery_build leaves a matching objective's target unchanged."
+    ),
+}
 _BUILD_SHAPE_ERROR = (
     "mastery_build could not read any objective. Send modules as "
     '\'modules\': [{"name": "<module>", "knowledge_points": '
@@ -448,6 +461,8 @@ async def _sync_mastery_attempt_to_question_bank(
     response_time: float | None = None,
     quality: float | None = None,
     result: str = "",
+    occurred_at: float | None = None,
+    repair_revision: int = 0,
 ) -> None:
     if not session_id:
         return
@@ -485,6 +500,8 @@ async def _sync_mastery_attempt_to_question_bank(
         response_time=response_time,
         quality=quality,
         visual_context=pending.visual_context,
+        created_at=occurred_at if occurred_at is not None else time.time(),
+        repair_revision=repair_revision,
     )
     try:
         await asyncio.wait_for(record_assessment(record), timeout=5.0)
@@ -754,11 +771,11 @@ def _review_scope_refusal(
 
 
 def _prerequisite_scope_refusal(kwargs, progress, kp_id):
-    from deeptutor.learning.prerequisite_check import study_focus_id
+    from deeptutor.learning.prerequisite_check import prerequisite_focus_id
 
     if normalize_mode(kwargs.get("_mastery_session_mode")) != "study":
         return None
-    focus = study_focus_id(progress, _resolve_session_id(kwargs))
+    focus = prerequisite_focus_id(progress, _resolve_session_id(kwargs))
     if focus and kp_id != focus:
         return ToolResult(
             content="The learner selected a prerequisite check. Assess its current study focus, or wait for them to return or cancel using the study controls.",
@@ -1292,7 +1309,8 @@ class MasteryNoteExplainedTool(BaseTool):
             from deeptutor.learning.lesson_evidence import validate_evidence
             from deeptutor.learning.prerequisite_check import complete_prerequisite_return
 
-            if find_knowledge_point(tx.progress, kp_id)[0] is None:
+            point = find_knowledge_point(tx.progress, kp_id)[0]
+            if point is None:
                 raise ValueError("Unknown objective; refresh mastery_status.")
             validate_evidence(
                 service.store,
@@ -1304,6 +1322,8 @@ class MasteryNoteExplainedTool(BaseTool):
             from deeptutor.learning.module_checks import mark_module_check_help
 
             mark_module_check_help(tx, kp_id, delivered_at=matched[-1][1])
+            if point.first_pass_target is not None:
+                service.mark_first_pass_help(tx, kp_id, delivered_at=matched[-1][1])
             tx.progress.explained_objectives[kp_id] = {
                 "summary": summary,
                 "explanation_quote": quote,
@@ -1333,6 +1353,13 @@ class MasteryNoteExplainedTool(BaseTool):
             await asyncio.to_thread(service.store.mutate, path_id, note)
         except (ValueError, FileNotFoundError) as exc:
             return ToolResult(content=str(exc), success=False)
+        # A stored explanation that was delivered in the visible reply is real
+        # teaching, even when the quiz selected earlier in the turn failed. The
+        # loop uses this to end such a turn as delivered teaching instead of
+        # rejecting it as an incomplete interactive step (#2860).
+        mark_pivot = kwargs.get("_mark_teaching_pivot")
+        if callable(mark_pivot):
+            mark_pivot()
         return _json_result(
             {
                 "knowledge_point_id": kp_id,
@@ -1410,7 +1437,11 @@ class MasteryQuizTool(BaseTool):
                 "assessed through mastery_assess; quiz correctness cannot open it. "
                 "When a learner answers a statement-choice card whose correct option is "
                 "the full explanation, call mastery_assess with their label: the server "
-                "grades the statement they selected, so never ask them to retype formulas."
+                "grades the statement they selected, so never ask them to retype formulas. "
+                "For a CONCEPT/DESIGN statement-choice card, the correct option itself must "
+                "state every facet the objective asks for (including any missing facet named "
+                "by an earlier partial mastery_assess), not one facet or one counterexample; "
+                "otherwise the selected statement is graded partial again."
             ),
             parameters=[
                 ToolParameter(
@@ -2257,9 +2288,8 @@ class MasteryGradeTool(BaseTool):
             )
         pending = interaction.question
         is_correct = interaction.result.get("is_correct")
-        # Upsert on every call, including an idempotent replay: if the first
-        # best-effort sync timed out, a safe retry repairs the auxiliary
-        # question bank without duplicating the mastery attempt.
+        # A retry of an original submission can repair a timed-out auxiliary
+        # sync without duplicating the native mastery attempt.
         kp, _, _ = find_knowledge_point(progress, pending.knowledge_point_id)
         evidence_items = getattr(progress, "learning_evidence", None) or ()
         evidence = next(
@@ -2271,28 +2301,42 @@ class MasteryGradeTool(BaseTool):
             ),
             None,
         )
-        await _sync_mastery_attempt_to_question_bank(
-            path_id=path_id,
-            session_id=interaction.session_id or _resolve_session_id(kwargs),
-            turn_id=interaction.turn_id or _resolve_turn_id(kwargs),
-            pending=pending,
-            # Replays must repair the auxiliary question bank with the
-            # committed answer, not whatever a later model round supplied.
-            user_answer=interaction.user_answer,
-            is_correct=is_correct,
-            choice_options=choice_options,
-            correct_answer=expected_answer,
-            material_title=progress.name,
-            section_title=kp.name if kp else "",
-            attempt_count=getattr(evidence, "attempt_count", 1) if evidence is not None else 1,
-            hints_used=getattr(evidence, "hints_used", 0) if evidence is not None else 0,
-            confidence=getattr(evidence, "confidence", None) if evidence is not None else None,
-            response_time=getattr(evidence, "response_time", None)
-            if evidence is not None
-            else None,
-            quality=getattr(evidence, "quality", None) if evidence is not None else None,
-            result=str(interaction.result.get("result") or ""),
-        )
+        # A real card submission can explicitly retry its auxiliary sync.
+        # An ordinary tutor replay from another turn cannot import a historical
+        # opted-out assessment merely because it has been displayed again.
+        if (
+            not replayed
+            or (submitted_question_id and "_learner_message" not in kwargs)
+            or (interaction.session_id, interaction.turn_id)
+            == (_resolve_session_id(kwargs), _resolve_turn_id(kwargs))
+        ):
+            await _sync_mastery_attempt_to_question_bank(
+                path_id=path_id,
+                session_id=interaction.session_id,
+                turn_id=interaction.turn_id,
+                pending=pending,
+                # Replays must repair the auxiliary question bank with the
+                # committed answer, not whatever a later model round supplied.
+                user_answer=interaction.user_answer,
+                is_correct=False if interaction.result.get("voided") else is_correct,
+                choice_options=pending.choice_map,
+                correct_answer=pending.expected_answer,
+                material_title=progress.name,
+                section_title=kp.name if kp else "",
+                attempt_count=getattr(evidence, "attempt_count", 1) if evidence is not None else 1,
+                hints_used=getattr(evidence, "hints_used", 0) if evidence is not None else 0,
+                confidence=getattr(evidence, "confidence", None) if evidence is not None else None,
+                response_time=getattr(evidence, "response_time", None)
+                if evidence is not None
+                else None,
+                quality=getattr(evidence, "quality", None) if evidence is not None else None,
+                result="voided"
+                if interaction.result.get("voided")
+                else str(interaction.result.get("result") or ""),
+                repair_revision=interaction.result.get("repair_revision", 0),
+                occurred_at=interaction.result.get("repair_event_at")
+                or (evidence.timestamp if evidence is not None else interaction.updated_at),
+            )
         mastered = bool(kp and is_mastered(progress, kp))
         gate = gate_kind(kp) if kp else ""
         # What to do after the verdict. A qualitative objective needs its own
@@ -2305,6 +2349,12 @@ class MasteryGradeTool(BaseTool):
         # the outline rail, which correctly never moves.
         if mastered:
             next_move = "going: this objective is mastered, so continue with mastery_status.next."
+        elif kp and kp.first_pass_target is not None:
+            next_move = (
+                "going on this objective. Report first_pass_correct / first_pass_target. "
+                "Use a fresh independent question for remaining checks, or address outstanding "
+                "visual requirements if the count is met."
+            )
         elif gate == "qualitative":
             next_move = (
                 "going on the same objective — but this one is gated "
@@ -2342,7 +2392,8 @@ class MasteryGradeTool(BaseTool):
             "knowledge_point_id": pending.knowledge_point_id,
             "question_id": pending.question_id,
             "mastery": round(display_mastery(progress, kp), 3) if kp else 0.0,
-            "threshold": round(gate_threshold(kp.type), 3) if kp else 0.0,
+            "threshold": score_threshold(kp),
+            **first_pass_progress(progress, kp),
             # Which gate that number is being read against. Without it a
             # qualitative objective reports mastery 1.0 / threshold 1.0 /
             # mastered false, which is not a reading anyone can act on.
@@ -2397,6 +2448,14 @@ class MasteryGradeTool(BaseTool):
         path_id = _resolve_path_id(kwargs)
         current = service.store.get_interaction(path_id, pending.question_id)
         submitted = kwargs.get("answers")
+        # The automatic card adapter carries the actual submitted answer map.
+        # A tutor may replay cumulative state, but cannot turn older leaves
+        # into new imports by copying their stored answers into its arguments.
+        explicit_replay_ids = (
+            set(submitted)
+            if isinstance(submitted, dict) and "_learner_message" not in kwargs
+            else set()
+        )
         if isinstance(submitted, dict) and "_learner_message" in kwargs:
             actual = str(kwargs.get("_learner_message") or "")
             if any(
@@ -2434,15 +2493,38 @@ class MasteryGradeTool(BaseTool):
                 ),
                 None,
             )
-            # Repair auxiliary history on replays as well, using committed data.
-            if result["is_correct"] is not None:
+            # A partial group spans several turns. Each result belongs to its
+            # own persisted leaf assessment, even when the parent is replayed.
+            stored_leaf = service.store.get_interaction(path_id, leaf.question_id)
+            leaf_receipt = stored_leaf.result if stored_leaf is not None else {}
+            repair_at = leaf_receipt.get("repair_event_at")
+            repaired = repair_at is not None and repair_at <= progress.updated_at
+            voided = repaired and bool(leaf_receipt.get("voided"))
+            bank_session_id, bank_turn_id = (
+                (stored_leaf.session_id, stored_leaf.turn_id)
+                if stored_leaf and stored_leaf.session_id
+                else (evidence.session_id, evidence.turn_id)
+                if evidence
+                else ("", "")
+            )
+            # Only a newly graded leaf or a genuine retry of that leaf may
+            # create a card. Finishing a group after re-enabling import must
+            # not silently import previously opted-out siblings.
+            should_sync = (
+                leaf.question_id in explicit_replay_ids
+                or (bank_session_id, bank_turn_id)
+                == (_resolve_session_id(kwargs), _resolve_turn_id(kwargs))
+                if replayed
+                else leaf.question_id in interaction._newly_assessed_leaf_ids
+            )
+            if should_sync and (result["is_correct"] is not None or voided):
                 await _sync_mastery_attempt_to_question_bank(
                     path_id=path_id,
-                    session_id=interaction.session_id,
-                    turn_id=interaction.turn_id,
+                    session_id=bank_session_id,
+                    turn_id=bank_turn_id,
                     pending=leaf,
                     user_answer=interaction.answers[leaf.question_id],
-                    is_correct=result["is_correct"],
+                    is_correct=False if voided else result["is_correct"],
                     choice_options=leaf.choice_map,
                     correct_answer=leaf.expected_answer,
                     material_title=progress.name,
@@ -2452,13 +2534,22 @@ class MasteryGradeTool(BaseTool):
                     confidence=evidence.confidence if evidence else None,
                     response_time=evidence.response_time if evidence else None,
                     quality=evidence.quality if evidence else None,
-                    result=str(result.get("result") or ""),
+                    result="voided" if voided else str(result.get("result") or ""),
+                    repair_revision=leaf_receipt.get("repair_revision", 0) if repaired else 0,
+                    occurred_at=repair_at
+                    if repaired
+                    else evidence.timestamp
+                    if evidence
+                    else stored_leaf.updated_at
+                    if stored_leaf
+                    else None,
                 )
             result.update(
                 {
                     "mastery": round(display_mastery(progress, kp), 3) if kp else 0,
                     "gate": gate_kind(kp) if kp else "",
                     "mastered": bool(kp and is_mastered(progress, kp)),
+                    **first_pass_progress(progress, kp),
                 }
             )
         if not replayed:
@@ -2539,6 +2630,77 @@ def _choice_statement(
     return ""
 
 
+#: Composer text shorter than this that leads with an option label is treated
+#: as an attempted card pick, not a free-form explanation that happens to name
+#: an option. A real explanation of a concept objective is normally longer.
+_CARD_LABEL_PROSE_LIMIT = 40
+
+
+def _unclear_open_choice_label(
+    store: Any,
+    path_id: str,
+    kp_id: str,
+    message: str,
+    *,
+    session_id: str = "",
+) -> str:
+    """The option label an open-choice-card reply names without selecting it.
+
+    A learner who types ``"B 不平稳"`` in the composer instead of tapping the
+    open card has not submitted an option: the interaction is still awaiting
+    input, so grading the raw message as an explanation (and appending it to an
+    earlier partial answer) produces a false ``partial`` verdict. Return the
+    named label for such short, label-led prose so the caller can send the
+    tutor back to the card instead of grading; return ``""`` for normal text
+    or when no matching open choice card exists.
+    """
+    from deeptutor.learning.pending import is_readable_choice_answer, resolve_choice_submission
+
+    interaction = store.get_active_interaction(path_id)
+    if interaction is None:
+        return ""
+    question = interaction.question
+    if question.knowledge_point_id != kp_id:
+        return ""
+    if session_id and interaction.session_id and interaction.session_id != session_id:
+        return ""
+    if interaction.status not in {
+        InteractionStatus.REGISTERED,
+        InteractionStatus.AWAITING_INPUT,
+        InteractionStatus.ANSWERED,
+    }:
+        return ""
+    options: dict[str, str] = {}
+    for option in list(question.options or []):
+        label = str(option.label or "").strip().upper()
+        body = str(option.body or "").strip()
+        if label and body:
+            options[label] = body
+    for child in question.questions or []:
+        for option in list(child.options or []):
+            label = str(option.label or "").strip().upper()
+            body = str(option.body or "").strip()
+            if label and body:
+                options[label] = body
+    if len(options) < 2:
+        return ""
+    candidate = str(message or "").strip()
+    if not candidate or len(candidate) > _CARD_LABEL_PROSE_LIMIT:
+        return ""
+    if is_readable_choice_answer(candidate, options):
+        return ""
+    resolved = resolve_choice_submission(candidate, options)
+    if not resolved:
+        return ""
+    if re.match(
+        rf"^(?:选(?:择)?|答案是?|我选)?\s*{re.escape(resolved)}(?![A-Za-z0-9])",
+        candidate,
+        re.IGNORECASE,
+    ):
+        return resolved
+    return ""
+
+
 class MasteryAssessTool(BaseTool):
     """Record the qualitative (CONCEPT / DESIGN) gate from a Feynman check."""
 
@@ -2550,12 +2712,17 @@ class MasteryAssessTool(BaseTool):
                 "learner explains it in their own words (a Feynman-style check). "
                 "If the learner answers a statement-choice card, pass their label: the server "
                 "replaces it with the full statement they selected before grading. "
+                "If a choice card is open for this objective and the learner's message only names "
+                "an option in prose (not a recorded card pick or a full explanation), the tool "
+                "refuses and tells you to re-present the card with mastery_quiz; do not grade it. "
                 "The server evaluates the actual learner explanation against the objective and current sources; "
                 "a model-supplied pass flag cannot grant mastery. This is the gate for these "
                 "objective types. For MEMORY / PROCEDURE objectives use "
                 "mastery_quiz + mastery_grade instead. "
                 "Against an incomplete objective-scoped teaching packet only its covered facets "
                 "are assessed, and the result records that limit. "
+                "Grading evidence is prepared with mastery_prepare_lesson for the whole objective "
+                "without a focus; a focused packet is refused as assessment evidence. "
                 "A non-passing result may carry `next_step`: ask for exactly the missing element "
                 "it names (explain it first if it was not taught yet), not other sub-questions. "
                 "When only a focus-scoped PDF packet exists, the first call prepares objective-scoped "
@@ -2630,6 +2797,8 @@ class MasteryAssessTool(BaseTool):
                 success=False,
             )
         session_id, turn_id = _resolve_session_id(kwargs), _resolve_turn_id(kwargs)
+        # Keep streaming on the live turn while grading and syncing the same submission.
+        assessment_turn_id = str(kwargs.get("_assessment_turn_id") or "").strip() or turn_id
         card_question_id = str(kwargs.get("_mastery_answer_question_id") or "")
         from deeptutor.learning.prerequisite_check import prerequisite_binding
 
@@ -2649,6 +2818,8 @@ class MasteryAssessTool(BaseTool):
                 _prerequisite_mode(kwargs),
                 question=card_interaction.question if card_interaction else None,
             )
+        report = kwargs.get("_assessment_outcome")
+        report = report if callable(report) else (lambda _outcome: None)
         # A statement-choice card sends only its label back as the learner's
         # message; grade the statement they picked, not the letter — but only
         # against the server-side interaction for the card answered this turn.
@@ -2664,6 +2835,35 @@ class MasteryAssessTool(BaseTool):
             )
             if statement:
                 learner_answer = statement
+            else:
+                unclear = await asyncio.to_thread(
+                    _unclear_open_choice_label,
+                    service.store,
+                    path_id,
+                    kp_id,
+                    learner_answer,
+                    session_id=session_id,
+                )
+                if unclear:
+                    report("not_recorded")
+                    return _json_result(
+                        {
+                            "knowledge_point_id": kp_id,
+                            "status": "card_selection_unclear",
+                            "recorded": False,
+                            "attempted_label": unclear,
+                            "instruction": (
+                                "The learner has an open statement-choice card for this objective, and "
+                                f"their message only names option {unclear}. Nothing was assessed or "
+                                "recorded. Do not call mastery_assess or mastery_grade on it. Call "
+                                "mastery_quiz with pending_action='resume' to put the same card back "
+                                "in front of the learner and ask them to tap an option; if they meant "
+                                "to write a free-form explanation, wait for that instead."
+                            ),
+                        },
+                        meta_key="mastery_assess",
+                        success=False,
+                    )
         from deeptutor.learning.lesson_evidence import (
             COVERED_SOURCES,
             CoverageGap,
@@ -2675,9 +2875,8 @@ class MasteryAssessTool(BaseTool):
         from deeptutor.runtime.stream_bus import get_bus
         from deeptutor.services.llm.config import LLMConfigError, get_llm_config
 
-        report = kwargs.get("_assessment_outcome")
-        report = report if callable(report) else (lambda _outcome: None)
         claim_preparation = kwargs.get("_claim_assessment_preparation")
+        tutor_prompt = kwargs.get("_assessment_tutor_prompt")
         scheduler = scheduler_for_path(service.store, path_id)
 
         async def assess():
@@ -2685,9 +2884,10 @@ class MasteryAssessTool(BaseTool):
                 path_id,
                 kp_id,
                 learner_answer=learner_answer,
+                tutor_prompt=tutor_prompt() if callable(tutor_prompt) else "",
                 scheduler=scheduler,
                 session_id=session_id,
-                turn_id=turn_id,
+                turn_id=assessment_turn_id,
                 mastery_mode=_prerequisite_mode(kwargs),
                 prerequisite_binding=binding,
             )
@@ -2773,14 +2973,17 @@ class MasteryAssessTool(BaseTool):
             (
                 item.learner_answer
                 for item in reversed(progress.learning_evidence)
-                if item.knowledge_point_id == kp_id and item.assessment_type == "qualitative"
+                if item.knowledge_point_id == kp_id
+                and item.assessment_type == "qualitative"
+                and item.session_id == session_id
+                and item.turn_id == assessment_turn_id
             ),
             learner_answer,
         )
         await _sync_qualitative_to_question_bank(
             path_id=path_id,
             session_id=session_id,
-            turn_id=turn_id,
+            turn_id=assessment_turn_id,
             knowledge_point_id=kp_id,
             knowledge_point_name=kp.name,
             passed=passed,
@@ -2800,7 +3003,7 @@ class MasteryAssessTool(BaseTool):
             "mastered": mastered,
             "mastery": round(display_mastery(progress, kp), 3),
             "next": next_step,
-            "instruction": _assess_next_move(mastered, next_step),
+            "instruction": _assess_next_move(mastered, next_step, passed=passed),
         }
         if not passed and receipt.get("missing"):
             # Follow-ups that circle around the gap earn "correct!" in chat and
@@ -2810,7 +3013,9 @@ class MasteryAssessTool(BaseTool):
                 + receipt["missing"]
                 + ". If it was not taught yet in this conversation, briefly explain it from the "
                 "sources first, then ask for it. Do not ask other sub-questions before it. "
-                "Record the reply with mastery_assess."
+                "Record the reply with mastery_assess. If you check again with a statement-choice "
+                "card, its correct option must state this missing element together with the facets "
+                "already covered, completely, so the selected statement can pass on its own."
             )
             if not mastered:
                 # The generic "explain it again" move would compete with it.
@@ -2818,13 +3023,23 @@ class MasteryAssessTool(BaseTool):
         return _json_result(payload, meta_key="mastery_assess")
 
 
-def _assess_next_move(mastered: bool, next_step: dict) -> str:
+def _assess_next_move(mastered: bool, next_step: dict, *, passed: bool = True) -> str:
     """What to do after a final qualitative verdict.
 
     ``mastery_grade`` already says this for cards. Without it, a passing
     explanation tends to end the turn on an announcement of the next topic,
     which leaves the learner nothing to answer.
     """
+    if not passed and mastered:
+        # #4211: a failed re-assessment keeps the gate cleared — by earlier
+        # evidence or a learner override — so never credit this attempt with
+        # the pass.
+        return (
+            "This attempt did not pass. The objective was already marked as "
+            "mastered, so its gate stays cleared: explain what was wrong or "
+            "missing in this attempt (for a partial result, name the missing "
+            "part) and do not claim this attempt cleared the gate."
+        )
     if not mastered:
         return (
             "The gate is not cleared. Explain the gap this explanation left "
@@ -2927,7 +3142,11 @@ class MasteryRepairQuestionTool(BaseTool):
                 ToolParameter(
                     name="expected_answer",
                     type="string",
-                    description="The corrected answer key. Required when action is correct. For choice questions, pass the exact full body text of the correct option, never its letter.",
+                    description=(
+                        "The corrected answer key. Required when action is correct. For choice "
+                        "questions, pass the full option body. If that body is itself an option "
+                        "label, enclose it in backticks, for example `A`."
+                    ),
                     required=False,
                 ),
             ],
@@ -2961,7 +3180,10 @@ class MasteryRepairQuestionTool(BaseTool):
             return ToolResult(content=str(exc), success=False)
 
         kp, _, section_title = find_knowledge_point(progress, details["knowledge_point_id"])
-        if details["session_id"] and details["question_id"]:
+        bank_session_id = details["question_bank_session_id"]
+        bank_turn_id = details["question_bank_turn_id"]
+        if bank_session_id and details["question_id"] and details["prompt"]:
+            evidence = details["question_bank_evidence"]
             pending = PendingQuestion(
                 question_id=details["question_id"],
                 knowledge_point_id=details["knowledge_point_id"],
@@ -2975,18 +3197,27 @@ class MasteryRepairQuestionTool(BaseTool):
                     else details["explanation"]
                 ),
                 difficulty=details["difficulty"],
+                visual_context=details["visual_context"],
             )
             await _sync_mastery_attempt_to_question_bank(
                 path_id=path_id,
-                session_id=details["session_id"],
-                turn_id=details["turn_id"],
+                session_id=bank_session_id,
+                turn_id=bank_turn_id,
                 pending=pending,
                 user_answer=details["user_answer"],
                 is_correct=False if details["action"] == "void" else details["is_correct"],
                 result="voided" if details["action"] == "void" else details.get("result", ""),
                 choice_options=details["options"] or None,
                 correct_answer=details["expected_answer"],
+                material_title=progress.name,
+                repair_revision=details["repair_revision"],
                 section_title=section_title or (kp.name if kp is not None else ""),
+                attempt_count=evidence.get("attempt_count", 1),
+                hints_used=evidence.get("hints_used", 0),
+                confidence=evidence.get("confidence"),
+                response_time=evidence.get("response_time"),
+                quality=evidence.get("quality"),
+                occurred_at=details["repair_event_at"],
             )
         payload = {
             "status": "repaired",
@@ -3131,6 +3362,7 @@ class MasteryBuildTool(BaseTool):
                                             "type": "string",
                                             "enum": sorted(_ALLOWED_KP_TYPES),
                                         },
+                                        "first_pass_target": _FIRST_PASS_TARGET,
                                         "client_ref": {
                                             "type": "string",
                                             "description": (
@@ -3197,12 +3429,15 @@ class MasteryBuildTool(BaseTool):
             mode = "replace"
 
         service = _new_service()
-        new_modules, relation_refs, error = _parse_modules_with_refs(
-            kwargs.get("modules"),
-            path_id,
-            0,
-            fallback_module_name=str(kwargs.get("path_name") or "").strip()[:200],
-        )
+        try:
+            new_modules, relation_refs, error = _parse_modules_with_refs(
+                kwargs.get("modules"),
+                path_id,
+                0,
+                fallback_module_name=str(kwargs.get("path_name") or "").strip()[:200],
+            )
+        except ValueError as exc:
+            return ToolResult(content=str(exc), success=False)
         if error:
             return ToolResult(content=error, success=False)
 
@@ -3441,7 +3676,10 @@ class MasteryProfileTool(BaseTool):
                         "results require learner_report evidence and strategy. Evidence is a "
                         "literal quote from the current learner message, never silence "
                         "or your own explanation. Upsert supplies the whole entry; remove "
-                        "supplies only kind/op/key. Limits: 6 preferences, 12 observations."
+                        "supplies only kind/op/key. Limits: 6 preferences, 12 observations. "
+                        "When adding an entry would exceed a limit the call is rejected and "
+                        "lists the existing keys; if the new entry is still needed, resend one "
+                        "batch that removes an obsolete key and upserts the new entry."
                     ),
                     # Pydantic's generated titles repeat the field names.
                     items=_without_annotations(
@@ -3600,6 +3838,7 @@ class MasteryReviseTool(BaseTool):
                 "knowledge_point_id": {"type": "string"},
                 "name": {"type": "string"},
                 "type": {"type": "string", "enum": sorted(_ALLOWED_KP_TYPES)},
+                "first_pass_target": _FIRST_PASS_TARGET,
                 "prerequisite_ids": {
                     "type": "array",
                     "items": {"type": "string"},
@@ -3618,6 +3857,7 @@ class MasteryReviseTool(BaseTool):
             "properties": {
                 "name": {"type": "string"},
                 "type": {"type": "string", "enum": sorted(_ALLOWED_KP_TYPES)},
+                "first_pass_target": _FIRST_PASS_TARGET,
                 "prerequisite_ids": {
                     "type": "array",
                     "items": {"type": "string"},
@@ -3640,7 +3880,8 @@ class MasteryReviseTool(BaseTool):
                 "module's stated objective (read it from mastery_status); when "
                 "the learner wants something the objective does not cover, say "
                 "so and offer mastery_build instead of quietly widening the "
-                "module. Rewriting a knowledge point resets its progress; a "
+                "module. Changing only first_pass_target preserves progress. "
+                "Rewriting a knowledge point resets its progress; a "
                 "knowledge point the learner has already mastered cannot be "
                 "rewritten or removed. When one coordinated adjustment touches "
                 "SEVERAL modules, pass them together as modules=[{module_id, "
@@ -3877,6 +4118,7 @@ class MasteryReviseTool(BaseTool):
                         "type": kp.type.value,
                         "prerequisite_ids": kp.prerequisite_ids,
                         "topic_source_ids": kp.topic_source_ids,
+                        **first_pass_progress(progress, kp),
                     }
                     for kp in points
                 ],
@@ -4447,15 +4689,33 @@ def _revise_points(
         # silently retyped a waypoint would change which gate it has to clear.
         kp_type = str(raw.get("type") or "").strip().lower()
         resolved = KnowledgeType(kp_type) if kp_type in _ALLOWED_KP_TYPES else kp.type
+        # A target-only change is a policy edit. Keep the same card history.
+        target = raw.get("first_pass_target", kp.first_pass_target if resolved == kp.type else None)
+        prerequisites = relation_values(raw, "prerequisite_ids", kp.prerequisite_ids)
+        sources = relation_values(raw, "topic_source_ids", kp.topic_source_ids)
+        visual_tasks = raw.get("required_visual_tasks", kp.required_visual_tasks)
+        if (
+            "first_pass_target" in raw
+            and name == kp.name
+            and resolved == kp.type
+            and set(prerequisites) == set(kp.prerequisite_ids)
+            and set(sources) == set(kp.topic_source_ids)
+            and set(visual_tasks) == set(kp.required_visual_tasks)
+        ):
+            points.append(
+                KnowledgePoint.model_validate({**kp.model_dump(), "first_pass_target": target})
+            )
+            continue
         points.append(
             KnowledgePoint(
                 id=_revised_point_id(module.id, taken),
                 name=name,
                 type=resolved,
+                first_pass_target=target,
                 module_id=module.id,
-                prerequisite_ids=relation_values(raw, "prerequisite_ids", kp.prerequisite_ids),
-                topic_source_ids=relation_values(raw, "topic_source_ids", kp.topic_source_ids),
-                required_visual_tasks=raw.get("required_visual_tasks", kp.required_visual_tasks),
+                prerequisite_ids=prerequisites,
+                topic_source_ids=sources,
+                required_visual_tasks=visual_tasks,
             )
         )
         rewrite_ids[kp.id] = points[-1].id
@@ -4486,6 +4746,7 @@ def _revise_points(
                     if isinstance(raw, dict)
                     else []
                 ),
+                first_pass_target=raw.get("first_pass_target") if isinstance(raw, dict) else None,
                 required_visual_tasks=(raw.get("required_visual_tasks") or [])
                 if isinstance(raw, dict)
                 else [],
@@ -4556,9 +4817,11 @@ def _parse_modules_with_refs(
                     name=kp_name,
                     type=KnowledgeType(kp_type),
                     module_id=module_id,
-                    required_visual_tasks=(raw_kp.get("required_visual_tasks") or [])
-                    if isinstance(raw_kp, dict)
-                    else [],
+                    **{
+                        key: raw_kp[key]
+                        for key in ("required_visual_tasks", "first_pass_target")
+                        if isinstance(raw_kp, dict) and raw_kp.get(key) is not None
+                    },
                 )
             )
             relation_refs[kps[-1].id] = RelationRefs(
@@ -4639,7 +4902,7 @@ class MasteryPrepareLessonTool(BaseTool):
     def get_definition(self) -> ToolDefinition:
         return ToolDefinition(
             name="mastery_prepare_lesson",
-            description="Privately prepare source evidence for the next teaching or practice step within an objective; this does not display source pages to the learner. To intentionally show a teaching image, use rag with an exact source view and presentation=teaching; use presentation=reveal after an answer. Reuses validated evidence. A partial packet supports teaching only its covered material and alone does not authorize assessment; use a specific focus to resolve the evidence needed for a question and its key. Omit focus to prepare objective-scoped evidence for a concept or design assessment. For requested exam questions, focus on actual questions and solutions in the selected question bank, not merely topic summaries. Administrative discussion, learner feedback and outline edits do not require preparation. Uses only the path's selected materials.",
+            description="Privately prepare source evidence for the next teaching or practice step within an objective; this does not display source pages to the learner. To intentionally show a teaching image, use rag with an exact source view and presentation=teaching; use presentation=reveal after an answer. Reuses validated evidence. A partial packet supports teaching only its covered material and alone does not authorize assessment. To grade a concept/design objective with mastery_assess, call this once for the objective without a focus: only that objective-scoped packet is kept for grading, and a focused packet is refused as assessment evidence. Use a specific focus to resolve the evidence needed for teaching or for a question and its key. For requested exam questions, focus on actual questions and solutions in the selected question bank, not merely topic summaries. Administrative discussion, learner feedback and outline edits do not require preparation. Uses only the path's selected materials.",
             parameters=[
                 ToolParameter(
                     name="knowledge_point_id",

@@ -159,10 +159,20 @@ function apply(state) {
   slowLogsBtn.textContent = state.logs || 'Logs';
 
   const hasProblem = phase === 'error' || phase === 'stopped';
-  loading.hidden = hasProblem;
+  const choosing = phase === 'choose';
+  el('connection').hidden = !choosing;
+  el('local').textContent = state.localLabel;
+  el('server-label').textContent = state.serverLabel;
+  el('connect').textContent = state.connectLabel;
+  el('choose').textContent = state.chooseLabel;
+  logsBtn.hidden = Boolean(state.remote);
+  el('invalid-server').textContent = state.detail || '';
+  el('invalid-server').hidden = !state.detail;
+  if (choosing && lastPhase !== phase) el('server').value = state.server || '';
+  loading.hidden = hasProblem || choosing;
   problem.hidden = !hasProblem;
 
-  if (hasProblem) {
+  if (hasProblem || choosing) {
     resetSlowTimer(false);
     problemTitle.textContent = state.title || '';
     problemBody.textContent = state.message || '';
@@ -177,18 +187,24 @@ function apply(state) {
       : (STEP_PROGRESS[state.step] ?? currentProgress);
     setProgress(phase === 'stopping' ? target : Math.max(currentProgress, target));
     setStep(state.message || '');
-    resetSlowTimer(phase === 'starting' && !state.contentVisible);
+    resetSlowTimer(phase === 'starting' && !state.contentVisible && !state.remote);
   }
 
   lastPhase = phase;
 }
 
+el('local').addEventListener('click', () => void window.desktop.connect({ mode: 'local' }));
+el('choose').addEventListener('click', () => void window.desktop.choose());
+el('remote-form').addEventListener('submit', event => {
+  event.preventDefault();
+  void window.desktop.connect({ mode: 'remote', url: el('server').value.trim() });
+});
 trayBtn.addEventListener('mousedown', event => event.preventDefault());
 trayBtn.addEventListener('click', () => void window.desktop.minimizeToTray());
 retryBtn.addEventListener('click', () => {
   slowHint.hidden = true;
   currentProgress = 8;
-  void window.desktop.restart();
+  void window.desktop.restart().catch(showUnreachableShell);
 });
 logsBtn.addEventListener('click', () => void window.desktop.logs());
 slowLogsBtn.addEventListener('click', () => void window.desktop.logs());
@@ -196,12 +212,22 @@ slowLogsBtn.addEventListener('click', () => void window.desktop.logs());
 window.desktop.onStatus(apply);
 
 // Synchronously hydrate before first paint so theme, language, and copy never flash.
+const showUnreachableShell = () => {
+  root.dataset.phase = 'error';
+  loading.hidden = true;
+  problem.hidden = false;
+  retryBtn.textContent ||= 'Retry';
+  logsBtn.textContent ||= 'Logs';
+  problemTitle.textContent = 'Desktop shell unavailable';
+  problemBody.textContent = 'The start page could not reach the desktop process.';
+  problemDetail.textContent = 'Retry, and check the runtime log if this repeats.';
+};
 try {
   const initial = window.desktop.initialStatus?.();
   if (initial) apply(initial);
-  else void window.desktop.status().then(apply);
+  else void window.desktop.status().then(apply).catch(showUnreachableShell);
 } catch {
-  void window.desktop.status().then(apply);
+  void window.desktop.status().then(apply).catch(showUnreachableShell);
 }
 
 requestAnimationFrame(() => {

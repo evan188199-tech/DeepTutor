@@ -41,6 +41,32 @@ function report(overrides: Partial<ObjectiveReport> = {}): ObjectiveReport {
 }
 
 describe("objective gate bar", () => {
+  it("separates the first pass count from recent accuracy and outstanding visual work", () => {
+    render(
+      <ObjectiveDetail
+        report={report({
+          type: "procedure",
+          gate: "quantitative",
+          mastery: 0.661,
+          threshold: null,
+          first_pass_target: 2,
+          first_pass_correct: 2,
+          required_visual_tasks: ["comparison", "table_graph"],
+          demonstrated_visual_tasks: ["comparison", "identification"],
+        })}
+        zh={false}
+      />,
+    );
+    expect(screen.getByText("2/2")).toBeVisible();
+    expect(screen.getByText(/Recent score · 66%/)).toBeVisible();
+    expect(screen.getByText("1 / 2")).toBeVisible();
+    expect(
+      screen.getByText(/Independent visual evidence is still required.*Read a table or graph/),
+    ).toBeVisible();
+    expect(screen.queryByText(/Comparison/)).toBeNull();
+    expect(screen.queryByText(/Quantitative gate/)).toBeNull();
+  });
+
   it("does not draw quiz accuracy as progress toward a qualitative gate", () => {
     // The reading that made this necessary: mastery 1.0 against threshold 1.0
     // on an objective that is not mastered. Shown as a bar it says "full, yet
@@ -65,6 +91,23 @@ describe("objective gate bar", () => {
     render(<ObjectiveDetail report={detail} zh={false} />);
     expect(screen.getByText("Partially correct")).toBeTruthy();
     expect(screen.getByText("Attempts (0/1 correct)")).toBeTruthy();
+  });
+
+  it("keeps voided attempts visible without counting them towards the gate", () => {
+    const detail = report({ gate: "quantitative", mastery: 0, correct_count: 0, attempt_count: 0 });
+    detail.attempts[0] = { ...detail.attempts[0], voided: true, void_reason: "duplicate" };
+    render(<ObjectiveDetail report={detail} zh={false} />);
+    expect(screen.getByText("Attempts (0/0 effective, 1 voided)")).toBeTruthy();
+    expect(screen.getByTitle("duplicate").textContent).toBe("Voided");
+    expect(screen.queryByText(/Even with/)).toBeNull();
+  });
+
+  it("counts only live attempts when the server omits the effective count", () => {
+    const detail = report({ gate: "quantitative", mastery: 0.5 });
+    detail.attempts.push({ ...detail.attempts[0], voided: true, question_id: "old" });
+    render(<ObjectiveDetail report={detail} zh={false} />);
+    expect(screen.getByText("Attempts (1/1 effective, 1 voided)")).toBeTruthy();
+    expect(screen.getByText(/Even with 1\/1 correct/)).toBeTruthy();
   });
 
   it("fills the bar once the qualitative gate actually opens", () => {

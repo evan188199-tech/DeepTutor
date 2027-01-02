@@ -20,6 +20,7 @@ import hashlib
 import json
 import logging
 from pathlib import Path
+import re
 import sqlite3
 import threading
 import time
@@ -53,6 +54,11 @@ _schema_lock = threading.RLock()
 _initialized_db_paths: set[Path] = set()
 _T = TypeVar("_T")
 MAX_TOPIC_FOLDER_NAME_LEN = 60
+_PATH_WITH_STATUS = """
+    SELECT p.*, m.status AS topic_status FROM mastery_paths p
+    LEFT JOIN mastery_topic_meta m ON m.path_id = p.path_id
+    WHERE p.path_id = ?
+"""
 # How long an explanation that needs clarification is kept for the follow-up.
 PENDING_EXPLANATION_TTL_SECONDS = 24 * 3600
 _ACTIVE_INTERACTION_STATES = (
@@ -116,6 +122,21 @@ class TopicFolderNotFoundError(LearningStoreError):
 
 class TopicFolderNameConflictError(LearningStoreError):
     """Raised when a folder name is already taken (case-insensitively)."""
+
+
+def _replace_topic_folders(conn: sqlite3.Connection, path_id: str, folder_ids: list[str]) -> None:
+    """Called within the create or filing transaction. A missing folder rolls it all back."""
+    conn.execute("DELETE FROM mastery_topic_memberships WHERE path_id = ?", (path_id,))
+    for folder_id in dict.fromkeys(folder_ids):
+        inserted = conn.execute(
+            """
+            INSERT INTO mastery_topic_memberships (path_id, folder_id)
+            SELECT ?, folder_id FROM mastery_topic_folders WHERE folder_id = ?
+            """,
+            (path_id, folder_id),
+        )
+        if not inserted.rowcount:
+            raise TopicFolderNotFoundError(f"Folder {folder_id!r} not found")
 
 
 class LearningTransaction:
@@ -358,6 +379,33 @@ class LearningTransaction:
         ).fetchone()
         return self._interaction_from_row(row)
 
+    def reviewed_clarification(self, interaction: MasteryInteraction) -> bool:
+        """Check that the current reply, not a superseded one, was left ungraded."""
+        result = interaction.result
+        if not (
+            interaction.question.question_type in {"open", "short"}
+            and not interaction.question.visual_context
+            and result.get("final") is False
+            and result.get("needs_clarification") is True
+            and result.get("result") == "ungraded"
+        ):
+            return False
+        # A revised answer may still carry the previous non-final receipt.
+        # Match the last durable event for this card before allowing archival.
+        row = self._conn.execute(
+            """
+            SELECT event_type FROM mastery_events
+            WHERE path_id = ?
+              AND event_type IN ('interaction.answered', 'assessment.revised',
+                                 'practice.ungraded', 'attempt.recorded')
+              AND coalesce(json_extract(payload_json, '$.interaction_id'),
+                           json_extract(payload_json, '$.question_id')) = ?
+            ORDER BY id DESC LIMIT 1
+            """,
+            (self.progress.book_id, interaction.interaction_id),
+        ).fetchone()
+        return row is not None and row[0] == "practice.ungraded"
+
     def withdrawal_history(self) -> list[dict]:
         """Card history outlives an outline edit or a progress reset."""
         return [
@@ -470,7 +518,13 @@ class LearningTransaction:
             self.touch()
         return int(cursor.rowcount)
 
-    def put_topic(self, metadata: TopicMetadata, sources: list[TopicSource]) -> None:
+    def put_topic(
+        self,
+        metadata: TopicMetadata,
+        sources: list[TopicSource],
+        *,
+        folder_ids: list[str] | None = None,
+    ) -> None:
         """Persist product metadata and the ordered source set in this unit."""
 
         if metadata.path_id != self.progress.book_id:
@@ -480,9 +534,9 @@ class LearningTransaction:
         self._conn.execute(
             """
             INSERT INTO mastery_topic_meta (
-                path_id, goal, description, emoji, map_seed, status, folder_id,
+                path_id, goal, description, emoji, map_seed, status,
                 created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(path_id) DO UPDATE SET
                 goal = excluded.goal,
                 description = excluded.description,
@@ -498,11 +552,12 @@ class LearningTransaction:
                 metadata.emoji,
                 int(metadata.map_seed),
                 metadata.status,
-                metadata.folder_id,
                 metadata.created_at,
                 now,
             ),
         )
+        if folder_ids is not None:
+            _replace_topic_folders(self._conn, metadata.path_id, folder_ids)
         self._conn.execute(
             "DELETE FROM mastery_topic_sources WHERE path_id = ?",
             (metadata.path_id,),
@@ -533,6 +588,19 @@ class LearningTransaction:
             "topic.updated",
             {"source_count": len(sources), "status": metadata.status},
         )
+
+    def set_topic_archived(self, archived: bool) -> None:
+        """Change only the topic's visibility, retaining sources and review settings."""
+        status = "archived" if archived else "active"
+        changed = self._conn.execute(
+            "UPDATE mastery_topic_meta SET status = ?, updated_at = ? "
+            "WHERE path_id = ? AND status <> ?",
+            (status, time.time(), self.progress.book_id, status),
+        )
+        if changed.rowcount:
+            self.progress.topic_archived = archived
+            self.touch()
+            self.emit("topic.updated", {"status": status})
 
     def topic_sources(self) -> list[TopicSource]:
         """Read this path's source set on the transaction connection."""
@@ -628,6 +696,11 @@ class LearningStore:
                         owner_session_id TEXT NOT NULL DEFAULT ''
                     );
 
+                    CREATE TABLE IF NOT EXISTS mastery_detached_sessions (
+                        session_id TEXT PRIMARY KEY,
+                        path_id TEXT NOT NULL
+                    );
+
                     -- Membership, not history: at most one row per session.
                     -- The unique index below is what makes a conversation
                     -- claimed by two paths structurally impossible.
@@ -709,7 +782,7 @@ class LearningStore:
                         emoji TEXT NOT NULL DEFAULT '🧭',
                         map_seed INTEGER NOT NULL DEFAULT 0,
                         status TEXT NOT NULL DEFAULT 'active',
-                        folder_id TEXT NOT NULL DEFAULT '',
+                        pinned INTEGER NOT NULL DEFAULT 0,
                         created_at REAL NOT NULL,
                         updated_at REAL NOT NULL
                     );
@@ -776,6 +849,7 @@ class LearningStore:
                     """
                 )
                 self._converge_single_membership(conn)
+                self._migrate_topic_memberships(conn)
                 interaction_columns = {
                     str(row["name"])
                     for row in conn.execute("PRAGMA table_info(mastery_interactions)")
@@ -840,24 +914,46 @@ class LearningStore:
             _initialized_db_paths.add(db_path)
 
     @staticmethod
-    def _ensure_topic_folder_column(conn: sqlite3.Connection) -> None:
-        """Give databases created before topic folders their filing column.
-
-        Every existing path lands in Uncategorized (``''``); nothing else about
-        it changes.
-        """
-
-        columns = {
-            str(row["name"]) for row in conn.execute("PRAGMA table_info(mastery_topic_meta)")
-        }
-        if "folder_id" not in columns:
+    def _migrate_topic_memberships(conn: sqlite3.Connection) -> None:
+        """Import valid single-folder assignments once, including archived topics."""
+        migration = "mastery_topic_memberships_v1"
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            columns = {row["name"] for row in conn.execute("PRAGMA table_info(mastery_topic_meta)")}
+            if "pinned" not in columns:
+                conn.execute(
+                    "ALTER TABLE mastery_topic_meta ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0"
+                )
+            if conn.execute(
+                "SELECT 1 FROM mastery_schema_migrations WHERE name = ?", (migration,)
+            ).fetchone():
+                return
             conn.execute(
-                "ALTER TABLE mastery_topic_meta ADD COLUMN folder_id TEXT NOT NULL DEFAULT ''"
+                """
+                CREATE TABLE mastery_topic_memberships (
+                    path_id TEXT NOT NULL REFERENCES mastery_topic_meta(path_id) ON DELETE CASCADE,
+                    folder_id TEXT NOT NULL REFERENCES mastery_topic_folders(folder_id) ON DELETE CASCADE,
+                    PRIMARY KEY (path_id, folder_id)
+                )
+                """
             )
-        conn.execute(
-            "CREATE INDEX IF NOT EXISTS idx_mastery_topic_meta_folder "
-            "ON mastery_topic_meta(folder_id)"
-        )
+            conn.execute(
+                "CREATE INDEX idx_mastery_topic_memberships_folder "
+                "ON mastery_topic_memberships(folder_id, path_id)"
+            )
+            if "folder_id" in columns:
+                conn.execute(
+                    """
+                    INSERT INTO mastery_topic_memberships (path_id, folder_id)
+                    SELECT m.path_id, f.folder_id FROM mastery_topic_meta m
+                    JOIN mastery_topic_folders f ON f.folder_id = m.folder_id
+                    WHERE m.folder_id <> ''
+                    """
+                )
+            conn.execute(
+                "INSERT INTO mastery_schema_migrations(name, applied_at) VALUES (?, ?)",
+                (migration, time.time()),
+            )
 
     @staticmethod
     def _converge_single_membership(conn: sqlite3.Connection) -> None:
@@ -935,6 +1031,8 @@ class LearningStore:
     @staticmethod
     def _progress_from_row(row: sqlite3.Row) -> LearningProgress:
         progress = LearningProgress.model_validate(json.loads(row["state_json"]))
+        if "topic_status" in row.keys():
+            progress.topic_archived = row["topic_status"] == "archived"
         progress.version = int(row["revision"])
         return progress
 
@@ -1182,9 +1280,7 @@ class LearningStore:
         path_id = self._validate_id(book_id)
         self._import_legacy_if_needed(path_id)
         with self._connect() as conn:
-            row = conn.execute(
-                "SELECT * FROM mastery_paths WHERE path_id = ?", (path_id,)
-            ).fetchone()
+            row = conn.execute(_PATH_WITH_STATUS, (path_id,)).fetchone()
         return self._progress_from_row(row) if row is not None else None
 
     def list_learning_evidence(
@@ -1227,9 +1323,7 @@ class LearningStore:
         bounded_limit = max(1, min(int(limit), 1000))
         with self._connect() as conn:
             conn.execute("BEGIN")
-            row = conn.execute(
-                "SELECT * FROM mastery_paths WHERE path_id = ?", (path_id,)
-            ).fetchone()
+            row = conn.execute(_PATH_WITH_STATUS, (path_id,)).fetchone()
             if row is None:
                 return None, [], 0
             evidence_rows = conn.execute(
@@ -1380,9 +1474,7 @@ class LearningStore:
             conn.execute("BEGIN IMMEDIATE")
             tx: LearningTransaction | None = None
             try:
-                row = conn.execute(
-                    "SELECT * FROM mastery_paths WHERE path_id = ?", (path_id,)
-                ).fetchone()
+                row = conn.execute(_PATH_WITH_STATUS, (path_id,)).fetchone()
                 created = row is None
                 if created:
                     if not create:
@@ -1492,6 +1584,13 @@ class LearningStore:
         with self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             try:
+                conn.execute(
+                    """
+                    INSERT OR REPLACE INTO mastery_detached_sessions (session_id, path_id)
+                    SELECT session_id, path_id FROM mastery_path_sessions WHERE path_id = ?
+                    """,
+                    (path_id,),
+                )
                 conn.execute("DELETE FROM mastery_paths WHERE path_id = ?", (path_id,))
                 conn.commit()
             except Exception:
@@ -1522,6 +1621,27 @@ class LearningStore:
             if conn.execute("SELECT 1 FROM mastery_paths WHERE path_id = ?", (path_id,)).fetchone():
                 return True
         return self._path(path_id).exists()
+
+    def conversation_paths(self, session_ids: list[str]) -> tuple[dict[str, str], dict[str, str]]:
+        """Read current and former bindings from one database snapshot."""
+        if not session_ids:
+            return {}, {}
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                WITH requested(session_id) AS (SELECT value FROM json_each(?))
+                SELECT session_id, path_id, 1 AS active FROM mastery_path_sessions
+                WHERE session_id IN (SELECT session_id FROM requested)
+                UNION ALL
+                SELECT session_id, path_id, 0 AS active FROM mastery_detached_sessions
+                WHERE session_id IN (SELECT session_id FROM requested)
+                """,
+                (json.dumps(session_ids),),
+            ).fetchall()
+        return (
+            {row["session_id"]: row["path_id"] for row in rows if row["active"]},
+            {row["session_id"]: row["path_id"] for row in rows if not row["active"]},
+        )
 
     def list_all(self) -> list[str]:
         with self._connect() as conn:
@@ -1621,8 +1741,7 @@ class LearningStore:
 
     # ---- account Mastery Path folders --------------------------------------
     #
-    # Folders only change where a path is listed. Filing writes the one
-    # ``mastery_topic_meta.folder_id`` cell and never goes through ``mutate``,
+    # Filing only updates the membership table and never goes through mutate,
     # so a path's revision, outline, sessions, evidence and review schedule
     # stay exactly as they were, and an in-flight tutor turn is not disturbed.
 
@@ -1649,8 +1768,8 @@ class LearningStore:
                 """
                 SELECT f.*, COUNT(m.path_id) AS path_count
                 FROM mastery_topic_folders f
-                LEFT JOIN mastery_topic_meta m
-                    ON m.folder_id = f.folder_id AND m.status = 'active'
+                LEFT JOIN mastery_topic_memberships link ON link.folder_id = f.folder_id
+                LEFT JOIN mastery_topic_meta m ON m.path_id = link.path_id AND m.status = 'active'
                 GROUP BY f.folder_id
                 ORDER BY f.name COLLATE NOCASE, f.created_at
                 """
@@ -1711,54 +1830,41 @@ class LearningStore:
         return self._folder_from_row(row)
 
     def delete_topic_folder(self, folder_id: str) -> bool:
-        """Remove a folder; the paths filed in it move to Uncategorized."""
+        """The foreign key cascades to this folder's memberships only."""
         folder_id = self._validate_id(folder_id)
         with self._connect() as conn:
-            conn.execute("BEGIN IMMEDIATE")
-            try:
+            return (
                 conn.execute(
-                    "UPDATE mastery_topic_meta SET folder_id = '' WHERE folder_id = ?",
-                    (folder_id,),
-                )
-                cursor = conn.execute(
-                    "DELETE FROM mastery_topic_folders WHERE folder_id = ?",
-                    (folder_id,),
-                )
-                conn.commit()
-            except Exception:
-                conn.rollback()
-                raise
+                    "DELETE FROM mastery_topic_folders WHERE folder_id = ?", (folder_id,)
+                ).rowcount
+                == 1
+            )
+
+    def set_topic_pinned(self, path_id: str, pinned: bool) -> bool:
+        """Change atlas ordering without advancing the path revision or either timestamp."""
+        path_id = self._validate_id(path_id)
+        with self._connect() as conn:
+            cursor = conn.execute(
+                "UPDATE mastery_topic_meta SET pinned = ? WHERE path_id = ?",
+                (pinned, path_id),
+            )
         return cursor.rowcount == 1
 
     def move_topic_to_folder(self, path_id: str, folder_id: str) -> bool:
-        """File one path; an empty ``folder_id`` returns it to Uncategorized.
+        """Compatibility for callers that replace the selection with one folder."""
+        return self.set_topic_folders(path_id, [folder_id] if folder_id else [])
 
-        Returns ``False`` when the path has no topic metadata, and raises
-        ``TopicFolderNotFoundError`` for an unknown folder.
-        """
+    def set_topic_folders(self, path_id: str, folder_ids: list[str]) -> bool:
+        """Replace the entire folder selection, leaving the learning aggregate alone."""
         path_id = self._validate_id(path_id)
-        if folder_id:
-            folder_id = self._validate_id(folder_id)
-        with self._connect() as conn:
+        with self._connect() as conn, conn:
             conn.execute("BEGIN IMMEDIATE")
-            try:
-                if folder_id and (
-                    conn.execute(
-                        "SELECT 1 FROM mastery_topic_folders WHERE folder_id = ?",
-                        (folder_id,),
-                    ).fetchone()
-                    is None
-                ):
-                    raise TopicFolderNotFoundError(f"Folder {folder_id!r} not found")
-                cursor = conn.execute(
-                    "UPDATE mastery_topic_meta SET folder_id = ? WHERE path_id = ?",
-                    (folder_id, path_id),
-                )
-                conn.commit()
-            except Exception:
-                conn.rollback()
-                raise
-        return cursor.rowcount == 1
+            if not conn.execute(
+                "SELECT 1 FROM mastery_topic_meta WHERE path_id = ?", (path_id,)
+            ).fetchone():
+                return False
+            _replace_topic_folders(conn, path_id, folder_ids)
+            return True
 
     # ---- account Reading learning records --------------------------------
 
@@ -1976,6 +2082,7 @@ class LearningStore:
         if progress is None:
             return None
         with self._connect() as conn:
+            conn.execute("BEGIN")
             meta_row = conn.execute(
                 "SELECT * FROM mastery_topic_meta WHERE path_id = ?", (path_id,)
             ).fetchone()
@@ -1986,7 +2093,18 @@ class LearningStore:
                 """,
                 (path_id,),
             ).fetchall()
-        return self._topic_from_rows(path_id, progress, meta_row, source_rows)
+            folders = [
+                self._folder_from_row(row)
+                for row in conn.execute(
+                    """
+                    SELECT f.* FROM mastery_topic_memberships link
+                    JOIN mastery_topic_folders f ON f.folder_id = link.folder_id
+                    WHERE link.path_id = ? ORDER BY link.rowid
+                    """,
+                    (path_id,),
+                )
+            ]
+        return self._topic_from_rows(path_id, progress, meta_row, source_rows, folders)
 
     def _topic_from_rows(
         self,
@@ -1994,6 +2112,7 @@ class LearningStore:
         progress: LearningProgress,
         meta_row: sqlite3.Row | None,
         source_rows: list[sqlite3.Row],
+        folders: list[TopicFolder],
     ) -> MasteryTopic:
         if meta_row is None:
             metadata = TopicMetadata(
@@ -2010,7 +2129,8 @@ class LearningStore:
                 emoji=meta_row["emoji"] or "🧭",
                 map_seed=int(meta_row["map_seed"] or self._default_map_seed(path_id)),
                 status=meta_row["status"] or "active",
-                folder_id=meta_row["folder_id"] or "",
+                folder_id=folders[0].folder_id if folders else "",
+                pinned=bool(meta_row["pinned"]),
                 created_at=float(meta_row["created_at"]),
                 updated_at=float(meta_row["updated_at"]),
             )
@@ -2028,12 +2148,12 @@ class LearningStore:
             )
             for row in source_rows
         ]
-        return MasteryTopic(metadata=metadata, sources=sources)
+        return MasteryTopic(metadata=metadata, sources=sources, folders=folders)
 
     def list_topic_snapshots(
         self,
         *,
-        status: str = "active",
+        status: str | None = "active",
     ) -> list[
         tuple[
             LearningProgress,
@@ -2042,15 +2162,15 @@ class LearningStore:
             MasteryInteraction | None,
         ]
     ]:
-        """Read the atlas in a constant number of bounded SQLite queries."""
+        """Read one atlas snapshot. Pass status=None to include archived topics."""
 
         with self._connect() as conn:
             conn.execute("BEGIN")
             progress_rows = conn.execute(
                 """
-                SELECT p.* FROM mastery_paths p
+                SELECT p.*, m.status AS topic_status FROM mastery_paths p
                 JOIN mastery_topic_meta m ON m.path_id = p.path_id
-                WHERE m.status = ?
+                WHERE m.status = COALESCE(?, m.status)
                 ORDER BY p.updated_at DESC
                 """,
                 (status,),
@@ -2058,16 +2178,25 @@ class LearningStore:
             meta_rows = {
                 str(row["path_id"]): row
                 for row in conn.execute(
-                    "SELECT * FROM mastery_topic_meta WHERE status = ?",
+                    "SELECT * FROM mastery_topic_meta WHERE status = COALESCE(?, status)",
                     (status,),
                 ).fetchall()
             }
+            folders: dict[str, list[TopicFolder]] = {}
+            for row in conn.execute(
+                """
+                SELECT link.path_id, f.* FROM mastery_topic_memberships link
+                JOIN mastery_topic_folders f ON f.folder_id = link.folder_id
+                ORDER BY link.rowid
+                """
+            ):
+                folders.setdefault(row["path_id"], []).append(self._folder_from_row(row))
             source_rows: dict[str, list[sqlite3.Row]] = {}
             for row in conn.execute(
                 """
                 SELECT s.* FROM mastery_topic_sources s
                 JOIN mastery_topic_meta m ON m.path_id = s.path_id
-                WHERE m.status = ?
+                WHERE m.status = COALESCE(?, m.status)
                 ORDER BY s.path_id, s.position ASC, s.created_at ASC
                 """,
                 (status,),
@@ -2080,7 +2209,7 @@ class LearningStore:
                     SELECT b.path_id, COUNT(*) AS session_count
                     FROM mastery_path_sessions b
                     JOIN mastery_topic_meta m ON m.path_id = b.path_id
-                    WHERE m.status = ?
+                    WHERE m.status = COALESCE(?, m.status)
                     GROUP BY b.path_id
                     """,
                     (status,),
@@ -2093,7 +2222,7 @@ class LearningStore:
                     f"""
                     SELECT i.* FROM mastery_interactions i
                     JOIN mastery_topic_meta m ON m.path_id = i.path_id
-                    WHERE m.status = ? AND i.status IN ({placeholders})
+                    WHERE m.status = COALESCE(?, m.status) AND i.status IN ({placeholders})
                     """,  # nosec B608 - generated placeholders; values remain bound
                     (status, *_ACTIVE_INTERACTION_STATES),
                 ).fetchall()
@@ -2111,6 +2240,7 @@ class LearningStore:
                         progress,
                         meta_rows.get(path_id),
                         source_rows.get(path_id, []),
+                        folders.get(path_id, []),
                     ),
                     session_counts.get(path_id, 0),
                     LearningTransaction._interaction_from_row(active_rows.get(path_id)),
@@ -2148,7 +2278,14 @@ class LearningStore:
 
     # ---- explicit path/session ownership ---------------------------------
 
-    def bind_session(self, path_id: str, session_id: str, *, owns_path: bool = False) -> None:
+    def bind_session(
+        self,
+        path_id: str,
+        session_id: str,
+        *,
+        owns_path: bool = False,
+        lease_turn_id: str | None = None,
+    ) -> None:
         """Make ``path_id`` the one path this conversation is on.
 
         Membership is exclusive and always current: a conversation that moves
@@ -2170,6 +2307,16 @@ class LearningStore:
         with self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             try:
+                lease = self._lease_from_row(
+                    conn.execute(
+                        "SELECT * FROM mastery_path_leases WHERE path_id = ? AND session_id = '__path_api__'",
+                        (path_id,),
+                    ).fetchone()
+                )
+                # An API operation may bind its own module-check session, but
+                # another caller must not race a path mutation or deletion.
+                if lease is not None and lease.turn_id != lease_turn_id:
+                    raise PathLeaseConflictError(lease)
                 previous = conn.execute(
                     "SELECT path_id FROM mastery_path_sessions WHERE session_id = ?",
                     (session_id,),
@@ -2189,6 +2336,10 @@ class LearningStore:
                     "SELECT 1 FROM mastery_paths WHERE path_id = ?", (path_id,)
                 ).fetchone()
                 if row is None:
+                    # Named topics are provisioned by the topic API. A stale
+                    # tab must not turn a deleted topic into a fresh scratchpad.
+                    if re.fullmatch(r"topic_[0-9a-f]{32}", path_id):
+                        raise ValueError("Mastery topic not found")
                     progress = LearningProgress(book_id=path_id)
                     progress.version = 1
                     progress.updated_at = now

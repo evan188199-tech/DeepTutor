@@ -44,6 +44,7 @@ import { useMeasuredHeight } from "@/hooks/useMeasuredHeight";
 import { useResearchOutlineContinuation } from "@/hooks/useResearchOutlineContinuation";
 import {
   fetchMasteryAskHint,
+  selectStudyPoint,
   setMasterySessionMode as setMasterySessionMode_api,
 } from "@/lib/learning-api";
 import { notify } from "@/lib/notifications";
@@ -61,6 +62,7 @@ import { workspaceActionNeedsConfiguration } from "@/lib/workspace-mode";
 import { ActivityHeader } from "@/components/activity";
 
 import { ModeSwitch } from "./ModeSwitch";
+import { MasteryQuestionReview } from "@/components/space/learning/MasteryQuestionReview";
 import { MasteryPathCrumb } from "@/components/layout/instance-crumbs";
 import { buildMasteryAnswerTurn } from "@/lib/mastery-answer-turn";
 import { PageBarSlot, usePageBarOffers } from "@/components/layout/PageChrome";
@@ -69,7 +71,6 @@ import { topicDisplayName } from "./format";
 
 import { ProgressRing } from "./ProgressRing";
 import { StudyOutline } from "./StudyOutline";
-import { PrerequisiteCheckPanel } from "./PrerequisiteCheckPanel";
 
 const OUTLINE_STORAGE_KEY = "dt.mastery.outline";
 
@@ -132,8 +133,17 @@ const SaveToNotebookModal = dynamic(
   () => import("@/components/notebook/SaveToNotebookModal"),
   { ssr: false },
 );
+// Loaded after the page: the line waits for the topic anyway.
+const WaypointGate = dynamic(
+  () => import("./WaypointGate").then((module) => module.WaypointGate),
+  { ssr: false },
+);
 const ModuleCheckSession = dynamic(
   () => import("./ModuleCheckPanel").then(module => module.ModuleCheckSession),
+  { ssr: false },
+);
+const PrerequisiteCheckPanel = dynamic(
+  () => import("./PrerequisiteCheckPanel").then(module => module.PrerequisiteCheckPanel),
   { ssr: false },
 );
 
@@ -292,6 +302,17 @@ export function MasteryStudy({
   const notebookFallbackTitle = topic
     ? topicDisplayName(topic, t)
     : t("Mastery Path");
+  const viewerConversation = useMemo(() => {
+    // Optimistic messages have no persisted branch to attach a side chat to.
+    const leaf = state.messages.findLast(
+      ({ id }) => typeof id === "number" && id > 0,
+    );
+    return {
+      title: state.sessionTitle.trim() || notebookFallbackTitle,
+      leafMessageId: typeof leaf?.id === "number" ? leaf.id : null,
+      language: state.language,
+    };
+  }, [notebookFallbackTitle, state.language, state.messages, state.sessionTitle]);
   const { modalMessages: notebookSaveMessages, payload: notebookSavePayload } =
     useMemo(
       () =>
@@ -632,6 +653,24 @@ export function MasteryStudy({
   );
   // A generated hint can still refer to the path's due review.
   const waypointHint = waypoint.id && askHint?.pointId === waypoint.id ? askHint.hint : "";
+  const canSelectPoint = sessionMode === "study" && !!routeSessionId &&
+    state.sessionId === routeSessionId && !modeBusy && !state.isStreaming &&
+    !sessionLoading && !sessionError && !reservedForModuleCheck &&
+    !topic.prerequisite_check && topic.next.action !== "answer_pending";
+  const onSelectPoint = canSelectPoint ? async (pointId: string) => {
+    if (!routeSessionId) return;
+    setModeBusy(true);
+    try {
+      const updated = await selectStudyPoint(pathId, routeSessionId, pointId, topic.path_revision);
+      acceptTopic(updated);
+      if (outlineSheetOpen) closeOutlineSheet();
+    } catch (error) {
+      notify(error instanceof Error ? error.message : t("The mode could not be changed"), { tone: "error" });
+      refreshTopic();
+    } finally {
+      setModeBusy(false);
+    }
+  } : undefined;
   const completed = topic.map.counts.mastered;
   const total = topic.map.counts.total;
 
@@ -779,6 +818,7 @@ export function MasteryStudy({
             topic={topic}
             currentPointId={waypoint.id}
             justMasteredId={celebration?.pointId ?? null}
+            onSelectPoint={onSelectPoint}
             collapsed={!outlineOpen}
             onToggleCollapsed={toggleOutline}
           />
@@ -816,6 +856,9 @@ export function MasteryStudy({
                     question "have we started learning yet?" is asked by
                     someone scrolled halfway down, not by someone looking at a
                     blank screen. */}
+                {sessionMode === "review" && !sessionLoading && !sessionError && (
+                  <MasteryQuestionReview key={pathId} pathId={pathId} />
+                )}
                 {MODE_PRESENTATION[sessionMode].noteKey && (
                   <p className="mb-6 rounded-xl bg-[rgb(var(--dt-ink,55_53_47)/0.035)] px-3.5 py-2.5 text-[12px] leading-5 text-[var(--muted-foreground)]">
                     {t(MODE_PRESENTATION[sessionMode].noteKey)}
@@ -972,12 +1015,13 @@ export function MasteryStudy({
               ref={composerBoxRef}
               className="shrink-0 bg-[var(--background)]"
             >
+              {sessionMode !== "outline" && waypoint.id === topic.next.knowledge_point_id && <WaypointGate step={topic.next} />}
               <MasteryComposer
                 placeholder={t("Ask your tutor about “{{waypoint}}”…", {
                   waypoint: waypoint.name,
                 })}
                 askHint={waypointHint}
-                disabled={sessionLoading}
+                disabled={sessionLoading || modeBusy}
                 draftPersistence={Boolean(routeSessionId)}
                 prefillInputRef={prefillInputRef}
               />
@@ -1005,6 +1049,7 @@ export function MasteryStudy({
               topic={topic}
               currentPointId={waypoint.id}
               justMasteredId={celebration?.pointId ?? null}
+              onSelectPoint={onSelectPoint}
               collapsed={false}
               onToggleCollapsed={closeOutlineSheet}
             />
@@ -1028,6 +1073,7 @@ export function MasteryStudy({
         ref={viewerPanelRef}
         open={viewerOpen}
         sessionId={state.sessionId}
+        conversation={viewerConversation}
         activity={sessionActivity}
         onClose={() => setViewerOpen(false)}
         onAutoOpen={() => setViewerOpen(true)}

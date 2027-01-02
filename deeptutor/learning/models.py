@@ -5,7 +5,15 @@ import re
 import time
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    PrivateAttr,
+    StrictInt,
+    field_validator,
+    model_validator,
+)
 
 _KNOWLEDGE_TYPE_LEGACY: dict[str, str] = {
     "记忆型": "memory",
@@ -78,12 +86,29 @@ class LearningStage(str, Enum):
         return cls(mapped) if mapped else None
 
 
-class KnowledgePoint(BaseModel):
+# Targets round-trip through the web editor as JavaScript numbers.
+MAX_FIRST_PASS_TARGET = 2**53 - 1
+
+
+class ObjectiveRequirements(BaseModel):
+    type: KnowledgeType
+    first_pass_target: StrictInt | None = Field(default=None, ge=1, le=MAX_FIRST_PASS_TARGET)
+
+    @model_validator(mode="after")
+    def _quantitative_target(self):
+        if self.first_pass_target is not None and self.type not in (
+            KnowledgeType.MEMORY,
+            KnowledgeType.PROCEDURE,
+        ):
+            raise ValueError("first_pass_target applies only to memory and procedure objectives")
+        return self
+
+
+class KnowledgePoint(ObjectiveRequirements):
     model_config = ConfigDict(extra="ignore")
 
     id: str
     name: str
-    type: KnowledgeType
     module_id: str
     # Required objectives, not a presentation order. Empty on legacy paths.
     prerequisite_ids: list[str] = Field(default_factory=list)
@@ -143,10 +168,9 @@ class QuizAttempt(BaseModel):
     previous_error_status: Literal["active", "retrying", "review", "graduated"] | None = None
     independent: bool = True
     visual_context: dict[str, Any] = Field(default_factory=dict)
-    # Set when this attempt only completed the missing part of an earlier
-    # partial answer. It corrects that assessment in place of a new one: the
-    # partial grade stays, and the completion is practice, not independent
-    # evidence for the mastery gate (#2458).
+    # Links a follow-up to an earlier partial answer. A correct completion
+    # is practice. A wrong or partial one still counts as independent
+    # evidence when the learner received no help (#2458).
     completes_question_id: str = ""
     # Actual assistance, distinct from the result-dependent completion mark,
     # so correcting a grade can restore independence without erasing help.
@@ -529,6 +553,10 @@ class MasteryInteraction(BaseModel):
     result: dict[str, Any] = Field(default_factory=dict)
     created_at: float = Field(default_factory=time.time)
     updated_at: float = Field(default_factory=time.time)
+    # Transient receipt of the current native grade transaction. A cumulative
+    # group result also includes previously graded siblings, which must not
+    # become fresh automatic imports after a preference change.
+    _newly_assessed_leaf_ids: set[str] = PrivateAttr(default_factory=set)
 
     @property
     def skipped_group_results(self) -> dict[str, dict[str, Any]]:
@@ -624,9 +652,9 @@ class TopicMetadata(BaseModel):
     emoji: str = "🧭"
     map_seed: int = 0
     status: Literal["active", "archived"] = "active"
-    #: The learner's folder for this path; empty means Uncategorized. Filing a
-    #: path is presentation only and never touches its learning state.
+    #: First membership for clients that display a single folder.
     folder_id: str = ""
+    pinned: bool = False
     created_at: float = Field(default_factory=time.time)
     updated_at: float = Field(default_factory=time.time)
 
@@ -646,6 +674,7 @@ class MasteryTopic(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     metadata: TopicMetadata
+    folders: list[TopicFolder] = Field(default_factory=list)
     sources: list[TopicSource] = Field(default_factory=list)
 
 
@@ -895,6 +924,15 @@ class LearningProgress(BaseModel):
     # Which review interval strategy this path schedules with. ``None`` is the
     # built-in default template — also how every pre-strategy aggregate reads.
     review_strategy: ReviewStrategyBinding | None = None
+    # Pause the automatic queue without changing the schedule or mastery evidence.
+    reviews_paused: bool = False
+    # Derived from topic metadata on read. Archiving never edits an explicit pause.
+    topic_archived: bool = Field(default=False, exclude=True)
+
+    @property
+    def reviews_suspended(self) -> bool:
+        return self.topic_archived or self.reviews_paused
+
     repetition_states: dict[str, RepetitionState] = Field(default_factory=dict)
     review_queue: list[ReviewTask] = Field(default_factory=list)
     # A learner may explicitly claim prior mastery.  Policy exposes this as a
@@ -904,6 +942,8 @@ class LearningProgress(BaseModel):
     # Temporarily skipped objectives. These never count as mastered; routing
     # just prefers any other eligible waypoint until only deferred ones remain.
     deferred_objectives: dict[str, DeferredObjective] = Field(default_factory=dict)
+    # Learner-selected waypoints are local to the study session, never grades.
+    study_selections: dict[str, str] = Field(default_factory=dict)
     prerequisite_check: PrerequisiteCheck | None = None
     explained_objectives: dict[str, dict[str, Any]] = Field(default_factory=dict)
     # A single outstanding question; grading reads its expected answer so the
@@ -916,6 +956,11 @@ class LearningProgress(BaseModel):
     version: int = 0
     created_at: float = Field(default_factory=time.time)
     updated_at: float = Field(default_factory=time.time)
+
+    @property
+    def active_review_queue(self) -> list[ReviewTask]:
+        """Reviews eligible for reminders. Keep the stored queue intact for resuming."""
+        return [] if self.reviews_suspended else self.review_queue
 
 
 __all__ = [
