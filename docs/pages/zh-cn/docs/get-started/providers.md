@@ -153,6 +153,7 @@ PNG 和 JPEG 原图分别发给配置的图片描述模型和向量服务。查�
 | Parallel | `parallel` | API key | 附较长的网页摘录 |
 | Valyu | `valyu` | API key | 附带网页正文 |
 | Kagi | `kagi` | API key | 返回搜索结果 |
+| TinyFish | API key | 带摘要的排序结果（默认美国/英文） |
 | You.com | `you` | API key | 搜索结果，附相关段落 |
 | Firecrawl | `firecrawl` | API key | 可附带整页抽取 |
 | Olostep | `olostep` | API key | 带描述的排序链接 |

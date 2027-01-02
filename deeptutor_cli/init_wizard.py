@@ -246,6 +246,13 @@ SEARCH_PROVIDERS: tuple[SearchProviderSpec, ...] = (
         hint="web and academic sources",
     ),
     SearchProviderSpec(
+        name="tinyfish",
+        label="TinyFish",
+        requires_api_key=True,
+        env_keys=("TINYFISH_API_KEY", "SEARCH_API_KEY"),
+        hint="ranked web results with snippets",
+    ),
+    SearchProviderSpec(
         name="kagi",
         label="Kagi",
         requires_api_key=True,

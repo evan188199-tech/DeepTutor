@@ -582,6 +582,7 @@ const PROVIDER_LABELS: Record<string, string> = {
   deepseek: "DeepSeek",
   olostep: "Olostep",
   specstream: "SpecStream",
+  tinyfish: "TinyFish",
   webrouter: "WebRouter",
 };
 

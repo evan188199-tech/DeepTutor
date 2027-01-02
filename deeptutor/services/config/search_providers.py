@@ -67,6 +67,7 @@ SEARCH_PROVIDERS: dict[str, SearchProviderSpec] = {
     "linkup": SearchProviderSpec(label="Linkup", requires_api_key=True, soft_fallback=False),
     "parallel": SearchProviderSpec(label="Parallel", requires_api_key=True, soft_fallback=False),
     "valyu": SearchProviderSpec(label="Valyu", requires_api_key=True, soft_fallback=False),
+    "tinyfish": SearchProviderSpec(label="TinyFish", requires_api_key=True, soft_fallback=False),
     "kagi": SearchProviderSpec(label="Kagi", requires_api_key=True, soft_fallback=False),
     "serper": SearchProviderSpec(label="Serper", requires_api_key=True, soft_fallback=False),
     "serply": SearchProviderSpec(label="Serply", requires_api_key=True, soft_fallback=False),
