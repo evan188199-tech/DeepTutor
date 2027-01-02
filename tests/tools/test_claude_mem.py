@@ -470,7 +470,11 @@ class TestLoopbackWorkerProtocol:
             closed_port = sock.getsockname()[1]
         offline_tool = ClaudeMemTool(
             client=ClaudeMemClient(
-                ClaudeMemConfig(base_url=f"http://127.0.0.1:{closed_port}", timeout_s=0.5)
+                ClaudeMemConfig(
+                    base_url=f"http://127.0.0.1:{closed_port}",
+                    default_project="deeptutor",
+                    timeout_s=0.5,
+                )
             )
         )
         r4 = await offline_tool.execute(action="recall", project="deeptutor", query="anything")
