@@ -6,15 +6,17 @@ from datetime import datetime, timezone
 import io
 import json
 import sqlite3
+import tempfile
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
 from openpyxl.chart import BarChart, Reference
 import pytest
 
 from deeptutor.api.routers import practice, question_notebook
 from deeptutor.core.assessment import ASSESSMENT_SOURCES
+from deeptutor.services.practice.exporting import export_questions
 from deeptutor.services.practice.importing import normalize_question, preview
 from deeptutor.services.practice.scheduler import DAY, day_bounds, schedule
 from deeptutor.services.practice.storage import PracticeStore, ReviewConflict
@@ -602,6 +604,71 @@ def test_daily_scheduler_and_dst():
     assert (
         schedule(hard, "good", now)["interval_days"] >= schedule(hard, "hard", now)["interval_days"]
     )
+
+
+@pytest.mark.parametrize("rating", ["hard", "good", "easy"])
+def test_same_day_reviews_do_not_grow_the_interval(rating):
+    state = first = schedule({}, "good", 0)
+    for minute in (5, 10, 15, 20):
+        state = schedule(state, rating, minute * 60)
+    assert state["interval_days"] == first["interval_days"]
+
+
+@pytest.mark.parametrize("rating, days", [("hard", 10), ("good", 20), ("easy", 26)])
+def test_an_early_review_counts_the_days_since_the_last_answer(rating, days):
+    state = {"interval_days": 10, "review_count": 2, "last_review_at": 0, "due_at": 10 * DAY}
+    assert schedule(state, rating, 8 * DAY)["interval_days"] == days
+    assert schedule(state, rating, 2 * DAY)["interval_days"] == 10
+
+
+def test_the_due_day_counts_as_on_time_even_when_it_has_26_hours():
+    noon = datetime(2026, 10, 25, 12, tzinfo=timezone.utc).timestamp()
+    start, end = day_bounds("Antarctica/Troll", noon)
+    assert end - start == 26 * 3600
+    state = schedule({}, "good", end - 1800 - 3 * DAY)
+    assert schedule(state, "good", start)["interval_days"] == 7.5
+    assert schedule(state, "good", state["due_at"] - 26 * 3600)["interval_days"] < 7.5
+
+
+@pytest.mark.parametrize("rating, days", [("hard", 3.6), ("good", 150), ("easy", 195)])
+def test_a_late_review_counts_the_days_since_the_last_answer(rating, days):
+    late = schedule(schedule({}, "good", 0), rating, 60 * DAY)
+    assert late["interval_days"] == days
+    assert late["due_at"] == (60 + days) * DAY
+
+
+@pytest.mark.parametrize("hours", [-6, 0, 8])
+def test_reviews_on_the_due_day_keep_the_daily_schedule(hours):
+    state = schedule({}, "good", 0)
+    for days in (7.5, 18.75, 46.875, 117.188):
+        state = schedule(state, "good", state["due_at"] + hours * 3600)
+        assert state["interval_days"] == days
+
+
+@pytest.mark.parametrize(
+    "rating, days", [("again", 0.007), ("hard", 12), ("good", 25), ("easy", 32.5)]
+)
+@pytest.mark.parametrize(
+    "timestamps",
+    [
+        {"due_at": 10 * DAY, "last_review_at": None},
+        {"due_at": 10 * DAY},
+        {"last_review_at": 0},
+        {},
+    ],
+)
+def test_reviews_without_timestamps_keep_the_interval_schedule(rating, days, timestamps):
+    state = {
+        "entry_id": 1,
+        "version": 2,
+        "interval_days": 10,
+        "ease": 2.5,
+        "streak": 0,
+        "lapses": 0,
+        "review_count": 2,
+        **timestamps,
+    }
+    assert schedule(state, rating, 60 * DAY)["interval_days"] == days
 
 
 @pytest.mark.parametrize(
@@ -1467,12 +1534,116 @@ def test_exported_quiz_aliases_can_be_reimported(
     store, _, client = bank
     options = {"A": "Sun", "B": "Earth"} if "choice" in kind else {}
     seed(store, question_type=kind, options=options, correct_answer=answer)
-    for fmt in ("json", "csv"):
+    for fmt in ("json", "csv", "xlsx"):
         export = client.post("/practice/export", json={"format": fmt})
         result = preview(export.content, f"bank.{fmt}")
         assert not result["errors"]
         (row,) = result["questions"]
         assert (row["question_type"], row["correct_answer"]) == (expected_type, expected_answer)
+
+
+def test_export_xlsx_keeps_every_value_as_text_and_roundtrips(bank):
+    store, _, client = bank
+    assert client.post("/practice/export", json={"format": "xlsx"}).status_code == 404
+    entry = seed(
+        store,
+        question="=1+1",
+        question_type="multi_choice",
+        options={"A": "-5", "B": "#N/A", "C": "007"},
+        correct_answer="A,C",
+        explanation="Stray characters: \x0crac{1}{2}\ufffe",
+    )
+    cat_id = client.post("/bank/categories", json={"name": "alpha, beta"}).json()["id"]
+    client.post(f"/bank/entries/{entry['id']}/categories", json={"category_id": cat_id})
+
+    response = client.post("/practice/export", json={"format": "xlsx"})
+    assert response.status_code == 200
+    assert response.headers["content-type"].endswith("spreadsheetml.sheet")
+    assert 'filename="question-bank.xlsx"' in response.headers["content-disposition"]
+    header, row = load_workbook(io.BytesIO(response.content)).active.iter_rows()
+    cells = dict(zip([cell.value for cell in header], row, strict=True))
+    for column, value in {"question": "=1+1", "A": "-5", "B": "#N/A", "C": "007"}.items():
+        assert (cells[column].value, cells[column].data_type) == (value, "s")
+
+    result = preview(response.content, "question-bank.xlsx")
+    assert result["errors"] == []
+    (question,) = result["questions"]
+    assert question["question"] == "=1+1"
+    assert question["options"] == {"A": "-5", "B": "#N/A", "C": "007"}
+    assert question["correct_answer"] == "A,C"
+    assert question["explanation"] == "Stray characters: rac{1}{2}"
+    assert question["user_answer"] == "A"
+    assert question["tags"] == ["alpha, beta"]
+
+
+def test_export_markdown_reads_as_an_exam_and_can_be_reimported(bank):
+    store, _, client = bank
+    assert client.post("/practice/export", json={"format": "md"}).status_code == 404
+    questions = [
+        ("Which number is prime?", "single_choice", {"A": "9", "B": "11"}, "B", "11 = 1 × 11"),
+        ("Which are even?", "multi_choice", {"A": "2", "B": "3", "C": "4"}, "A,C", ""),
+        ("The Earth is flat.", "true_false", {"T": "True", "F": "False"}, "F", ""),
+        ("Solve $x^2 = 81$\nfor $x > 0$.", "short_answer", {}, "9", "Take the root."),
+        ("Why is the sky blue?", "short_answer", {}, "", ""),
+    ]
+    for n, (question, kind, options, answer, explanation) in enumerate(questions):
+        seed(
+            store,
+            question_id=f"q{n}",
+            question=question,
+            question_type=kind,
+            options=options,
+            correct_answer=answer,
+            explanation=explanation,
+        )
+
+    response = client.post("/practice/export", json={"format": "md", "sort": "oldest"})
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/markdown")
+    assert 'filename="question-bank.md"' in response.headers["content-disposition"]
+    assert response.text.startswith(
+        "**1.** Which number is prime?\n\n- A. 9\n- B. 11\n\n"
+        "**Answer:** B\n\n**Explanation:** 11 = 1 × 11\n\n**2.** Which are even?\n"
+    )
+
+    # A question without an answer gets no empty "Answer:" line.
+    assert response.text.endswith("**5.** Why is the sky blue?\n\n")
+
+    result = preview(response.content, "question-bank.md")
+    assert result["errors"] == []
+    keys = ("question", "question_type", "options", "correct_answer", "explanation")
+    assert [tuple(row[key] for key in keys) for row in result["questions"]] == questions
+
+
+def test_export_markdown_keeps_code_blocks_apart(bank):
+    store, _, client = bank
+    code = "```py\nprint(1)\n```"
+    seed(
+        store,
+        question=f"{code}\nWhat does it print?",
+        options={"A": code, "B": "Nothing\x00"},
+        correct_answer="A",
+        explanation=code,
+    )
+    text = client.post("/practice/export", json={"format": "md"}).text
+    # A fence only opens a code block at the start of a line.
+    assert text == (
+        f"**1.**\n\n{code}\nWhat does it print?\n\n"
+        "- A.\n\n  ```py\n  print(1)\n  ```\n- B. Nothing\n\n"
+        f"**Answer:** A\n\n**Explanation:**\n\n{code}\n\n"
+    )
+
+
+def test_failed_xlsx_export_leaves_no_temporary_file(tmp_path, monkeypatch):
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+
+    def rows():
+        yield {"id": 1, "options": {}, "tags": [], "correct_answer": "4", "question": "2 + 2?"}
+        raise sqlite3.OperationalError("disk I/O error")
+
+    with pytest.raises(sqlite3.OperationalError):
+        export_questions(rows(), "xlsx")
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_import_rejects_conflicting_or_ambiguous_choice_text():
@@ -1588,3 +1759,251 @@ def test_duplicate_preview_ignores_multi_choice_order_but_not_membership(bank):
         ids.append(row["id"])
     (group,) = client.post(DUPLICATES + "/preview", json={}).json()
     assert [card["id"] for card in group["cards"]] == ids[:2]
+
+
+def test_similar_preview_is_opt_in_and_revalidates_both_cards(bank, monkeypatch):
+    from deeptutor.services.embedding.client import EmbeddingClient
+
+    store, _, client = bank
+    one = seed(store, question="What is the sum of two and two?")
+    two = seed(store, question_id="two", question="Add two to two.")
+    seed(store, question_id="other", question="Different answer", correct_answer="A")
+    seed(store, question_id="different", question="A dissimilar question")
+    calls = []
+
+    async def embed(self, texts):
+        calls.append(texts)
+        return [[0.0, 1.0] if t.startswith("A dissimilar") else [1.0, 0.0] for t in texts]
+
+    monkeypatch.setattr(EmbeddingClient, "__init__", lambda self: None)
+    monkeypatch.setattr(EmbeddingClient, "embed", embed)
+    assert client.post(DUPLICATES + "/preview", json={}).json() == []
+    url = DUPLICATES + "/preview?similar=true"
+    assert client.post(url, json={"search": "Add two"}).json() == []
+    assert not calls
+    (group,) = client.post(url, json={}).json()
+    assert calls == [[one["question"], two["question"], "A dissimilar question"]]
+    assert group["similarity"] == 1.0
+    assert [c["question"] for c in group["cards"]] == [one["question"], two["question"]]
+    archive = DUPLICATES + "/archive"
+    payload = {"scope": {}, "token": group["token"], "entry_ids": [one["id"]], "keep_id": two["id"]}
+    assert client.get(DUPLICATES + "/archived").json() == []
+    assert client.post(archive, json={**payload, "keep_id": one["id"]}).status_code == 409
+    assert (
+        client.post(archive, json={**payload, "entry_ids": [one["id"], two["id"]]}).status_code
+        == 409
+    )
+    seed(store, question_id="two", question="Two plus two?")
+    assert client.post(archive, json=payload).status_code == 409
+    (new,) = client.post(url, json={}).json()
+    assert client.post(archive, json={**payload, "token": new["token"]}).status_code == 200
+    assert len(calls) == 2
+    assert [c["id"] for c in client.get(DUPLICATES + "/archived").json()] == [one["id"]]
+
+
+def test_similar_preview_bounds_scope_and_fails_closed(bank, monkeypatch):
+    from deeptutor.services.embedding.client import EmbeddingClient
+
+    store, _, client = bank
+    seed(store)
+    seed(store, question_id="another", question="Compute 2+2")
+    monkeypatch.setattr(EmbeddingClient, "__init__", lambda self: None)
+
+    async def invalid(self, texts):
+        return [[1.0], [float("nan")]]
+
+    monkeypatch.setattr(EmbeddingClient, "embed", invalid)
+    url = DUPLICATES + "/preview?similar=true"
+    assert client.post(url, json={}).status_code == 422
+    monkeypatch.setattr(practice.duplicates, "_MAX_SIMILAR", 1)
+    assert "Narrow" in client.post(url, json={}).json()["detail"]
+    assert client.get(DUPLICATES + "/archived").json() == []
+
+
+@pytest.mark.parametrize(
+    "mode",
+    [
+        "partial",
+        "stale",
+        "changed",
+        "low",
+        "offline",
+        "empty",
+        "other",
+        "voided",
+        "hidden",
+        "evidence",
+        "objective",
+    ],
+)
+def test_mastery_feedback_is_explicit_scoped_and_read_only(bank, monkeypatch, mode):
+    from deeptutor.learning import semantic_assessment as semantic
+
+    store, repo, client = bank
+    entry = seed(
+        store,
+        question="Why is there a gradient?",
+        correct_answer="Protons move outward.",
+        options={},
+        question_type="short_answer",
+        mastery_path_id="path",
+        source="book" if mode == "other" else "mastery_path",
+        assessment_type="qualitative" if mode == "evidence" else "quiz",
+        result="voided" if mode == "voided" else "partial",
+    )
+    eid = entry["id"]
+    if mode == "hidden":
+        with repo.connect() as conn:
+            conn.execute("UPDATE notebook_entries SET duplicate_archived_at=1 WHERE id=?", (eid,))
+    if mode == "objective":
+        eid = seed(
+            store,
+            question_id="choice",
+            mastery_path_id="path",
+            source="mastery_path",
+            assessment_type="quiz",
+        )["id"]
+    before = repo.state(eid)
+    asked = []
+
+    async def judge(config, items):
+        asked.extend(items)
+        if mode == "offline":
+            raise semantic.AssessmentUnavailable("private provider detail")
+        if mode == "changed":
+            repo.review(eid, "other_review_00001", before["version"], "hard", "another answer")
+        return {
+            "review": semantic.Verdict(
+                result="partial",
+                confidence=0.1 if mode == "low" else 0.95,
+                feedback="Good start",
+                missing="Give the direction",
+                reference_answer="private",
+            )
+        }
+
+    monkeypatch.setattr(semantic, "judge_answers", judge)
+    url = f"/practice/questions/{eid}"
+    answer = "   " if mode == "empty" else "Protons move"
+    assert client.post(url + "/check", json={"answer": answer}).status_code in (200, 404)
+    assert not asked
+    response = client.post(
+        url + "/feedback",
+        json={"answer": answer, "version": before["version"] + int(mode == "stale")},
+    )
+    expected = {"partial": 200, "hidden": 404, "changed": 409, "stale": 409, "offline": 503}.get(
+        mode, 422
+    )
+    assert response.status_code == expected, response.text
+    if mode == "partial":
+        assert response.json() == {
+            "result": "partial",
+            "feedback": "Good start",
+            "missing": "Give the direction",
+        }
+    assert "private" not in response.text
+    if mode in ("partial", "low", "offline", "changed"):
+        assert asked == [
+            {
+                "question_id": "review",
+                "prompt": entry["question"],
+                "expected_answer": entry["correct_answer"],
+                "answer": answer,
+            }
+        ]
+    else:
+        assert not asked
+    if mode != "changed":
+        assert repo.state(eid) == before
+
+
+@pytest.mark.parametrize("fmt", ["json", "csv", "xlsx"])
+def test_restore_exported_results_is_opt_in_and_idempotent(bank, fmt):
+    store, repo, client = bank
+    first = seed(store)
+    seed(
+        store,
+        question_id="q2",
+        question="Four?",
+        user_answer="B",
+        result="correct",
+        is_correct=True,
+    )
+    seed(store, question_id="q3", question="Pending?", user_answer="", result="ungraded")
+    with repo.connect() as conn:
+        conn.execute("UPDATE notebook_entries SET resolved=1 WHERE id=?", (first["id"],))
+    data = client.post("/practice/export", json={"format": fmt}).content
+    response = client.post(
+        "/practice/import/preview",
+        files={"file": ("backup." + fmt, data)},
+        data={"target": "restore"},
+    )
+    staged = response.json()
+    assert not staged["errors"], staged
+
+    def commit(token):
+        return client.post("/practice/import/commit", json={"token": token}).json()
+
+    result = commit(staged["token"])
+    assert result["created"] == 3 and result == commit(staged["token"])
+    with repo.connect() as conn:
+        rows = {
+            r["question"]: r
+            for r in conn.execute(
+                "SELECT * FROM notebook_entries WHERE origin_type='external_import'"
+            )
+        }
+        wrong = rows["2 + 2?"]
+        assert wrong["resolved"] and wrong["user_answer"] == "A" and wrong["result"] == "incorrect"
+        assert wrong["created_at"] == pytest.approx(first["created_at"], abs=0.001, rel=0)
+        assert rows["Four?"]["is_correct"] and rows["Four?"]["result"] == "correct"
+        assert rows["Pending?"]["result"] == "ungraded"
+        assert (
+            conn.execute(
+                "SELECT count(*) FROM practice_review_state WHERE entry_id IN (?,?)",
+                (rows["Four?"]["id"], rows["Pending?"]["id"]),
+            ).fetchone()[0]
+            == 0
+        )
+        conn.execute("UPDATE notebook_entries SET resolved=0 WHERE id=?", (wrong["id"],))
+    staged = client.post(
+        "/practice/import/preview",
+        files={"file": ("backup." + fmt, data)},
+        data={"target": "restore"},
+    ).json()
+    assert commit(staged["token"])["duplicates"] == 3
+    with repo.connect() as conn:
+        assert not conn.execute(
+            "SELECT resolved FROM notebook_entries WHERE id=?", (wrong["id"],)
+        ).fetchone()[0]
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [{"created_at": "NaN"}, {"result": "incorrect"}, {"resolved": "maybe"}, {"created_at": 1e80}],
+)
+def test_restore_refuses_invalid_grades_without_changing_standard_import(bank, overrides):
+    _, repo, client = bank
+    data = json.dumps(
+        [
+            {
+                "question": "A?",
+                "correct_answer": "Yes",
+                "is_correct": True,
+                "result": "correct",
+                "resolved": True,
+                "created_at": 1700000000,
+                **overrides,
+            }
+        ]
+    )
+    files = {"file": ("questions.json", data)}
+    bad = client.post("/practice/import/preview", files=files, data={"target": "restore"}).json()
+    assert bad["errors"] and not bad["token"]
+    good = client.post("/practice/import/preview", files=files).json()
+    assert (
+        client.post("/practice/import/commit", json={"token": good["token"]}).json()["created"] == 1
+    )
+    with repo.connect() as conn:
+        row = conn.execute("SELECT result,is_correct,resolved FROM notebook_entries").fetchone()
+        assert tuple(row) == ("ungraded", 0, 0)

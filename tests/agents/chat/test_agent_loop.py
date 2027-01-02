@@ -2408,6 +2408,20 @@ async def test_repeated_reasoning_budget_exhaustion_is_retryable_error(
     assert "useful response" not in str(raised.value).lower()
 
 
+@pytest.mark.parametrize(
+    ("configured", "expected"),
+    [(1, 256), (0, 256), (-10, 256), (384.75, 384), ("invalid", 8000), (float("inf"), 8000)],
+)
+def test_reply_budget_uses_the_configured_responding_limit(monkeypatch, configured, expected):
+    from deeptutor.agents.loop import pipeline as pipeline_module
+
+    monkeypatch.setattr(
+        pipeline_module, "get_chat_params", lambda: {"responding": {"max_tokens": configured}}
+    )
+
+    assert AgenticChatPipeline(language="en").loop_max_tokens == expected
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("engine", ["python", "typescript", "typescript-native"])
 async def test_reasoning_recovery_uses_one_explicit_budget_and_records_usage(monkeypatch, engine):
@@ -2884,6 +2898,8 @@ async def test_mastery_teaching_prose_streams_chunk_by_chunk(
     pieces = ["先", "看", "这", "一", "步", "：", "分", "母", "不", "能", "为", "零"]
     client = _ScriptedChatClient([[_llm_chunk(content=piece) for piece in pieces]])
     pipeline = AgenticChatPipeline(language="zh")
+    # Keep the full tutor prompt within budget even without a cached tokenizer.
+    pipeline.llm_config.context_window = 128_000
     pipeline.registry = _Registry()
     monkeypatch.setattr(pipeline, "_compose_enabled_tools", lambda _context: [])
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
@@ -5108,6 +5124,8 @@ async def test_mastery_objection_preserves_option_by_option_explanation(monkeypa
     )
     client = _ScriptedChatClient([[_llm_chunk(content=explanation)]])
     pipeline = AgenticChatPipeline(language="zh")
+    # Keep the full tutor prompt within budget even without a cached tokenizer.
+    pipeline.llm_config.context_window = 128_000
     pipeline.registry = _Registry()
     monkeypatch.setattr(pipeline, "_compose_enabled_tools", lambda _context: ["ask_user"])
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)

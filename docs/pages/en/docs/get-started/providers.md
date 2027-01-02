@@ -60,6 +60,8 @@ Use **Settings → Models & services** for normal setup; it writes `data/user/se
 | Requesty                | `requesty`            | `https://router.requesty.ai/v1`                           |
 | <img src="/provider-icons/siliconcloud-color.svg" alt="" width="16" height="16" /> SiliconFlow | `siliconflow` | `https://api.siliconflow.cn/v1`                          |
 | <img src="/provider-icons/stepfun-color.svg" alt="" width="16" height="16" /> Step Fun | `stepfun` | `https://api.stepfun.com/v1`                             |
+| OpenCode Zen | `opencode_zen` | `https://opencode.ai/inference/openai/v1` |
+| OpenCode Go | `opencode_go` | `https://opencode.ai/inference/go/openai/v1` |
 | Standard Compute | `standardcompute` | `https://api.stdcmpt.com/v1` |
 | Unifically              | `unifically`          | `https://api.unifically.com/v1`                          |
 | <img src="/provider-icons/vllm-color.svg" alt="" width="16" height="16" /> vLLM | `vllm` | — (configure explicitly)                                 |
@@ -69,6 +71,8 @@ Use **Settings → Models & services** for normal setup; it writes `data/user/se
 | xAI (Grok)              | `xai`                 | `https://api.x.ai/v1`                                    |
 | Y-API                   | `y_api`               | `https://api.y-api.bestvirtualgoods.com/v1`               |
 | <img src="/provider-icons/zhipu-color.svg" alt="" width="16" height="16" /> Zhipu AI (GLM) | `zhipu` | `https://open.bigmodel.cn/api/paas/v4`                   |
+
+For general learning requests, use [OpenCode Zen](https://opencode.ai/docs/console/models/). [OpenCode Go](https://opencode.ai/docs/console/go/) is designed for coding agent workloads. Select its dedicated provider for those sessions. DeepTutor identifies the client and sends a separate routing ID per conversation.
 
 ### Configuration
 
@@ -148,6 +152,7 @@ Changing the embedding model after creating a knowledge base will cause a mismat
 | SerpApi | `serpapi` | API key | Google results |
 | SearchApi | `searchapi` | API key | Google results; web, News and Scholar |
 | SpecStream | `specstream` | API key | Writes an answer |
+| <img src="/provider-icons/openai.svg" alt="" width="16" height="16" /> OpenAI Web Search | `openai_responses` | API key | Searches the web and writes the answer through the Responses API |
 | <img src="/provider-icons/deepseek-color.svg" alt="" width="16" height="16" /> DeepSeek | `deepseek` | API key | China-hosted; same key as its chat models |
 | <img src="/provider-icons/moonshot.svg" alt="" width="16" height="16" /> Moonshot (Kimi) | `moonshot` | API key | China-hosted; same key as its chat models |
 | <img src="/provider-icons/zhipu-color.svg" alt="" width="16" height="16" /> Zhipu | `zhipu` | API key | China-hosted; same key as its chat models |
@@ -182,10 +187,10 @@ The unified **Voice** (`/settings/voice`, with live voice discovery and audio te
 
 | Service | Providers | What it unlocks |
 | :------ | :-------- | :-------------- |
-| **Text-to-Speech** | `openai`, `azure_openai`, `gemini`, `mistral`, `xai`, `groq`, `openrouter`, `siliconflow`, `dashscope`, `volcengine_speech`, `minimax`, `xiaomi_mimo`, `deepseek`, `zhipu`, `stepfun`, `edge`, `vllm`, `custom` | Reply and reading-material read-aloud. |
-| **Speech-to-Text** | `openai`, `azure_openai`, `mistral`, `xai`, `groq`, `openrouter`, `siliconflow`, `dashscope`, `volcengine_speech`, `vllm`, `custom` | The composer microphone. |
+| **Text-to-Speech** | `openai`, `azure_openai`, `gemini`, `mistral`, `xai`, `groq`, `openrouter`, `siliconflow`, `dashscope`, `volcengine_speech`, `minimax`, `xiaomi_mimo`, `deepseek`, `zhipu`, `stepfun`, `deepgram`, `edge`, `vllm`, `custom` | Reply and reading-material read-aloud. |
+| **Speech-to-Text** | `openai`, `azure_openai`, `mistral`, `xai`, `groq`, `openrouter`, `siliconflow`, `dashscope`, `volcengine_speech`, `deepgram`, `vllm`, `custom` | The composer microphone. |
 | **Image Generation** | `openai`, `azure_openai`, `gemini`, `xai`, `volcengine` (Seedream), `dashscope` (Qwen-Image, Wan), `minimax`, `zhipu`, `tencent_tokenhub` (Hunyuan), `vidu`, `siliconflow`, `openrouter`, `atlascloud`, `modelflare`, `custom`, `custom_chat` | The `imagegen` chat tool. |
-| **Video Generation** | `volcengine` (Seedance), `dashscope` (Wan, HappyHorse), `gemini`, `xai`, `minimax` (Hailuo), `zhipu` (CogVideoX), `tencent_tokenhub` (Hunyuan), `vidu`, `siliconflow`, `openrouter`, `atlascloud`, `modelflare`, `custom` | The `videogen` chat tool. |
+| **Video Generation** | `volcengine` (Seedance), `dashscope` (Wan, HappyHorse), `gemini`, `xai`, `minimax` (Hailuo), `zhipu` (CogVideoX), `tencent_tokenhub` (Hunyuan), `vidu`, `siliconflow`, `openrouter`, `atlascloud`, `modelflare`, `loopling`, `custom` | The `videogen` chat tool. |
 
 Image and video generation are **tools, not modes**: once a model is configured, ask for a picture in plain language and the agent calls the tool, then previews the result inline with a downloadable file. Video generation runs as an asynchronous job, so the turn reports progress rather than blocking.
 

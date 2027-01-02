@@ -1,14 +1,31 @@
 # Open DeepTutor for MacOS and Windows
 
-A double-clickable desktop app for DeepTutor. On first launch it installs its
-bundled runtime, starts the Python and Node services on loopback, and opens
-the complete DeepTutor web UI in its window. Users need no terminal, Python,
-Node, npm, Git or source checkout.
+On a new installation, choose **Run on this computer** to install the bundled
+runtime and start the Python and Node services on loopback. Existing local
+installations continue to open locally.
+
+Choose **Connect to server** to sign in to one existing DeepTutor server.
+Enter an HTTPS origin such as `https://tutor.example.org:8443` with a trusted
+certificate. Leave out credentials, paths, queries and fragments. This mode
+skips local runtime installation and startup. The shell saves the origin and
+keeps login cookies separate for each server. It does not copy local data or
+expose local file actions to the server.
+
+Use **Change connection** in the core menu or on the retry screen to return
+to local mode. Switching away from local stops the local services. Disconnecting
+from a server leaves it running. Sign out on the server to end its saved session.
 
 This is a preview. Models and providers are configured in DeepTutor's normal
 Settings; no credentials or user data ship with the app. Optional external
 tools (Manim/LaTeX, partner CLIs, remote services) keep their usual
 requirements.
+
+## Claude Code subscription
+
+The desktop runtime includes the Claude Agent Python SDK. To use **Claude
+Code (subscription)**, install the Claude Code CLI on your computer and sign
+in with `claude` followed by `/login`. Restart the app after installing the
+CLI so it can discover it. On Windows, use the native `claude.exe`.
 
 ## Optional Manim renderer
 

@@ -29,9 +29,12 @@ export interface NumericPart {
 }
 
 export interface NumericResult {
-  /** False when either side is not a plain numeric answer. */
+  /** False when numeric comparison cannot be made. */
   comparable: boolean
   correct: boolean
+  /** Numeric parts parsed, but their labels could not be paired. */
+  unresolvedLabels?: true
+  inferredLabels?: true
   /** Matches under another reading only; neither a final "right" nor "wrong". */
   ambiguous: boolean
   parts: NumericPart[]
@@ -316,15 +319,18 @@ export function numericEquivalent(userAnswer: string, expectedAnswer: string): N
   const namedKeyOnly = keyKinds.size === 1 && keyKinds.has('name')
   const givenLabels = given.map(([label, kind]) => (kind === 'item' && namedKeyOnly ? null : label))
   const uniqueKeyLabels = !keyLabels.includes(null) && new Set(keyLabels).size === keys.length
-  const labelled = uniqueKeyLabels && givenLabels.some(l => l !== null)
-  const givenLabelSet = new Set(givenLabels)
-  if (
-    labelled &&
-    (givenLabelSet.has(null) ||
-      givenLabelSet.size !== keys.length ||
-      !keyLabels.every(l => givenLabelSet.has(l)))
-  ) {
-    return none
+  const hasLabels = uniqueKeyLabels && givenLabels.some(l => l !== null)
+  const labelled = hasLabels && !givenLabels.includes(null)
+  if (hasLabels && !labelled) {
+    // Only infer missing names at their original positions, as in grading.py.
+    const aligned = namedKeyOnly && given.every(([label, kind], i) =>
+      kind !== 'item' && (label === null || label === keyLabels[i])
+    )
+    if (!aligned) return { ...none, unresolvedLabels: true }
+  }
+  if (labelled) {
+    const names = new Set(givenLabels)
+    if (!keyLabels.every(label => names.has(label))) return { ...none, unresolvedLabels: true }
   }
   const byLabel = new Map(givenLabels.map((label, i) => [label, given[i][2]] as const))
   const pairs = keys.map(([label, , key], i) => ({
@@ -347,6 +353,7 @@ export function numericEquivalent(userAnswer: string, expectedAnswer: string): N
   return {
     comparable: true,
     correct,
+    ...(hasLabels && !labelled ? { inferredLabels: true as const } : {}),
     ambiguous: !correct && outcomes.some(o => o.every(Boolean)),
     parts: pairs.map((p, i) => ({
       label: p.label,

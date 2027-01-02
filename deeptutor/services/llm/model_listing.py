@@ -110,6 +110,9 @@ def plan_listing(
     if _on(host, "modelflare.dev"):
         # Asked this way, each row also says whether it is a text, image or video model.
         return Listing(at("/v1/models"), {"scope": "authorized"})
+    if host == "opencode.ai" and path in {"/inference/openai/v1", "/inference/go/openai/v1"}:
+        # Model discovery is shared across the gateway's wire protocols.
+        return Listing(at(path.removesuffix("/openai/v1") + "/v1/models"), {})
     if _on(host, "novita.ai"):
         return Listing(at("/openai/v1/models"), {}, fallback=at("/openai/models"))
     if _on(host, "requesty.ai"):
@@ -199,7 +202,7 @@ def _row(entry: Any, listing: Listing) -> dict[str, Any] | None:
 
 
 def _is_offered(row: dict[str, Any]) -> bool:
-    if str(row.get("status") or "").lower() in _GONE:
+    if str(row.get("status") or "").lower() in _GONE or row.get("available") is False:
         return False
     # DeepTutor also lists models it cannot serve right now.
     info = row.get("deeptutor")

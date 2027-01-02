@@ -42,9 +42,9 @@ def test_sharing_needs_a_connected_account(client: TestClient) -> None:
 
 @pytest.mark.parametrize("path", ["/api/skills/x/share", "/api/skills/x/share/suggest"])
 def test_a_learning_account_has_no_way_in(path: str) -> None:
-    from deeptutor.api.routers.auth import _learning_surface_for_path
+    from deeptutor.api.learner_routes import learner_grant
 
-    assert _learning_surface_for_path(path, "POST", route_path=None) not in {
+    assert learner_grant("POST", path) not in {
         "books",
         "chat",
         "reading",
