@@ -232,3 +232,20 @@ def test_the_connection_check_fails_when_nothing_was_searched(monkeypatch) -> No
     # A reply from the model's memory is not proof that the key can search.
     with pytest.raises(SearchProviderError, match="without searching"):
         test_search_access("openai_responses", "", "sk-test")
+
+
+def test_search_links_require_an_absolute_web_origin():
+    from deeptutor.services.search.base import is_web_result_url
+
+    for bad in (
+        None,
+        "file:///etc",
+        "javascript:void(0)",
+        "https://",
+        "https://[bad",
+        "https://example.test:99999/",
+        "https://key@example.test",
+        "https://a b/",
+    ):
+        assert not is_web_result_url(bad)
+    assert is_web_result_url("https://example.test/a?q=hello")

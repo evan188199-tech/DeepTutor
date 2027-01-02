@@ -60,6 +60,8 @@ DeepTutor 的模型 catalog 覆盖 LLM、Task Models、Embedding、Search、语�
 | Requesty                | `requesty`            | `https://router.requesty.ai/v1`                           |
 | <img src="/provider-icons/siliconcloud-color.svg" alt="" width="16" height="16" /> SiliconFlow | `siliconflow` | `https://api.siliconflow.cn/v1`                          |
 | <img src="/provider-icons/stepfun-color.svg" alt="" width="16" height="16" /> Step Fun | `stepfun` | `https://api.stepfun.com/v1`                             |
+| OpenCode Zen | `opencode_zen` | `https://opencode.ai/inference/openai/v1` |
+| OpenCode Go | `opencode_go` | `https://opencode.ai/inference/go/openai/v1` |
 | Standard Compute | `standardcompute` | `https://api.stdcmpt.com/v1` |
 | Unifically              | `unifically`          | `https://api.unifically.com/v1`                          |
 | <img src="/provider-icons/vllm-color.svg" alt="" width="16" height="16" /> vLLM | `vllm` | —（需显式配置）                                          |
@@ -69,6 +71,8 @@ DeepTutor 的模型 catalog 覆盖 LLM、Task Models、Embedding、Search、语�
 | xAI (Grok)              | `xai`                 | `https://api.x.ai/v1`                                    |
 | Y-API                   | `y_api`               | `https://api.y-api.bestvirtualgoods.com/v1`               |
 | <img src="/provider-icons/zhipu-color.svg" alt="" width="16" height="16" /> Zhipu AI (GLM) | `zhipu` | `https://open.bigmodel.cn/api/paas/v4`                   |
+
+常规学习请求可使用 [OpenCode Zen](https://opencode.ai/docs/console/models/)。[OpenCode Go](https://opencode.ai/docs/console/go/) 面向编程智能体。处理此类任务时请选择对应的服务商，DeepTutor 会发送客户端标识，并为每段对话使用独立的路由标识。
 
 ### 配置
 
@@ -183,8 +187,8 @@ API key: your-api-key
 
 | 服务 | 提供商 | 解锁什么 |
 | :--- | :----- | :------- |
-| **语音合成（TTS）** | `openai`、`azure_openai`、`gemini`、`mistral`、`xai`、`groq`、`openrouter`、`siliconflow`、`dashscope`、`volcengine_speech`、`minimax`、`xiaomi_mimo`、`deepseek`、`zhipu`、`stepfun`、`edge`、`vllm`、`custom` | 助手回复和阅读材料的朗读。 |
-| **语音识别（STT）** | `openai`、`azure_openai`、`mistral`、`xai`、`groq`、`openrouter`、`siliconflow`、`dashscope`、`volcengine_speech`、`vllm`、`custom` | 输入框上的麦克风。 |
+| **语音合成（TTS）** | `openai`、`azure_openai`、`gemini`、`mistral`、`xai`、`groq`、`openrouter`、`siliconflow`、`dashscope`、`volcengine_speech`、`minimax`、`xiaomi_mimo`、`deepseek`、`zhipu`、`stepfun`、`deepgram`、`edge`、`vllm`、`custom` | 助手回复和阅读材料的朗读。 |
+| **语音识别（STT）** | `openai`、`azure_openai`、`mistral`、`xai`、`groq`、`openrouter`、`siliconflow`、`dashscope`、`volcengine_speech`、`deepgram`、`vllm`、`custom` | 输入框上的麦克风。 |
 | **文生图** | `openai`、`azure_openai`、`gemini`、`xai`、`volcengine`（Seedream）、`dashscope`（Qwen-Image、Wan）、`minimax`、`zhipu`、`tencent_tokenhub`（混元）、`vidu`、`siliconflow`、`openrouter`、`atlascloud`、`modelflare`、`custom`、`custom_chat` | `imagegen` 聊天工具。 |
 | **文生视频** | `volcengine`（Seedance）、`dashscope`（Wan、HappyHorse）、`gemini`、`xai`、`minimax`（Hailuo）、`zhipu`（CogVideoX）、`tencent_tokenhub`（混元）、`vidu`、`siliconflow`、`openrouter`、`atlascloud`、`modelflare`、`custom` | `videogen` 聊天工具。 |
 

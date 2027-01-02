@@ -47,6 +47,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 import json
 import logging
+import os
 from pathlib import Path
 import re
 import shlex
@@ -61,6 +62,7 @@ import httpx
 from deeptutor.services.path_service import get_path_service
 from deeptutor.services.subagent.process import resolve_cli_command
 from deeptutor.utils.archive_digest import member_path
+from deeptutor.utils.process import no_window_kwargs
 
 from .service import SkillImportError, SkillInstallResult, SkillService
 
@@ -571,8 +573,13 @@ class CommandProvider:
                 cwd=str(tmp),
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
+                # A CLI written in Python uses the ANSI code page otherwise.
+                env={**os.environ, "PYTHONUTF8": "1"},
                 timeout=_FETCH_CMD_TIMEOUT,
                 check=False,
+                **no_window_kwargs(),
             )
             if completed.returncode != 0:
                 raise HubError(
@@ -580,8 +587,10 @@ class CommandProvider:
                     f"({completed.returncode}): {(completed.stderr or completed.stdout)[:300]}"
                 )
             root = self._resolve_fetched_root(dest, tmp)
-        except Exception:
+        except Exception as exc:
             shutil.rmtree(tmp, ignore_errors=True)
+            if isinstance(exc, OSError):
+                raise HubError(f"{self.name}: fetch failed: {exc}") from exc
             raise
         return FetchedSkill(
             ref=HubSkillRef(hub=self.name, slug=slug, version=version or ""),

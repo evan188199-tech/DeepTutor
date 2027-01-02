@@ -15,7 +15,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import type {
   ReviewIntervalType,
@@ -85,6 +85,8 @@ export function ReviewTrail({
   retentionBusy,
   retentionError,
   onRetentionChange,
+  paused = false,
+  onPauseChange,
   strategies,
   selectedStrategyId,
   strategyLoading,
@@ -105,6 +107,8 @@ export function ReviewTrail({
   retentionBusy: boolean;
   retentionError: string | null;
   onRetentionChange: (value: number) => void;
+  paused?: boolean;
+  onPauseChange?: (paused: boolean) => void;
   strategies: ReviewStrategy[];
   selectedStrategyId: string;
   strategyLoading: boolean;
@@ -125,6 +129,7 @@ export function ReviewTrail({
   const { t } = useTranslation();
   const [expanded, setExpanded] = useState(false);
   const [useSuggestedOrder, setUseSuggestedOrder] = useState(false);
+  const editorSession = useRef(0);
   const [editorOpen, setEditorOpen] = useState(false);
   const [form, setForm] = useState<StrategyForm>(() =>
     formFromStrategy(undefined),
@@ -165,6 +170,7 @@ export function ReviewTrail({
       return;
     }
     setFormError(null);
+    const session = editorSession.current;
     const templateId =
       savedDraft?.form === form
         ? savedDraft.templateId
@@ -172,9 +178,10 @@ export function ReviewTrail({
             input,
             savedDraft?.templateId ?? (editingCustom ? selectedStrategyId : undefined),
           );
-    if (!templateId) return;
+    if (!templateId || session !== editorSession.current) return;
     setSavedDraft({ form, templateId });
-    if (await onStrategyChange(templateId)) setEditorOpen(false);
+    const bound = await onStrategyChange(templateId);
+    if (bound && session === editorSession.current) setEditorOpen(false);
   };
 
   return (
@@ -192,6 +199,7 @@ export function ReviewTrail({
             <select
               value={selectedStrategyId}
               onChange={(event) => {
+                editorSession.current += 1;
                 setEditorOpen(false);
                 onStrategyChange(event.target.value);
               }}
@@ -213,6 +221,7 @@ export function ReviewTrail({
             <button
               type="button"
               onClick={() => {
+                editorSession.current += 1;
                 const next = !editorOpen;
                 setEditorOpen(next);
                 if (next) {
@@ -245,6 +254,16 @@ export function ReviewTrail({
               ))}
             </select>
           </label>
+          {onPauseChange && (
+            <button
+              type="button"
+              onClick={() => onPauseChange(!paused)}
+              disabled={retentionBusy || strategyBusy}
+              className="h-7 rounded-md border border-[var(--border)] px-2 text-[11px] hover:bg-[var(--accent)] focus-visible:ring-2 focus-visible:ring-[var(--ring)] disabled:opacity-60"
+            >
+              {paused ? t("Resume reviews") : t("Pause reviews")}
+            </button>
+          )}
           {(retentionBusy || strategyBusy) && (
             <span className="inline-flex items-center gap-1 text-[11px] text-[var(--muted-foreground)]">
               <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
@@ -394,9 +413,9 @@ export function ReviewTrail({
       {reviews.length === 0 ? (
         <div className="flex shrink-0 items-start gap-2 px-4 py-3.5 text-[12px] leading-5 text-[var(--muted-foreground)]">
           <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--primary)]" />
-          {t(
-            "Nothing is due today. Keep going — reviews will resurface at the right time.",
-          )}
+          {paused
+            ? t("Reviews paused")
+            : t("Nothing is due today. Keep going — reviews will resurface at the right time.")}
         </div>
       ) : (
         <div className="dt-panel-body min-h-0 overflow-y-auto pt-1">

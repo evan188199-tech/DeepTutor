@@ -17,7 +17,7 @@ from urllib.parse import urlparse
 
 import requests
 
-from ..base import BaseSearchProvider, SearchProviderError, rows_of, text
+from ..base import BaseSearchProvider, SearchProviderError, is_web_result_url, rows_of, text
 from ..types import SearchResult, WebSearchResponse
 from . import register_provider
 
@@ -35,7 +35,8 @@ _SEARCH_CALL_TYPES = {"web_search_call", "web_search"}
 
 
 def _url(annotation: dict[str, Any]) -> str:
-    return text(annotation.get("url")).strip()
+    url = text(annotation.get("url")).strip()
+    return url if is_web_result_url(url) else ""
 
 
 def _site(url: str) -> str:
