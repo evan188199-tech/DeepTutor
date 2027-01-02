@@ -739,7 +739,7 @@ async def websocket_quiz_judge(websocket: WebSocket):
         {"type": "verdict", "verdict": {...}}     # once, before "done"
         {"type": "done"}                          # + optional accounting fields
 
-    Terminal ``done`` / ``error`` frames also carry the provider-reported
+    With ``include_usage: true`` or a request id, terminal frames carry the provider-reported
     ``usage`` and ``finish_reason`` when available, the ledger ``call_id`` of
     the judgment, and the echoed ``request_id`` if the client supplied one.
     A retried judgment with more than one provider attempt reports all of its
@@ -948,6 +948,8 @@ async def websocket_quiz_judge(websocket: WebSocket):
 
     outcome = StreamOutcome()
     request_id = str(data.get("request_id") or "").strip()[:200]
+    # Keep legacy frames unchanged. Correlated clients or explicit opt-in only.
+    include_usage = bool(request_id) or data.get("include_usage") is True
     # Attribute the judgment's ledger row to this endpoint (and to the
     # client's optional request_id) instead of leaving source/turn_id empty.
     collector = TurnUsage(turn_id=request_id, source="quiz_judge")
@@ -982,13 +984,18 @@ async def websocket_quiz_judge(websocket: WebSocket):
                     ),
                 }
             )
-        await safe_send({"type": "done", **_judge_usage_fields(outcome, collector, request_id)})
+        await safe_send(
+            {
+                "type": "done",
+                **(_judge_usage_fields(outcome, collector, request_id) if include_usage else {}),
+            }
+        )
     except TimeoutError:
         await safe_send(
             {
                 "type": "error",
                 "content": "AI judge timed out. Please try again.",
-                **_judge_usage_fields(outcome, collector, request_id),
+                **(_judge_usage_fields(outcome, collector, request_id) if include_usage else {}),
             }
         )
     except WebSocketDisconnect:
@@ -999,7 +1006,7 @@ async def websocket_quiz_judge(websocket: WebSocket):
             {
                 "type": "error",
                 "content": format_exception_message(exc),
-                **_judge_usage_fields(outcome, collector, request_id),
+                **(_judge_usage_fields(outcome, collector, request_id) if include_usage else {}),
             }
         )
     finally:

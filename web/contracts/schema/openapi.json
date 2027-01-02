@@ -773,6 +773,19 @@
             "type": "array",
             "uniqueItems": true
           },
+          "keep_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 9.223372036854776e+18,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keep Id"
+          },
           "scope": {
             "$ref": "#/components/schemas/DuplicateScope"
           },
@@ -1493,7 +1506,8 @@
             "default": "bank",
             "enum": [
               "bank",
-              "mistakes"
+              "mistakes",
+              "restore"
             ],
             "title": "Target",
             "type": "string"
@@ -3505,6 +3519,20 @@
             "title": "Folder Id",
             "type": "string"
           },
+          "folder_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Folder Ids"
+          },
           "goal": {
             "maxLength": 2000,
             "minLength": 1,
@@ -3766,6 +3794,33 @@
           "knowledge_base_id"
         ],
         "title": "ConnectWeKnoraRequest",
+        "type": "object"
+      },
+      "ConsultTarget": {
+        "additionalProperties": false,
+        "properties": {
+          "consult_partner_id": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Consult Partner Id"
+          },
+          "knowledge_bases": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 1,
+            "title": "Knowledge Bases",
+            "type": "array"
+          }
+        },
+        "title": "ConsultTarget",
         "type": "object"
       },
       "ContextSummaryResponse": {
@@ -4495,6 +4550,16 @@
       },
       "CreateWorkspacePayload": {
         "properties": {
+          "chat_defaults": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkspaceChatDefaults"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "instructions": {
             "anyOf": [
               {
@@ -9031,6 +9096,17 @@
         "title": "MasteryCardSkip",
         "type": "object"
       },
+      "MasteryQuestionBankSettings": {
+        "properties": {
+          "mastery_question_bank_sync": {
+            "default": true,
+            "title": "Mastery Question Bank Sync",
+            "type": "boolean"
+          }
+        },
+        "title": "MasteryQuestionBankSettings",
+        "type": "object"
+      },
       "MaterialDetail": {
         "properties": {
           "annotation_count": {
@@ -9651,13 +9727,27 @@
         "type": "object"
       },
       "MoveTopicFolderRequest": {
-        "description": "File a path into a folder; an empty folder_id means Uncategorized.",
+        "description": "Replace memberships. Legacy clients can still send a single folder_id.",
         "properties": {
           "folder_id": {
             "default": "",
             "maxLength": 64,
             "title": "Folder Id",
             "type": "string"
+          },
+          "folder_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Folder Ids"
           }
         },
         "title": "MoveTopicFolderRequest",
@@ -11142,6 +11232,54 @@
           "date"
         ],
         "title": "PracticeDailyCounts",
+        "type": "object"
+      },
+      "PracticeFeedback": {
+        "properties": {
+          "feedback": {
+            "title": "Feedback",
+            "type": "string"
+          },
+          "missing": {
+            "default": "",
+            "title": "Missing",
+            "type": "string"
+          },
+          "result": {
+            "enum": [
+              "correct",
+              "partial",
+              "incorrect"
+            ],
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result",
+          "feedback"
+        ],
+        "title": "PracticeFeedback",
+        "type": "object"
+      },
+      "PracticeFeedbackRequest": {
+        "properties": {
+          "answer": {
+            "default": "",
+            "maxLength": 20000,
+            "title": "Answer",
+            "type": "string"
+          },
+          "version": {
+            "minimum": 0.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "title": "PracticeFeedbackRequest",
         "type": "object"
       },
       "PracticeQuestion": {
@@ -12770,18 +12908,33 @@
         "type": "object"
       },
       "ReviewSettingsRequest": {
-        "description": "A per-path recall target; higher values schedule shorter intervals.",
+        "description": "Update either setting independently without rescheduling on pause or resume.",
         "properties": {
           "desired_retention": {
-            "maximum": 0.99,
-            "minimum": 0.7,
-            "title": "Desired Retention",
-            "type": "number"
+            "anyOf": [
+              {
+                "maximum": 0.99,
+                "minimum": 0.7,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Desired Retention"
+          },
+          "paused": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paused"
           }
         },
-        "required": [
-          "desired_retention"
-        ],
         "title": "ReviewSettingsRequest",
         "type": "object"
       },
@@ -14023,6 +14176,34 @@
         "title": "StatusColors",
         "type": "object"
       },
+      "StudyPointRequest": {
+        "properties": {
+          "expected_revision": {
+            "minimum": 0.0,
+            "title": "Expected Revision",
+            "type": "integer"
+          },
+          "knowledge_point_id": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Knowledge Point Id",
+            "type": "string"
+          },
+          "session_id": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Session Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id",
+          "knowledge_point_id",
+          "expected_revision"
+        ],
+        "title": "StudyPointRequest",
+        "type": "object"
+      },
       "SubagentMessageRequest": {
         "properties": {
           "chat_session_id": {
@@ -14570,6 +14751,11 @@
             ],
             "title": "Format"
           },
+          "stream": {
+            "description": "Allow independently playable clips for read-aloud.",
+            "title": "Stream",
+            "type": "boolean"
+          },
           "text": {
             "minLength": 1,
             "title": "Text",
@@ -14999,6 +15185,19 @@
           "enabled_optional_tools"
         ],
         "title": "ToolsListResponse",
+        "type": "object"
+      },
+      "TopicArchiveRequest": {
+        "properties": {
+          "archived": {
+            "title": "Archived",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "archived"
+        ],
+        "title": "TopicArchiveRequest",
         "type": "object"
       },
       "TopicFolderRequest": {
@@ -16900,6 +17099,16 @@
             ],
             "title": "Archived"
           },
+          "chat_defaults": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkspaceChatDefaults"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "instructions": {
             "anyOf": [
               {
@@ -17858,6 +18067,49 @@
           "event_id"
         ],
         "title": "WhiteboardPinRequest",
+        "type": "object"
+      },
+      "WorkspaceChatDefaults": {
+        "additionalProperties": false,
+        "description": "Absent fields inherit independently. Empty persona/consult explicitly opt out.",
+        "properties": {
+          "consult": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ConsultTarget"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "persona": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Persona"
+          },
+          "subagent_consult_budget": {
+            "anyOf": [
+              {
+                "maximum": 12.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subagent Consult Budget"
+          }
+        },
+        "title": "WorkspaceChatDefaults",
         "type": "object"
       },
       "WorkspaceCreateRequest": {
@@ -37368,7 +37620,7 @@
     },
     "/api/mastery-paths/folders/{folder_id}": {
       "delete": {
-        "description": "Delete a folder. Its paths move to Uncategorized; none are deleted.",
+        "description": "Delete a folder and only its memberships. Other folders and paths remain.",
         "operationId": "delete_topic_folder_api_mastery_paths_folders__folder_id__delete",
         "parameters": [
           {
@@ -39173,6 +39425,16 @@
         "operationId": "list_topics_api_mastery_paths_topics_get",
         "parameters": [
           {
+            "in": "query",
+            "name": "include_archived",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Archived",
+              "type": "boolean"
+            }
+          },
+          {
             "in": "header",
             "name": "Authorization",
             "required": false,
@@ -39506,6 +39768,88 @@
           }
         },
         "summary": "Get Topic",
+        "tags": [
+          "mastery-path"
+        ]
+      }
+    },
+    "/api/mastery-paths/topics/{path_id}/archive": {
+      "put": {
+        "operationId": "archive_topic_api_mastery_paths_topics__path_id__archive_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "path_id",
+            "required": true,
+            "schema": {
+              "title": "Path Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "dt_token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Dt Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TopicArchiveRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Archive Topic",
         "tags": [
           "mastery-path"
         ]
@@ -40593,6 +40937,89 @@
           }
         },
         "summary": "Edit Topic Sources",
+        "tags": [
+          "mastery-path"
+        ]
+      }
+    },
+    "/api/mastery-paths/topics/{path_id}/study-point": {
+      "put": {
+        "description": "Select a study waypoint in this session without changing the learner's grades.",
+        "operationId": "update_study_point_api_mastery_paths_topics__path_id__study_point_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "path_id",
+            "required": true,
+            "schema": {
+              "title": "Path Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "dt_token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Dt Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StudyPointRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Study Point",
         "tags": [
           "mastery-path"
         ]
@@ -53959,6 +54386,16 @@
         "operationId": "preview_duplicates_api_question_notebook_practice_duplicates_preview_post",
         "parameters": [
           {
+            "in": "query",
+            "name": "similar",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Similar",
+              "type": "boolean"
+            }
+          },
+          {
             "in": "header",
             "name": "Authorization",
             "required": false,
@@ -54709,6 +55146,91 @@
           }
         },
         "summary": "Check",
+        "tags": [
+          "practice"
+        ]
+      }
+    },
+    "/api/question-notebook/practice/questions/{entry_id}/feedback": {
+      "post": {
+        "description": "Offer advice about one original quiz card without recording a review.",
+        "operationId": "practice_feedback_api_question_notebook_practice_questions__entry_id__feedback_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entry_id",
+            "required": true,
+            "schema": {
+              "title": "Entry Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "dt_token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Dt Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PracticeFeedbackRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PracticeFeedback"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Practice Feedback",
         "tags": [
           "practice"
         ]
@@ -62521,6 +63043,22 @@
         "operationId": "get_chat_consult_api_settings_chat_consult_get",
         "parameters": [
           {
+            "in": "query",
+            "name": "workspace_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Workspace Id"
+            }
+          },
+          {
             "in": "header",
             "name": "Authorization",
             "required": false,
@@ -64247,6 +64785,144 @@
           }
         },
         "summary": "Get Llm Options",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/api/settings/mastery": {
+      "get": {
+        "operationId": "get_mastery_settings_api_settings_mastery_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "dt_token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Dt Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MasteryQuestionBankSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Mastery Settings",
+        "tags": [
+          "settings"
+        ]
+      },
+      "put": {
+        "operationId": "update_mastery_settings_api_settings_mastery_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "dt_token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Dt Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MasteryQuestionBankSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MasteryQuestionBankSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Mastery Settings",
         "tags": [
           "settings"
         ]

@@ -1342,7 +1342,7 @@ class TestJudgeAccounting:
         client = TestClient(app)
 
         with client.websocket_connect("/ws/questions/judge") as ws:
-            ws.send_json(_judge_payload())
+            ws.send_json(_judge_payload(include_usage=True))
             frames = []
             while True:
                 frame = ws.receive_json()
@@ -1432,7 +1432,7 @@ class TestJudgeAccounting:
             yield "✅ Correct — 4."
 
         monkeypatch.setattr(quiz_judge, "llm_stream", stream)
-        socket = _FakeJudgeSocket(_judge_payload())
+        socket = _FakeJudgeSocket(_judge_payload(include_usage=True))
 
         asyncio.run(quiz_judge.websocket_quiz_judge(socket))
 
@@ -1464,7 +1464,7 @@ class TestJudgeAccounting:
             yield "✅ Correct — 4."
 
         monkeypatch.setattr(quiz_judge, "llm_stream", stream)
-        socket = _FakeJudgeSocket(_judge_payload())
+        socket = _FakeJudgeSocket(_judge_payload(include_usage=True))
 
         asyncio.run(quiz_judge.websocket_quiz_judge(socket))
 

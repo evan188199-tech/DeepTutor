@@ -688,6 +688,19 @@ describe("QuizViewer smoke", () => {
     expect(screen.getByRole("button", { name: "1" }).className).not.toContain("bg-red-100");
   });
 
+  it.each(["x=3; 4", "3; y=4"])("grades aligned partial names in %s", async answer => {
+    const user = userEvent.setup();
+    renderViewer([{
+      ...shortAnswerQuestion,
+      question_type: "fill_in_blank",
+      correct_answer: "x=3; y=4",
+    }]);
+    await user.type(screen.getByPlaceholderText("Type your answer..."), answer);
+    await user.click(screen.getByRole("button", { name: "Check Answer" }));
+    expect(screen.getByText("Correct")).toBeInTheDocument();
+    expect(mocks.startQuizJudge).not.toHaveBeenCalled();
+  });
+
   it("keeps an unresolved numeric binding neutral until retry or manual review", async () => {
     const user = userEvent.setup();
     renderViewer([{
