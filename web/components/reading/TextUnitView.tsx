@@ -1,5 +1,6 @@
-import { unitLabel } from "./unit-label";
 "use client";
+
+import { unitLabel } from "./unit-label";
 
 import {
   type MouseEvent as ReactMouseEvent,
