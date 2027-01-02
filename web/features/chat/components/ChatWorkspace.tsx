@@ -84,7 +84,6 @@ import {
 } from "@/context/GeogebraTabContext";
 import { Archive, PanelRight } from "lucide-react";
 import ChatSessionMenu from "@/features/chat/components/ChatSessionMenu";
-import ChatAnniversaryEffect from "@/features/chat/components/ChatAnniversaryEffect";
 import HeaderActionButton from "@/features/chat/components/HeaderActionButton";
 import { ChatLocation } from "@/features/chat/components/ChatLocation";
 import { CrumbRename } from "@/components/layout/LocationCrumbs";
@@ -220,6 +219,10 @@ import type { SideChatResponder } from "@/lib/side-chat";
 import type { SelectionAnchor } from "@/features/chat/components/SelectionActions";
 import { shouldReturnToChatAfterResearch } from "@/lib/deep-research-report";
 
+const ChatAnniversaryEffect = dynamic(
+  () => import("@/features/chat/components/ChatAnniversaryEffect"),
+  { ssr: false },
+);
 const QueuedMessages = dynamic(
   () => import("@/features/chat/components/QueuedMessages"),
   { ssr: false },

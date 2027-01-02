@@ -11,6 +11,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import dynamic from "next/dynamic";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useReading } from "@/context/ReadingContext";
@@ -33,9 +34,14 @@ import {
 } from "@/lib/reading-workspace-api";
 import { formatMediaTime, timeFromSourceHref } from "@/lib/reading-media-time";
 import Tooltip from "@/shared/ui/Tooltip";
-import { AnnotationList } from "../AnnotationList";
 import { iconForMaterial } from "./WorkspaceChrome";
 import { type TranscriptRow } from "./types";
+
+// Keep the annotation panel out of the initial reading and chat bundle.
+const AnnotationList = dynamic(
+  () => import("../AnnotationList").then((module) => module.AnnotationList),
+  { loading: () => <Loader2 size={16} className="mx-auto mt-3 animate-spin" /> },
+);
 
 export function SourceNavigator({
   material,
