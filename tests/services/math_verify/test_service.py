@@ -390,12 +390,15 @@ async def test_manual_retrigger_cancels_previous_job_before_persisting_pending(
         await coordinator.shutdown()
 
 
-def test_job_keys_are_isolated_between_workspaces(tmp_path):
+def test_job_keys_are_isolated_between_workspaces(tmp_path, monkeypatch):
     from deeptutor.services.math_verify.service import MathVerifyCoordinator
     from deeptutor.services.path_service import get_path_service
     from deeptutor.services.workspace.context import WorkspaceScope, workspace_context
 
-    root = get_path_service().workspace_root
+    paths = get_path_service()
+    # Isolate the workspace ContextVar from the real account registry.
+    monkeypatch.setattr("deeptutor.services.math_verify.service.get_path_service", lambda: paths)
+    root = paths.workspace_root
     with workspace_context(WorkspaceScope("first", root, tmp_path / "a")):
         a = MathVerifyCoordinator._job_key("same", 1)
     with workspace_context(WorkspaceScope("second", root, tmp_path / "b")):
