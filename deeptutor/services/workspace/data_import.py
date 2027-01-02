@@ -1,8 +1,7 @@
 """Import a data-migration export ZIP into a new workspace of the importing account.
 
-Stage 1 imports SQLite conversations with their attachments, generated outputs
-and presented files. Every other store in the bundle is reported as not
-imported. The upload is validated into a private, expiring preview first; the
+Supports SQLite chats, their files, original knowledge documents and saved
+learning progress. Other stores are listed in the preview. The upload is validated into a private, expiring preview first; the
 confirmed import builds the workspace beside the managed root, publishes it
 with one rename and only then registers it. An ``import`` journal lets
 recovery remove exactly that new workspace and nothing else.
@@ -10,7 +9,7 @@ recovery remove exactly that new workspace and nothing else.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import closing, contextmanager
 from datetime import datetime, timedelta, timezone
 import hashlib
@@ -55,19 +54,42 @@ from deeptutor.services.workspace.migration_bundle import (
     verify_and_extract,
 )
 from deeptutor.services.workspace.models import WorkspaceError
+from deeptutor.services.workspace.portable_knowledge import (
+    KnowledgeSources,
+    catalog,
+    source_member,
+    write_catalog,
+)
+from deeptutor.services.workspace.portable_progress import (
+    BOARD_FILE,
+    MASTERY_DB,
+    restore_board,
+    restore_notebooks,
+)
 from deeptutor.services.workspace.references import rebind_local_urls
 from deeptutor.utils.secret_files import ensure_private_directory
 
+MasteryImporter = Callable[[sqlite3.Connection, Path, Callable], int]
+
 PREVIEW_TTL = timedelta(hours=1)
-# Stores stage 1 restores; everything else in a bundle is listed as not imported.
-IMPORTED_STORES = ("sessions", "attachments", "outputs", "presentations", "chat")
+# Supported stores; everything else in a bundle is listed as not imported.
+IMPORTED_STORES = (
+    "sessions",
+    "attachments",
+    "outputs",
+    "presentations",
+    "chat",
+    "knowledge_bases",
+    "learning",
+    "notebook",
+    "task_board",
+)
 _FILE_STORES = ("attachments", "outputs", "chat")
 _CHAT_DATABASE = "sessions/chat_history.db"
 _PRESENTATION = re.compile(r"presentations/ws_[0-9a-f]{32}/(items|blobs)/[^/]+")
 _ID = re.compile(r"[0-9a-f]{32}")
 _WORKSPACE_ID = re.compile(r"ws_[0-9a-f]{32}")
 _MARKER = "import-operation"
-_KB_KEYS = {"knowledge_bases", "knowledgeBases", "kb_name", "kbName", "kb_names", "kbNames"}
 _HISTORY_KEYS = {"history_references", "historyReferences", "parent_session_id"}
 _WORKSPACE_KEYS = {"workspace_id", "workspaceId", "data_workspace_id", "dataWorkspaceId"}
 _ATTACHMENT_URL = re.compile(
@@ -91,6 +113,9 @@ _COPIED_TABLES = (
     ("sessions", "1"),
     ("messages", _SESSION_FILTER),
     ("turns", _SESSION_FILTER),
+    # Keep submission receipts and withdrawal fences. Research outline
+    # confirmation uses their generation to tell a first run from a restart.
+    ("turn_submissions", _SESSION_FILTER),
     (
         "turn_events",
         "turn_id IN (SELECT id FROM archive.turns "
@@ -116,8 +141,7 @@ _BLOCKERS = {
     "Importing PocketBase data is not supported yet.",
     "pocketbase_destination": "This server stores conversations in PocketBase. "
     "Importing into PocketBase is not supported yet.",
-    "knowledge_base": "These conversations use a knowledge base. "
-    "Importing knowledge bases is not supported yet.",
+    "knowledge_base": "The ZIP is missing a required knowledge base or original document. Export the sources from their owning workspace.",
     "active_turn": "These conversations have an answer that never finished.",
     "missing_attachment": "Attachments of these conversations are missing from the ZIP.",
     "empty": "This ZIP contains nothing that can be imported yet.",
@@ -125,6 +149,8 @@ _BLOCKERS = {
 
 
 _WARNINGS = {
+    "interrupted": "Unfinished answers were stopped in this copy. Check earlier results before retrying manually. No requests run automatically.",
+    "knowledge_rebuild": "Original documents and citations will be restored offline. Rebuild search indexes in Knowledge before asking new questions. External folders are not connected automatically.",
     "unknown_version": "This ZIP comes from an older DeepTutor that did not record its version; "
     "its contents were checked directly.",
     "unknown_presentation": "Some presented files use an unknown layout and were skipped.",
@@ -175,21 +201,6 @@ def _json(value: Any) -> Any:
         except ValueError:
             return value
     return value
-
-
-def _mentions_knowledge(value: Any) -> bool:
-    if isinstance(value, dict):
-        for key, item in value.items():
-            if key in _KB_KEYS and item:
-                return True
-            if key in {"kind", "type"} and item == "knowledge_base":
-                return True
-            if _mentions_knowledge(item):
-                return True
-        return False
-    if isinstance(value, list):
-        return any(_mentions_knowledge(item) for item in value)
-    return isinstance(value, str) and "/api/knowledge-bases/" in value
 
 
 def _history(value: Any) -> set[str]:
@@ -244,6 +255,12 @@ def _columns(conn: sqlite3.Connection, schema: str, table: str) -> list[str]:
 
 def _extract(path: str) -> bool:
     store = path.split("/", 1)[0]
+    if store == "knowledge_bases":
+        return source_member(path.partition("/")[2])
+    if store in {"learning", "task_board"}:
+        return path in {MASTERY_DB, BOARD_FILE}
+    if store == "notebook":
+        return path.count("/") == 1 and path.endswith(".json")
     if store == "sessions":
         return path == _CHAT_DATABASE
     if store == "presentations":
@@ -251,7 +268,9 @@ def _extract(path: str) -> bool:
     return store in _FILE_STORES and "/" in path
 
 
-def _inspect(archive: zipfile.ZipFile, destination: Path) -> dict:
+def _inspect(
+    archive: zipfile.ZipFile, destination: Path, restore_mastery: MasteryImporter | None
+) -> dict:
     members = safe_members(archive)
     bundle = read_manifest(archive, members)
     stores = {path.split("/", 1)[0] for path in bundle.files if "/" in path} | set(bundle.stores)
@@ -260,6 +279,7 @@ def _inspect(archive: zipfile.ZipFile, destination: Path) -> dict:
         "app_version": bundle.app_version,
         "session_backend": bundle.session_backend,
         "conversation_count": 0,
+        "interrupted_count": 0,
         "message_count": 0,
         "attachment_count": 0,
         "file_count": 0,
@@ -299,15 +319,28 @@ def _inspect(archive: zipfile.ZipFile, destination: Path) -> dict:
     ):
         report["warnings"].append(_warning("unknown_presentation"))
     report["bytes"] = verify_and_extract(archive, members, bundle, destination, extract=_extract)
-    _analyse(bundle, destination, report)
+    sources = KnowledgeSources.inspect(destination / "knowledge_bases", bundle.plan)
+    report["knowledge_bases"] = sorted({name for name, _ in sources.documents})
+    report["source_workspace_id"] = bundle.plan.get("source_workspace_id", "")
+    report["owned_kb_prefix"] = bundle.plan.get("owned_kb_prefix", "")
+    if report["knowledge_bases"]:
+        report["warnings"].append(_warning("knowledge_rebuild"))
+    if set(catalog(destination / "knowledge_bases")) - set(report["knowledge_bases"]):
+        report["blockers"].append(_blocker("knowledge_base"))
+    _analyse(bundle, destination, report, sources)
     database = destination / _CHAT_DATABASE
-    if not report["blockers"] and database.exists():
+    if not report["blockers"]:
         # Copy once now, so rows the application schema rejects surface here
         # rather than when the import is confirmed.
         scratch = destination.parent / "check"
-        assert_free_space(destination.parent, database.stat().st_size)
+        assert_free_space(destination.parent, _tree_size(destination))
         try:
-            _copy_sessions(database, scratch / "chat_history.db", f"ws_{'0' * 32}")
+            preview_id = f"ws_{'0' * 32}"
+            if database.exists():
+                _copy_sessions(database, scratch / "chat_history.db", preview_id, sources)
+            report.update(
+                _restore_progress(destination, scratch, preview_id, sources, restore_mastery)
+            )
         finally:
             shutil.rmtree(scratch, ignore_errors=True)
     return report
@@ -322,7 +355,7 @@ def _newer_schema(store: str, schema: int) -> dict:
     return {**blocker, "store": store}
 
 
-def _analyse(bundle: Bundle, root: Path, report: dict) -> None:
+def _analyse(bundle: Bundle, root: Path, report: dict, sources: KnowledgeSources) -> None:
     for path in _files(root):
         if _is_database(path):
             with _archive_database(path, root) as conn:
@@ -361,7 +394,7 @@ def _analyse(bundle: Bundle, root: Path, report: dict) -> None:
                 if not isinstance(value, str):
                     continue
                 parsed = _json(value)
-                if _mentions_knowledge(parsed):
+                if sources.missing(parsed):
                     knowledge.add(session_id)
                 history.setdefault(session_id, set()).update(_history(parsed))
                 for match in _ATTACHMENT_URL.finditer(value):
@@ -397,6 +430,21 @@ def _analyse(bundle: Bundle, root: Path, report: dict) -> None:
                 "JOIN turns t ON t.id = e.turn_id"
             ):
                 inspect(row[0], row[1:])
+        if "failure_code" in columns["turns"]:
+            report["interrupted_count"] = conn.execute(
+                "SELECT COUNT(*) FROM turns WHERE failure_code='migration_interrupted' AND status='cancelled'"
+            ).fetchone()[0]
+            if report["interrupted_count"]:
+                report["interrupted_sessions"] = [
+                    {"id": sid, "title": str(titles[sid])[:160]}
+                    for (sid,) in conn.execute(
+                        "SELECT DISTINCT session_id FROM turns WHERE failure_code='migration_interrupted' AND status='cancelled' ORDER BY session_id"
+                    )
+                    if sid in titles
+                    and isinstance(sid, str)
+                    and re.fullmatch(r"[a-zA-Z0-9_-]+", sid)
+                ]
+                report["warnings"].append(_warning("interrupted"))
         active = {
             row[0]
             for row in conn.execute(
@@ -484,7 +532,7 @@ def _supersede_previews(keep: str = "") -> None:
         pass
 
 
-def preview_import(upload: BinaryIO) -> dict:
+def preview_import(upload: BinaryIO, *, restore_mastery: MasteryImporter | None = None) -> dict:
     """Validate an uploaded ZIP into a private preview that expires after an hour.
 
     A new preview replaces the account's earlier unconfirmed ones, so at most
@@ -506,7 +554,7 @@ def preview_import(upload: BinaryIO) -> dict:
         except (zipfile.BadZipFile, OSError, ValueError) as exc:
             raise BundleError("This file is not a readable ZIP archive.") from exc
         with archive:
-            report = _inspect(archive, root / "bundle")
+            report = _inspect(archive, root / "bundle", restore_mastery)
         if report["blockers"]:
             shutil.rmtree(root / "bundle", ignore_errors=True)
         created = _now()
@@ -566,22 +614,34 @@ def _rebind_ids(value: Any, workspace_id: str) -> Any:
     return value
 
 
-def _rebind_value(table: str, column: str, value: Any, workspace_id: str) -> Any:
+def _rebind_value(
+    table: str, column: str, value: Any, workspace_id: str, sources: KnowledgeSources
+) -> Any:
+    if table == "turn_submissions":
+        return workspace_id if column == "workspace_id" else value
     if not isinstance(value, str):
         return value
-    if column in {"preferences_json", "metadata_json"}:
+    if column.endswith("_json"):
         parsed = _json(value)
         if isinstance(parsed, (dict, list)):
-            parsed = _rebind_ids(parsed, workspace_id)
-            if table == "sessions" and isinstance(parsed, dict):
+            parsed = sources.rebind_fields(_rebind_ids(parsed, workspace_id), workspace_id)
+            if (
+                column in {"preferences_json", "metadata_json"}
+                and table == "sessions"
+                and isinstance(parsed, dict)
+            ):
                 parsed["workspace_id"] = workspace_id
             value = json.dumps(parsed, ensure_ascii=False)
+    elif column == "content":
+        value = sources.rebind(value, workspace_id)
     if "/files/" in value or "/api/" in value:
         value = _rewrite_text(value, workspace_id)
     return value
 
 
-def _copy_rows(source: Path, destination: Path, workspace_id: str) -> int:
+def _copy_rows(
+    source: Path, destination: Path, workspace_id: str, sources: KnowledgeSources
+) -> int:
     """Copy rows into a database built from the application's own schema.
 
     The archive database itself is never installed, so archive-supplied
@@ -622,13 +682,17 @@ def _copy_rows(source: Path, destination: Path, workspace_id: str) -> int:
                     insert,
                     [
                         tuple(
-                            _rebind_value(table, name, value, workspace_id)
+                            _rebind_value(table, name, value, workspace_id, sources)
                             for name, value in zip(columns, row, strict=True)
                         )
                         for row in rows
                     ],
                 )
         expected = conn.execute("SELECT count(*) FROM archive.sessions").fetchone()[0]
+        if conn.execute("""SELECT 1 FROM turn_submissions AS s
+            LEFT JOIN turns AS t ON t.id = s.turn_id AND t.session_id = s.session_id
+            WHERE s.turn_id IS NOT NULL AND t.id IS NULL LIMIT 1""").fetchone():
+            raise BundleError("A request receipt points to an unrelated or missing turn.")
         copied = conn.execute("SELECT count(*) FROM main.sessions").fetchone()[0]
         if copied != expected or conn.execute("PRAGMA main.foreign_key_check").fetchone():
             raise WorkspaceError("The imported conversations could not be verified.")
@@ -639,9 +703,11 @@ def _copy_rows(source: Path, destination: Path, workspace_id: str) -> int:
     return copied
 
 
-def _copy_sessions(source: Path, destination: Path, workspace_id: str) -> int:
+def _copy_sessions(
+    source: Path, destination: Path, workspace_id: str, sources: KnowledgeSources
+) -> int:
     try:
-        return _copy_rows(source, destination, workspace_id)
+        return _copy_rows(source, destination, workspace_id, sources)
     except sqlite3.Error as exc:
         raise BundleError(
             f"The conversation database in the ZIP is inconsistent and cannot be imported ({exc})."
@@ -665,7 +731,53 @@ def _digest(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _build(bundle: Path, stage: Path, workspace_id: str, operation_id: str) -> None:
+def _restore_progress(
+    bundle: Path,
+    workspace: Path,
+    workspace_id: str,
+    sources: KnowledgeSources,
+    restore_mastery: MasteryImporter | None,
+) -> dict:
+    def rebind(data):
+        if sources.missing(data):
+            raise BundleError(_BLOCKERS["knowledge_base"])
+        rebound = sources.rebind_fields(_rebind_ids(data, workspace_id), workspace_id)
+        return json.loads(_rewrite_text(json.dumps(rebound, ensure_ascii=False), workspace_id))
+
+    sessions = set()
+    if (bundle / BOARD_FILE).exists() and (bundle / _CHAT_DATABASE).exists():
+        with _archive_database(bundle / _CHAT_DATABASE, bundle) as conn:
+            sessions = {row[0] for row in conn.execute("SELECT id FROM sessions")}
+    try:
+        count = 0
+        if (bundle / MASTERY_DB).exists():
+            if restore_mastery is None:
+                raise BundleError("Install the learning module before importing Mastery Path data.")
+            with _archive_database(bundle / MASTERY_DB, bundle) as conn:
+                count = restore_mastery(conn, workspace, rebind)
+        return {
+            "mastery_count": count,
+            "notebook_count": restore_notebooks(bundle / "notebook", workspace, rebind),
+            "task_count": restore_board(
+                bundle / BOARD_FILE, workspace, workspace_id, sessions, rebind
+            ),
+        }
+    except BundleError:
+        raise
+    except (KeyError, ValueError, TypeError, RecursionError) as exc:
+        raise BundleError(
+            "The ZIP contains invalid learning progress, notebooks or task cards."
+        ) from exc
+
+
+def _build(
+    bundle: Path,
+    stage: Path,
+    workspace_id: str,
+    operation_id: str,
+    report: dict,
+    restore_mastery: MasteryImporter | None,
+) -> None:
     stage.mkdir()
     marker = stage / ".deeptutor" / _MARKER
     marker.parent.mkdir()
@@ -674,8 +786,17 @@ def _build(bundle: Path, stage: Path, workspace_id: str, operation_id: str) -> N
     paths = WorkspacePathService(
         account, WorkspaceScope(workspace_id, account.workspace_root, stage)
     )
+    kb_root = bundle / "knowledge_bases"
+    sources = KnowledgeSources.inspect(kb_root, report)
+    _restore_progress(bundle, paths.get_workspace_dir(), workspace_id, sources, restore_mastery)
+    if sources.documents:
+        target_kb = paths.get_knowledge_bases_root()
+        for name, filename in sources.documents:
+            relative = Path(name) / "raw" / filename
+            _copy_file(kb_root / relative, target_kb / relative)
+        write_catalog(target_kb, catalog(kb_root))
     if (bundle / _CHAT_DATABASE).exists():
-        _copy_sessions(bundle / _CHAT_DATABASE, paths.get_chat_history_db(), workspace_id)
+        _copy_sessions(bundle / _CHAT_DATABASE, paths.get_chat_history_db(), workspace_id, sources)
     for store in _FILE_STORES:
         source = bundle / store
         if not source.is_dir():
@@ -792,7 +913,9 @@ def _finished_import(preview_id: str) -> dict | None:
     return None
 
 
-def import_bundle(preview_id: str, workspace_name: str) -> dict:
+def import_bundle(
+    preview_id: str, workspace_name: str, *, restore_mastery: MasteryImporter | None = None
+) -> dict:
     """Create a new workspace from a validated preview. Repeating returns the same result."""
     from deeptutor.services.workspace import get_content_workspace_service
 
@@ -846,7 +969,7 @@ def import_bundle(preview_id: str, workspace_name: str) -> dict:
         }
         atomic_write_json(journal, result)
         try:
-            _build(bundle, stage, workspace_id, operation_id)
+            _build(bundle, stage, workspace_id, operation_id, report, restore_mastery)
             if final.exists():
                 raise WorkspaceError("The new workspace folder already exists.")
             os.rename(stage, final)
@@ -870,6 +993,11 @@ def import_bundle(preview_id: str, workspace_name: str) -> dict:
             "conversation_count": report["conversation_count"],
             "attachment_count": report["attachment_count"],
             "file_count": report["file_count"],
+            "interrupted_sessions": report.get("interrupted_sessions", []),
+            **{
+                k: report.get(k, 0)
+                for k in ("notebook_count", "mastery_count", "task_count", "interrupted_count")
+            },
         }
         result.update(status="completed", result=summary)
         atomic_write_json(journal, result)

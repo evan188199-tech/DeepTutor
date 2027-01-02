@@ -91,6 +91,7 @@ export default function DataMigrationSettingsSection() {
   const [operations, setOperations] = useState<Operation[]>([])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [includeTasks, setIncludeTasks] = useState(false)
   const [historical, setHistorical] = useState(false)
   const [conversationIds, setConversationIds] = useState('')
   const label = (key: string) => (labels[key] ? text(...labels[key]) : key)
@@ -154,7 +155,8 @@ export default function DataMigrationSettingsSection() {
     try {
       if (action === 'preview') setPreview(await request<Preview>('/preview', input))
       else {
-        const result = await request<Operation>(`/${action}`, input)
+        const payload = action === 'export' ? { ...input, include_task_board: includeTasks } : input
+        const result = await request<Operation>(`/${action}`, payload)
         setOperations(old => [result, ...old])
         if (action === 'migrate') {
           setPreview(null)
@@ -286,6 +288,14 @@ export default function DataMigrationSettingsSection() {
             ))
           )}
         </div>
+        <label className="flex items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            checked={includeTasks}
+            onChange={event => setIncludeTasks(event.target.checked)}
+          />
+          {t('Include task cards from this workspace in the ZIP')}
+        </label>
         {discovery?.historical.length ? (
           <details className="rounded-lg border border-[var(--border)] p-3 text-sm">
             <summary>
