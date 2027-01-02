@@ -35,6 +35,12 @@ import {
 import type { MarkdownRendererProps } from "./markdown-renderer-types";
 import { rehypeDirAuto } from "@/lib/rehype-dir-auto";
 import { CHAT_INLINE_CODE_CLASS, rememberChatCode } from "@/lib/chat-math-clipboard";
+import { rehypeMathVerify } from "@/lib/rehype-math-verify";
+import {
+  MathVerifyFormulaWrapper,
+  MathVerifyProvider,
+  useMathVerifyContext,
+} from "@/components/common/MathVerifyBadge";
 import {
   extractMarkdownText as extractText,
   hasRenderableDetailsBody,
@@ -125,7 +131,10 @@ function CodeBlockFallback({
 
 const GeogebraOpenCTA = dynamic(
   () => import("@/components/common/GeogebraOpenCTA"),
-  { ssr: false, loading: () => null },
+  {
+    ssr: false,
+    loading: () => null,
+  },
 );
 
 type PluginBundle = {
@@ -171,6 +180,44 @@ function scrollAnchorIntoView(target: HTMLElement): void {
   container.scrollTo({ top, behavior: "smooth" });
 }
 
+function MvBlockTag({ children, ...props }: any) {
+  const ctx = useMathVerifyContext();
+  const mvKey = props["data-mv-key"];
+  if (typeof mvKey === "string" && mvKey && ctx) {
+    return (
+      <MathVerifyFormulaWrapper
+        mvKey={mvKey}
+        occurrence={Number(props["data-mv-occurrence"] ?? 0)}
+        displayMode
+        isRelationalCandidate={props["data-mv-rel"] === "1"}
+        contextValue={ctx}
+      >
+        {children}
+      </MathVerifyFormulaWrapper>
+    );
+  }
+  return <div>{children}</div>;
+}
+
+function MvInlineTag({ children, ...props }: any) {
+  const ctx = useMathVerifyContext();
+  const mvKey = props["data-mv-key"];
+  if (typeof mvKey === "string" && mvKey && ctx) {
+    return (
+      <MathVerifyFormulaWrapper
+        mvKey={mvKey}
+        occurrence={Number(props["data-mv-occurrence"] ?? 0)}
+        displayMode={false}
+        isRelationalCandidate={props["data-mv-rel"] === "1"}
+        contextValue={ctx}
+      >
+        {children}
+      </MathVerifyFormulaWrapper>
+    );
+  }
+  return <span>{children}</span>;
+}
+
 export default function RichMarkdownRenderer({
   content,
   learningTextSize,
@@ -182,7 +229,9 @@ export default function RichMarkdownRenderer({
   enableImages = true,
   allowHtml = false,
   trackSourceLines = false,
+  mathVerify,
 }: MarkdownRendererProps) {
+  const mathVerifyCtx = useMathVerifyContext();
   // When `trackSourceLines` is on the consumer wants `data-source-line`
   // attributes that map back to the *original* markdown lines (e.g. for
   // editor/preview scroll sync). `normalizeMarkdownForDisplay` strips empty
@@ -200,6 +249,8 @@ export default function RichMarkdownRenderer({
     () => getMarkdownMathPlugins() ?? {},
   );
   const isTrace = variant === "trace";
+  const activeMathVerify = !isTrace ? (mathVerify ?? mathVerifyCtx) : null;
+  const hasMathVerify = Boolean(activeMathVerify);
   const gap = isTrace ? "my-1" : variant === "compact" ? "my-2" : "my-4";
   const cellPad = isTrace
     ? "px-1.5 py-1"
@@ -769,6 +820,8 @@ export default function RichMarkdownRenderer({
           {children}
         </summary>
       ) : null,
+    "mv-block": MvBlockTag,
+    "mv-inline": MvInlineTag,
   };
 
   const components = useMemo(
@@ -811,10 +864,30 @@ export default function RichMarkdownRenderer({
   const rehypePlugins = useMemo(() => {
     const p: Array<any> = [];
     if (allowHtml && plugins.rehypeRaw) p.push(plugins.rehypeRaw as never);
-    if (enableMath && plugins.rehypeKatex) p.push(plugins.rehypeKatex as never);
+    if (enableMath && plugins.rehypeKatex) {
+      if (hasMathVerify) p.push(rehypeMathVerify as never);
+      p.push(plugins.rehypeKatex as never);
+    }
     p.push(rehypeDirAuto);
     return p;
-  }, [allowHtml, enableMath, plugins.rehypeRaw, plugins.rehypeKatex]);
+  }, [
+    allowHtml,
+    enableMath,
+    plugins.rehypeRaw,
+    plugins.rehypeKatex,
+    hasMathVerify,
+  ]);
+
+  const markdownTree = (
+    <ReactMarkdown
+      remarkPlugins={remarkPlugins}
+      rehypePlugins={rehypePlugins}
+      components={components}
+      urlTransform={markdownUrlTransform}
+    >
+      {processedContent}
+    </ReactMarkdown>
+  );
 
   return (
     <div
@@ -827,14 +900,13 @@ export default function RichMarkdownRenderer({
           : undefined
       }
     >
-      <ReactMarkdown
-        remarkPlugins={remarkPlugins}
-        rehypePlugins={rehypePlugins}
-        components={components}
-        urlTransform={markdownUrlTransform}
-      >
-        {processedContent}
-      </ReactMarkdown>
+      {mathVerify !== undefined || isTrace ? (
+        <MathVerifyProvider value={activeMathVerify}>
+          {markdownTree}
+        </MathVerifyProvider>
+      ) : (
+        markdownTree
+      )}
     </div>
   );
 }

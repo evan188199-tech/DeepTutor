@@ -22,6 +22,7 @@ import {
 import { Toggle } from "@/components/settings/Toggle";
 import { useSettingsAccess } from "@/features/settings/navigation/SettingsAccessProvider";
 import { useSettings } from "@/features/settings/store/SettingsStore";
+import { useModules } from "@/hooks/useModules";
 
 // ── Shape mirrors deeptutor/services/config/capabilities_settings.py ──────
 
@@ -64,6 +65,33 @@ interface SolveExtras {
   max_replans: number;
 }
 
+interface MathVerifyBlock {
+  enabled?: boolean;
+  capabilities?: string[];
+  show_undecidable?: boolean;
+  max_formulas_per_message?: number;
+  per_formula_timeout_s?: number;
+}
+
+const DEFAULT_MATH_VERIFY_CAPABILITIES = [
+  "chat",
+  "deep_solve",
+  "mastery_path",
+  "ask_questions",
+] as const;
+
+const MATH_VERIFY_CAPABILITY_OPTIONS: ReadonlyArray<{
+  value: string;
+  labelKey: string;
+}> = [
+  { value: "chat", labelKey: "Chat" },
+  { value: "deep_solve", labelKey: "Deep Solve" },
+  { value: "mastery_path", labelKey: "Guided Learning" },
+  { value: "ask_questions", labelKey: "Ask Questions" },
+  { value: "deep_research", labelKey: "Deep Research" },
+  { value: "immersive_reading", labelKey: "Immersive Reading" },
+];
+
 interface CapabilitiesSettingsDTO {
   chat: ChatBlock;
   solve: SimpleLLMBlock & SolveExtras;
@@ -73,6 +101,7 @@ interface CapabilitiesSettingsDTO {
   vision_solver: SimpleLLMBlock;
   math_animator: SimpleLLMBlock & { repair_timeout?: number | string };
   visualize: SimpleLLMBlock;
+  math_verify?: MathVerifyBlock;
 }
 
 function isValidCapabilitiesDTO(
@@ -109,6 +138,12 @@ const focusesRepairTimeout = () =>
 export default function CapabilitySettings({ children }: { children?: React.ReactNode }) {
   const { t } = useTranslation();
   const { hideAdminOnly } = useSettingsAccess();
+  const { modules } = useModules();
+  const mathVerifyMod = Array.isArray(modules)
+    ? modules.find((m) => m.id === "math-verify")
+    : undefined;
+  const showMathVerifySection =
+    mathVerifyMod?.installed && mathVerifyMod.enabled;
   const { registerExtension, pendingExtensionPayload, draftRevision } =
     useSettings();
   const [settings, setSettings] = useState<CapabilitiesSettingsDTO | null>(
@@ -191,7 +226,9 @@ export default function CapabilitySettings({ children }: { children?: React.Reac
     const res = await apiFetch(apiUrl(EXTENSION_ENDPOINTS.capabilities), {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(normalizeSettingsExtensionPayload("capabilities", current)),
+      body: JSON.stringify(
+        normalizeSettingsExtensionPayload("capabilities", current),
+      ),
     });
     if (!res.ok) {
       throw new Error(
@@ -234,11 +271,9 @@ export default function CapabilitySettings({ children }: { children?: React.Reac
   }
 
   function patchSimple<
-    K extends "solve" | "co_writer" | "vision_solver" | "math_animator" | "visualize",
-  >(
-    cap: K,
-    value: Partial<CapabilitiesSettingsDTO[K]>,
-  ) {
+    K extends
+      "solve" | "co_writer" | "vision_solver" | "math_animator" | "visualize",
+  >(cap: K, value: Partial<CapabilitiesSettingsDTO[K]>) {
     if (!settings) return;
     setSettings({ ...settings, [cap]: { ...settings[cap], ...value } });
   }
@@ -246,6 +281,17 @@ export default function CapabilitySettings({ children }: { children?: React.Reac
   function patchSolveExtras(value: Partial<SolveExtras>) {
     if (!settings) return;
     setSettings({ ...settings, solve: { ...settings.solve, ...value } });
+  }
+
+  function patchMathVerify(value: Partial<MathVerifyBlock>) {
+    if (!settings) return;
+    setSettings({
+      ...settings,
+      math_verify: {
+        ...(settings.math_verify ?? {}),
+        ...value,
+      },
+    });
   }
 
   function patchResearch(value: Partial<SimpleLLMBlock>) {
@@ -597,6 +643,85 @@ export default function CapabilitySettings({ children }: { children?: React.Reac
           />
         </SettingGroup>
       </FoldedSection>
+      {showMathVerifySection && (
+        <SettingSection
+          title={t("mathVerify.settings.title")}
+          description={t("mathVerify.settings.description")}
+        >
+          <ToggleRow
+            label={t("mathVerify.settings.enabled")}
+            help={t("mathVerify.settings.enabledHelp")}
+            value={settings.math_verify?.enabled ?? false}
+            onChange={(enabled) => patchMathVerify({ enabled })}
+          />
+          <SettingRow
+            title={t("mathVerify.settings.capabilities")}
+            description={t("mathVerify.settings.capabilitiesHelp")}
+            control={
+              <div className="flex max-w-md flex-wrap justify-end gap-1.5">
+                {MATH_VERIFY_CAPABILITY_OPTIONS.map((opt) => {
+                  const activeCaps =
+                    settings.math_verify?.capabilities ??
+                    Array.from(DEFAULT_MATH_VERIFY_CAPABILITIES);
+                  const checked = activeCaps.includes(opt.value);
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      aria-pressed={checked}
+                      onClick={() => {
+                        const next = checked
+                          ? activeCaps.filter((c) => c !== opt.value)
+                          : [...activeCaps, opt.value];
+                        patchMathVerify({ capabilities: next });
+                      }}
+                      className={
+                        "rounded-full border px-2.5 py-1 text-xs transition-colors " +
+                        (checked
+                          ? "border-[var(--primary)] bg-[var(--primary)]/10 font-medium text-[var(--foreground)]"
+                          : "border-[var(--border)] bg-transparent text-[var(--muted-foreground)] hover:text-[var(--foreground)]")
+                      }
+                    >
+                      {t(opt.labelKey)}
+                    </button>
+                  );
+                })}
+              </div>
+            }
+          />
+          <ToggleRow
+            label={t("mathVerify.settings.showUndecidable")}
+            help={t("mathVerify.settings.showUndecidableHelp")}
+            value={settings.math_verify?.show_undecidable ?? false}
+            onChange={(show_undecidable) =>
+              patchMathVerify({ show_undecidable })
+            }
+          />
+          <NumberRow
+            label={t("mathVerify.settings.maxFormulas")}
+            help={t("mathVerify.settings.maxFormulasHelp")}
+            value={settings.math_verify?.max_formulas_per_message ?? 8}
+            onChange={(max_formulas_per_message) =>
+              patchMathVerify({ max_formulas_per_message })
+            }
+            min={1}
+            max={16}
+            step={1}
+          />
+          <NumberRow
+            label={t("mathVerify.settings.perFormulaTimeout")}
+            help={t("mathVerify.settings.perFormulaTimeoutHelp")}
+            value={settings.math_verify?.per_formula_timeout_s ?? 2}
+            onChange={(per_formula_timeout_s) =>
+              patchMathVerify({ per_formula_timeout_s })
+            }
+            min={0.5}
+            max={3}
+            step={0.5}
+            isFloat
+          />
+        </SettingSection>
+      )}
     </>
   );
 }
@@ -641,7 +766,10 @@ function ContextWindowRow({ value, onChange }: {
   );
 }
 
-function RepairTimeoutRow({ value, onChange }: {
+function RepairTimeoutRow({
+  value,
+  onChange,
+}: {
   value: number | string;
   onChange: (value: number | string) => void;
 }) {
@@ -659,7 +787,9 @@ function RepairTimeoutRow({ value, onChange }: {
   return (
     <SettingRow
       title={t("Code repair timeout per attempt (seconds)")}
-      description={t("Each code repair is timed separately, even while the model is responding. Default: 180 seconds; range: 1–3600. Applies to subsequent render attempts.")}
+      description={t(
+        "Each code repair is timed separately, even while the model is responding. Default: 180 seconds; range: 1–3600. Applies to subsequent render attempts.",
+      )}
       descriptionId={`${id}-help`}
       control={
         <div className="w-32 max-w-full">
@@ -684,7 +814,11 @@ function RepairTimeoutRow({ value, onChange }: {
             className={`${inputClass} text-right tabular-nums`}
           />
           {invalid && error && (
-            <p id={`${id}-error`} role="alert" className="mt-2 text-xs text-[var(--destructive)]">
+            <p
+              id={`${id}-error`}
+              role="alert"
+              className="mt-2 text-xs text-[var(--destructive)]"
+            >
               {t(error)}
             </p>
           )}

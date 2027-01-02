@@ -60,6 +60,9 @@
     "mastery_path.py": {
       "sha256": "f39eb294027ac71d821a43dc21cf1b4d08719b4d417e18bb89f63bd283769555"
     },
+    "math_verify.py": {
+      "sha256": "a8cb48d60cbe2d2f8926ff432c9f7788268b68cd7cf4c199b0ac113978a505a6"
+    },
     "mcp_settings.py": {
       "sha256": "4787a534650f000b20f15ba7749506c4579901f3ceff1f9a0a680033406d569e"
     },
@@ -3613,6 +3616,24 @@
         "kind": "http",
         "methods": [
           "GET"
+        ]
+      }
+    ],
+    "deeptutor.api.routers.math_verify:router": [
+      {
+        "path": "/{session_id}/messages/{message_id}/math-verify",
+        "name": "get_message_math_verify",
+        "kind": "http",
+        "methods": [
+          "GET"
+        ]
+      },
+      {
+        "path": "/{session_id}/messages/{message_id}/math-verify",
+        "name": "trigger_message_math_verify",
+        "kind": "http",
+        "methods": [
+          "POST"
         ]
       }
     ],

@@ -281,6 +281,8 @@ POST /api/personas
 DELETE /api/personas/{name}
 GET /api/personas/{name}
 PUT /api/personas/{name}
+GET /api/sessions/{session_id}/messages/{message_id}/math-verify
+POST /api/sessions/{session_id}/messages/{message_id}/math-verify
 POST /api/settings/apply
 POST /api/settings/apply/provider
 POST /api/settings/apply/registry
