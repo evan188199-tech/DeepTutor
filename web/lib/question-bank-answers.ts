@@ -21,27 +21,74 @@ export function questionResultBadge(entry: { result?: string; is_correct: boolea
 }
 
 /** Fold letters and option text so choice matching is not whitespace-sensitive. */
-export function foldedAnswer(value: string): string {
+function foldedAnswer(value: string): string {
   return value.trim().replace(/\s+/g, " ").toUpperCase();
 }
 
 /**
- * Choice records store either the option letter (Book / Deep Question) or
- * the option text (Immersive Reading). Match both so a review card can mark
- * the learner's pick and the reference answer.
+ * Match across the whole card so an option label takes precedence over legacy
+ * answer text. Ambiguous text does not identify a choice.
  */
-export function optionIsAnswer(
-  key: string,
-  text: string,
-  answer: string,
-): boolean {
+export function questionBankAnswerKeys(
+  answer: string | null | undefined,
+  options: Record<string, string>,
+  mode: "single" | "multiple" | "explicit-multiple" | "infer",
+  { submitted = false } = {},
+): string[] {
+  if (!answer?.trim()) return [];
   const needle = foldedAnswer(answer);
-  if (!needle) return false;
-  const label = foldedAnswer(key);
-  const body = foldedAnswer(text);
-  if (needle === label || needle === body) return true;
-  return Boolean(
-    body &&
-      (needle === `${label}. ${body}` || needle === `${label}) ${body}`),
-  );
+  const choices = Object.entries(options).map(([key, text]) => ({
+    key,
+    label: foldedAnswer(key),
+    body: foldedAnswer(text),
+  }));
+  const labels = choices.filter(({ label }) => label === needle);
+  if (labels.length) return labels.length === 1 ? [labels[0].key] : [];
+
+  const keyForLabel = (part: string) => {
+    const matches = choices.filter(({ label }) => label === part);
+    return matches.length === 1 ? matches[0].key : undefined;
+  };
+  // Match the grader's comma-separated submission format for multi-select answers.
+  if (submitted && mode !== "single" && needle.includes(",")) {
+    const selected = needle.split(",").map(part => keyForLabel(part.trim()));
+    if (selected.every(key => key !== undefined)) return [...new Set(selected)];
+  }
+
+  let sequence: string[] = [];
+  if (mode !== "single") {
+    const delimited = needle.split(/[,;，、；\s]+/);
+    const parts = delimited.length === 1 ? [...needle] : delimited;
+    // A repeated label is not a sequence. It may be a literal legacy option body.
+    if (parts.length > 1 && parts.length <= choices.length && new Set(parts).size === parts.length) {
+      const keys = parts.map(keyForLabel);
+      if (keys.every(key => key !== undefined)) sequence = keys;
+    }
+  }
+  if (mode === "explicit-multiple" && sequence.length) return sequence;
+
+  const text = choices.filter(({ body }) => body === needle);
+  const prefix = needle.match(/^(?:\(([A-Z])\)|([A-Z])\s*[).:\-])\s*(.*)$/);
+  if (prefix) {
+    const [, parenLabel, label, body] = prefix;
+    const matches = choices.filter(choice => choice.label === (parenLabel || label));
+    if (matches.length === 1) {
+      const choice = matches[0];
+      if ((body && choice.body === body) || (!body && text.every(match => match.key === choice.key))) {
+        return [choice.key];
+      }
+    }
+  }
+  if (text.length) return text.length === 1 ? [text[0].key] : [];
+
+  return sequence.length > 1 ? sequence : [];
+}
+
+export function isLegacyMultiChoice(entry: {
+  question_type: string;
+  correct_answer: string;
+  options: Record<string, string>;
+}): boolean {
+  return entry.question_type === "choice" &&
+    questionBankAnswerKeys(entry.correct_answer, entry.options, "infer").length > 1;
 }

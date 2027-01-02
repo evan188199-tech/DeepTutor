@@ -63,6 +63,7 @@ from deeptutor.services.cli_apps.state import (
     now_stamp,
     record_install,
 )
+from deeptutor.utils.process import no_window_kwargs
 
 logger = logging.getLogger(__name__)
 
@@ -305,7 +306,28 @@ def _clean_env() -> dict[str, str]:
     Passing the app's whole environment would hand a third-party ``setup.py``
     every provider API key the process holds.
     """
-    keep = ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "SSL_CERT_FILE", "SSL_CERT_DIR")
+    keep = (
+        "PATH",
+        "HOME",
+        "LANG",
+        "LC_ALL",
+        "TMPDIR",
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
+        # Windows: without SYSTEMROOT a step cannot resolve a host name, so pip
+        # found no package at all; without TEMP, TMP and USERPROFILE its
+        # temporary files went to a system directory instead of the account's.
+        # SYSTEMROOT without SYSTEMDRIVE makes a Python installed from the
+        # Microsoft Store drop a "%SystemDrive%" folder into the working
+        # directory.
+        "SYSTEMDRIVE",
+        "SYSTEMROOT",
+        "WINDIR",
+        "TEMP",
+        "TMP",
+        "USERPROFILE",
+        "PATHEXT",
+    )
     env = {key: os.environ[key] for key in keep if key in os.environ}
     env.setdefault("PATH", "/usr/local/bin:/usr/bin:/bin")
     # Proxy settings are deployment infrastructure, not app state: an install
@@ -315,6 +337,8 @@ def _clean_env() -> dict[str, str]:
             env[key] = os.environ[key]
     env["PIP_DISABLE_PIP_VERSION_CHECK"] = "1"
     env["PYTHONDONTWRITEBYTECODE"] = "1"
+    # pip writes in the ANSI code page otherwise; its output is read as UTF-8.
+    env["PYTHONUTF8"] = "1"
     return env
 
 
@@ -326,8 +350,11 @@ def _run(argv: list[str], *, env: dict[str, str]) -> tuple[int, str]:
             env=env,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=INSTALL_TIMEOUT_S,
             check=False,
+            **no_window_kwargs(),
         )
     except FileNotFoundError:
         return 127, f"{argv[0]}: not found in this image"
