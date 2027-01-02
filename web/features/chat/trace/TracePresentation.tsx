@@ -218,6 +218,8 @@ function describeToolCall(
       };
     case "eduhub_present":
       return { verb: t("Showing EduHub resources"), chip: null, mono: false };
+    case "propose_skill_install":
+      return { verb: t("Checking the skill file"), chip: null, mono: false };
     case "web_fetch":
       return {
         verb: t("Fetching page"),
@@ -572,12 +574,15 @@ const PROVIDER_LABELS: Record<string, string> = {
   duckduckgo: "DuckDuckGo",
   ddg: "DuckDuckGo",
   openai: "OpenAI",
+  openai_responses: "OpenAI Web Search",
   aliyun_iqs: "Aliyun IQS",
   iqs: "IQS",
   bocha: "Bocha",
   zhipu: "Zhipu",
   deepseek: "DeepSeek",
+  olostep: "Olostep",
   specstream: "SpecStream",
+  tinyfish: "TinyFish",
   webrouter: "WebRouter",
 };
 

@@ -13,7 +13,7 @@ DeepTutor's model catalog covers LLM, Task Models, Embedding, Search, Text-to-Sp
 
 Use **Settings → Models & services** for normal setup; it writes `data/user/settings/model_catalog.json` and applies changes. `deeptutor init` covers first-boot LLM, embedding, and search setup.
 
-**Quick setup (`/settings/quick-setup`).** Walks through a three-stage **Provider → Connect → Models** flow and shows one status row per service (`LLM`, `Embedding`, `Search`, `TTS`, `STT`, `Image Gen`, `Video Gen`) alongside saved provider connections. One saved key is reused across every service that vendor offers, and each service page can also keep its own connection. **DeepTutor** is listed first alongside **ModelGo** and **SiliconFlow**. OAuth sign-in supports **OpenAI Codex** (browser sign-in), **GitHub Copilot** (device login), and **CodeBuddy / WorkBuddy**, with owner-private credentials.
+**Quick setup (`/settings/quick-setup`).** Walks through a three-stage **Provider → Connect → Models** flow and shows one status row per service (`LLM`, `Embedding`, `Search`, `TTS`, `STT`, `Image Gen`, `Video Gen`) alongside saved provider connections. One saved key is reused across every service that vendor offers, and each service page can also keep its own connection. **DeepTutor** is listed first alongside **ModelGo**, **Modelflare**, and **SiliconFlow**. OAuth sign-in supports **OpenAI Codex** (browser sign-in), **GitHub Copilot** (device login), and **CodeBuddy / WorkBuddy**, with owner-private credentials.
 
 **Model configuration (`/settings/model-config`).** Picks the default model for every service, configures the background task model (**Follow the chat model** or a dedicated model, with foldable overrides for 10 individual background tasks), and manages **Fallback models** (up to 4 ordered fallback LLMs tried if the primary fails before output). The **Global context window** (`131,072` tokens by default), temperature, max rounds, and **Harness limits** (chat/task retries, stream idle timeout, search result count, image/video timeouts) live here and apply across providers.
 
@@ -45,6 +45,7 @@ Use **Settings → Models & services** for normal setup; it writes `data/user/se
 | <img src="/provider-icons/minimax-color.svg" alt="" width="16" height="16" /> MiniMax | `minimax` | `https://api.minimax.io/v1`                              |
 | <img src="/provider-icons/mistral-color.svg" alt="" width="16" height="16" /> Mistral | `mistral` | `https://api.mistral.ai/v1`                              |
 | ModelGo                 | `modelgo`             | `https://api.modelgo.ai/v1`                              |
+| Modelflare              | `modelflare`          | `https://modelflare.dev/v1`                              |
 | <img src="/provider-icons/moonshot.svg" alt="" width="16" height="16" /> Moonshot (Kimi) | `moonshot` | `https://api.moonshot.cn/v1`                             |
 | Novita AI               | `novita`              | `https://api.novita.ai/openai`                           |
 | <img src="/provider-icons/ollama.svg" alt="" width="16" height="16" /> Ollama | `ollama` | `http://localhost:11434/v1`                              |
@@ -59,6 +60,8 @@ Use **Settings → Models & services** for normal setup; it writes `data/user/se
 | Requesty                | `requesty`            | `https://router.requesty.ai/v1`                           |
 | <img src="/provider-icons/siliconcloud-color.svg" alt="" width="16" height="16" /> SiliconFlow | `siliconflow` | `https://api.siliconflow.cn/v1`                          |
 | <img src="/provider-icons/stepfun-color.svg" alt="" width="16" height="16" /> Step Fun | `stepfun` | `https://api.stepfun.com/v1`                             |
+| OpenCode Zen | `opencode_zen` | `https://opencode.ai/inference/openai/v1` |
+| OpenCode Go | `opencode_go` | `https://opencode.ai/inference/go/openai/v1` |
 | Standard Compute | `standardcompute` | `https://api.stdcmpt.com/v1` |
 | Unifically              | `unifically`          | `https://api.unifically.com/v1`                          |
 | <img src="/provider-icons/vllm-color.svg" alt="" width="16" height="16" /> vLLM | `vllm` | — (configure explicitly)                                 |
@@ -68,6 +71,8 @@ Use **Settings → Models & services** for normal setup; it writes `data/user/se
 | xAI (Grok)              | `xai`                 | `https://api.x.ai/v1`                                    |
 | Y-API                   | `y_api`               | `https://api.y-api.bestvirtualgoods.com/v1`               |
 | <img src="/provider-icons/zhipu-color.svg" alt="" width="16" height="16" /> Zhipu AI (GLM) | `zhipu` | `https://open.bigmodel.cn/api/paas/v4`                   |
+
+For general learning requests, use [OpenCode Zen](https://opencode.ai/docs/console/models/). [OpenCode Go](https://opencode.ai/docs/console/go/) is designed for coding agent workloads. Select its dedicated provider for those sessions. DeepTutor identifies the client and sends a separate routing ID per conversation.
 
 ### Configuration
 
@@ -107,6 +112,7 @@ Choose a provider-supported **API format** per LLM or Task profile. **Auto** rou
 | <img src="/provider-icons/zhipu-color.svg" alt="" width="16" height="16" /> Zhipu AI | `zhipu` | `embedding-3` | 2048 |
 | <img src="/provider-icons/baiducloud-color.svg" alt="" width="16" height="16" /> Baidu Qianfan | `qianfan` | `qwen3-embedding-8b` | 4096 |
 | Tencent TokenHub | `tencent_tokenhub` | `kinfra-text-embedding-4b` | 2560 |
+| NVIDIA NIM | `nvidia_nim` | `nvidia/nemotron-3.5-embed-1b` | 2048 |
 | Custom OpenAI SDK    | `custom_openai_sdk` | —                    |      —      |
 
 ### Configuration
@@ -121,6 +127,14 @@ API key: sk-xxx
 Base URL: https://api.openai.com/v1/embeddings
 Dimension: 3072
 ```
+
+For document images, select **NVIDIA NIM** and use the Nemotron 3.5 Embed
+[1B](https://build.nvidia.com/nvidia/nemotron-3_5-embed-1b/apireference)
+or [8B](https://build.nvidia.com/nvidia/nemotron-3_5-embed-8b/apireference)
+model ID above. The endpoint must accept NIM image inputs. LlamaIndex sends
+extracted PNG and JPEG images to both the configured image description model
+and the embedding endpoint during indexing. Queries remain text-only.
+Re-index existing documents to include previously skipped images.
 
 :::caution
 Changing the embedding model after creating a knowledge base will cause a mismatch. DeepTutor detects this and warns you — rebuild the knowledge base if you switch models.
@@ -140,13 +154,16 @@ Changing the embedding model after creating a knowledge base will cause a mismat
 | Parallel | `parallel` | API key | Long page excerpts |
 | Valyu | `valyu` | API key | Adds page text |
 | Kagi | `kagi` | API key | Ranked results |
+| TinyFish | API key | Ranked results with snippets (US/English by default) |
 | You.com | `you` | API key | Results with passages |
 | Firecrawl | `firecrawl` | API key | Optional page extraction |
+| Olostep | `olostep` | API key | Ranked links with descriptions |
 | Serper | `serper` | API key | Google results; web and Scholar |
 | Serply | `serply` | API key | Google results; web, News and Scholar |
 | SerpApi | `serpapi` | API key | Google results |
 | SearchApi | `searchapi` | API key | Google results; web, News and Scholar |
 | SpecStream | `specstream` | API key | Writes an answer |
+| <img src="/provider-icons/openai.svg" alt="" width="16" height="16" /> OpenAI Web Search | `openai_responses` | API key | Searches the web and writes the answer through the Responses API |
 | <img src="/provider-icons/deepseek-color.svg" alt="" width="16" height="16" /> DeepSeek | `deepseek` | API key | China-hosted; same key as its chat models |
 | <img src="/provider-icons/moonshot.svg" alt="" width="16" height="16" /> Moonshot (Kimi) | `moonshot` | API key | China-hosted; same key as its chat models |
 | <img src="/provider-icons/zhipu-color.svg" alt="" width="16" height="16" /> Zhipu | `zhipu` | API key | China-hosted; same key as its chat models |
@@ -181,10 +198,10 @@ The unified **Voice** (`/settings/voice`, with live voice discovery and audio te
 
 | Service | Providers | What it unlocks |
 | :------ | :-------- | :-------------- |
-| **Text-to-Speech** | `openai`, `azure_openai`, `gemini`, `mistral`, `xai`, `groq`, `openrouter`, `siliconflow`, `dashscope`, `volcengine_speech`, `minimax`, `xiaomi_mimo`, `deepseek`, `zhipu`, `stepfun`, `edge`, `vllm`, `custom` | Reply and reading-material read-aloud. |
-| **Speech-to-Text** | `openai`, `azure_openai`, `mistral`, `xai`, `groq`, `openrouter`, `siliconflow`, `dashscope`, `volcengine_speech`, `vllm`, `custom` | The composer microphone. |
-| **Image Generation** | `openai`, `azure_openai`, `gemini`, `xai`, `volcengine` (Seedream), `dashscope` (Qwen-Image, Wan), `minimax`, `zhipu`, `tencent_tokenhub` (Hunyuan), `vidu`, `siliconflow`, `openrouter`, `atlascloud`, `custom`, `custom_chat` | The `imagegen` chat tool. |
-| **Video Generation** | `volcengine` (Seedance), `dashscope` (Wan, HappyHorse), `gemini`, `xai`, `minimax` (Hailuo), `zhipu` (CogVideoX), `tencent_tokenhub` (Hunyuan), `vidu`, `siliconflow`, `openrouter`, `atlascloud`, `custom` | The `videogen` chat tool. |
+| **Text-to-Speech** | `openai`, `azure_openai`, `gemini`, `mistral`, `xai`, `groq`, `openrouter`, `siliconflow`, `dashscope`, `volcengine_speech`, `minimax`, `xiaomi_mimo`, `deepseek`, `zhipu`, `stepfun`, `deepgram`, `edge`, `vllm`, `custom` | Reply and reading-material read-aloud. |
+| **Speech-to-Text** | `openai`, `azure_openai`, `mistral`, `xai`, `groq`, `openrouter`, `siliconflow`, `dashscope`, `volcengine_speech`, `deepgram`, `vllm`, `custom` | The composer microphone. |
+| **Image Generation** | `openai`, `azure_openai`, `gemini`, `xai`, `volcengine` (Seedream), `dashscope` (Qwen-Image, Wan), `minimax`, `zhipu`, `tencent_tokenhub` (Hunyuan), `vidu`, `siliconflow`, `openrouter`, `atlascloud`, `modelflare`, `custom`, `custom_chat` | The `imagegen` chat tool. |
+| **Video Generation** | `volcengine` (Seedance), `dashscope` (Wan, HappyHorse), `gemini`, `xai`, `minimax` (Hailuo), `zhipu` (CogVideoX), `tencent_tokenhub` (Hunyuan), `vidu`, `siliconflow`, `openrouter`, `atlascloud`, `modelflare`, `loopling`, `custom` | The `videogen` chat tool. |
 
 Image and video generation are **tools, not modes**: once a model is configured, ask for a picture in plain language and the agent calls the tool, then previews the result inline with a downloadable file. Video generation runs as an asynchronous job, so the turn reports progress rather than blocking.
 

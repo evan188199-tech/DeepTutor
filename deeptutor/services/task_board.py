@@ -386,11 +386,30 @@ class TaskBoardStore:
         with closing(sqlite3.connect(f"{source.as_uri()}?mode=ro", uri=True)) as legacy:
             legacy.row_factory = sqlite3.Row
             rows = [dict(row) for row in legacy.execute("SELECT * FROM cards")]
+        self._import_cards(rows, workspace_id)
+
+    def import_portable(self, source: Path, workspace_id: str) -> None:
+        """Install staged cards only once the new workspace is visible, like legacy boards."""
+        if not source.is_file() or source.is_symlink() or source.parent.is_symlink():
+            return
+        with closing(self._connect()) as conn:
+            if conn.execute(
+                "SELECT 1 FROM legacy_imports WHERE source=? AND legacy_id=''", (workspace_id,)
+            ).fetchone():
+                return
+        board = TaskBoard.model_validate_json(source.read_bytes())
+        self._import_cards(
+            [card.model_dump() for card in board.cards], workspace_id, board.session_links
+        )
+
+    def _import_cards(
+        self, rows: list[dict], workspace_id: str, links: list[SessionTaskLinks] | None = None
+    ) -> None:
         if not rows:
             return
         with closing(self._connect()) as connection, connection:
             connection.execute("BEGIN IMMEDIATE")
-            changed = False
+            imported = {}
             for raw in rows:
                 if connection.execute(
                     "SELECT 1 FROM legacy_imports WHERE source=? AND legacy_id=?",
@@ -419,9 +438,25 @@ class TaskBoardStore:
                     "INSERT INTO legacy_imports VALUES (?,?,?)",
                     (workspace_id or "__default__", card.id, task_id),
                 )
-                changed = True
-            if changed:
-                self._changed(connection)
+                imported[card.id] = task_id
+            if not imported:
+                return
+            if links is not None:
+                for link in links:
+                    connection.executemany(
+                        "INSERT INTO session_tasks(workspace_id,session_id,task_id) VALUES (?,?,?)",
+                        [
+                            (workspace_id, link.session_id, imported[key])
+                            for key in link.task_ids
+                            if key in imported
+                        ],
+                    )
+                    connection.execute(
+                        "INSERT INTO session_task_status VALUES (?,?,?)",
+                        (workspace_id, link.session_id, link.status_link_enabled),
+                    )
+                connection.execute("INSERT INTO legacy_imports VALUES (?, '', '')", (workspace_id,))
+            self._changed(connection)
 
     def context_text(self, workspace_id: str, session_id: str) -> str:
         # The model sees exactly the same workspace partition as the UI,
@@ -500,10 +535,9 @@ def get_task_board_store(*, migrate_legacy: bool = True) -> TaskBoardStore:
             continue
         try:
             with workspace_context(row["workspace_id"]):
-                store.import_legacy(
-                    get_path_service().get_workspace_dir() / "task-board" / "cards.sqlite",
-                    row["workspace_id"],
-                )
+                folder = get_path_service().get_workspace_dir() / "task-board"
+                store.import_legacy(folder / "cards.sqlite", row["workspace_id"])
+                store.import_portable(folder / "portable.json", row["workspace_id"])
         except WorkspaceError:
             continue
     return store

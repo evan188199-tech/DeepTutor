@@ -90,6 +90,8 @@ async def build_tool_view(
     refusal_message: str = "",
     overlay_tools: Iterable[BaseTool] = (),
     preloaded_names: Iterable[str] = (),
+    mcp_readers: frozenset[str] | None = None,
+    mcp_limit: int | None = None,
 ) -> ProviderToolView:
     """Resolve the provider tools *scope* may use this turn."""
     overlay: tuple[BaseTool, ...] = ()
@@ -102,6 +104,8 @@ async def build_tool_view(
             refusal_message=refusal_message,
             overlay_tools=overlay,
             preloaded_names=frozenset(preloaded_names),
+            mcp_readers=mcp_readers,
+            mcp_limit=mcp_limit,
         )
     except Exception:
         logger.warning("provider tool view assembly failed; continuing without", exc_info=True)
@@ -209,6 +213,8 @@ async def _build(
     refusal_message: str,
     overlay_tools: tuple[BaseTool, ...],
     preloaded_names: frozenset[str],
+    mcp_readers: frozenset[str] | None = None,
+    mcp_limit: int | None = None,
 ) -> ProviderToolView:
     from deeptutor.services.mcp import get_mcp_manager, load_loaded_tools
 
@@ -239,8 +245,14 @@ async def _build(
     owned_pool, owned_incomplete = (
         await _owned_tools(manager, scope) if check_owned else ([], False)
     )
-    cli_pool = _cli_app_tools(scope)
-    if not shared_pool and not owned_pool and not cli_pool and not overlay_tools:
+    cli_pool = _cli_app_tools(scope) if mcp_readers is None else []
+    if (
+        mcp_readers is None
+        and not shared_pool
+        and not owned_pool
+        and not cli_pool
+        and not overlay_tools
+    ):
         return ProviderToolView.empty(base_registry)
 
     allowed = authorize_mcp_tools(
@@ -274,6 +286,22 @@ async def _build(
                 workspace_names.append(tool.name)
         allowed = allowed.narrow(Allowlist.of(workspace_names))
 
+    if mcp_readers is not None:
+        # Provider hints alone are not a trust boundary. Also require
+        # an exact operator-approved name, and never widen a user grant.
+        candidates = (*shared_pool, *owned_pool)
+        readers = {
+            tool.name
+            for tool in candidates
+            if getattr(tool, "provider_kind", None) == "mcp"
+            and getattr(tool, "read_only", False) is True
+            and tool.name in mcp_readers
+        }
+        readers.difference_update(
+            tool.name for tool in candidates if getattr(tool, "read_only", False) is not True
+        )
+        allowed = allowed.narrow(Allowlist.of(readers | {tool.name for tool in overlay_tools}))
+
     pool = tuple(
         tool
         for tool in (*shared_pool, *owned_pool, *cli_pool, *overlay_tools)
@@ -281,6 +309,7 @@ async def _build(
     )
     registry = ScopedToolRegistry(
         base=base_registry,
+        mcp_limit=mcp_limit,
         # Owner-scoped tools live only in this turn's overlay — they are never
         # published to the process registry, so two accounts whose servers share
         # a name cannot resolve to each other's session.
@@ -321,7 +350,7 @@ async def _build(
         # round-trip before its first retrieval.
         loaded=persisted_loaded | set(preloaded_names),
         allowed=allowed.as_set(),
-        prune_missing=not discovery_incomplete,
+        prune_missing=mcp_readers is None and not discovery_incomplete,
     )
     manifest = (
         ""

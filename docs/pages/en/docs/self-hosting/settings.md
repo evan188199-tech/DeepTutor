@@ -44,6 +44,20 @@ The workspace policy is an upper bound. Selecting skills or MCP services in a co
 
 A Partner can bind an owner workspace to share its current materials. Manage those materials in the workspace's Resources; configure the Partner's identity, channels, and model from Partners. See [Partners](/docs/channels/).
 
+## Move data to another computer
+
+**Settings → Personal → Data migration** exports selected workspace data as a ZIP. To bring that ZIP to another computer, open the same page there and use **Import from ZIP**: pick the file, wait for the upload and check, review what it contains, name the new workspace, and select **Import**. The import always creates a new workspace owned by the signed-in account; existing workspaces are never changed.
+
+The ZIP is checked before anything is written: every file must match the export manifest, unsafe paths and damaged databases are rejected, and files the manifest does not list are ignored. Archives up to 1 GiB (4 GiB unpacked) are accepted.
+
+The preview lists conversations, attachments, generated files, Favorites, Mastery Path progress and the knowledge bases in the ZIP. Select **Include task cards from this workspace in the ZIP** to bring this workspace’s cards, dates, status and links to exported chats. The option is off by default. Other stores, including Books and Co-Writer, appear under **Not imported in this version**.
+
+You can open local knowledge documents and citations offline after removing the drive. External folders and search indexes stay disconnected. Reconnect folders as needed and rebuild the index in Knowledge before searching. A rebuild may use a paid model. Import never starts a rebuild.
+
+If you see **Interrupted**, open the affected chats from the import result. Check existing outputs and any external activity on the old computer before retrying. Requests do not resume automatically, and the original computer keeps its own state. The research outline retains previous attempts. Restarting requires confirmation and is blocked if the previous run may still be active on the original computer.
+
+Import requires SQLite on both sides. Missing attachments or knowledge sources, unfinished replies in older exports, newer data formats and PocketBase block import. To remove a partially created workspace after an interruption, use **Recover migration** under **Recent operations**.
+
 ## Appearance and General
 
 **Settings → Appearance** (`/settings/appearance`) controls the **Interface layout** switcher (**New** Focus layout by default, **Previous**, or **Classic**—also accessible from **Account Menu → Help and documentation**), five built-in themes (**System**, **Default**, **Cream**, **Dark**, and **Glass**, each with a live preview tile), learning text scale and spacing, math rendering in user messages, and **Code blocks** (syntax theme, line numbers, and wrapping).
@@ -56,7 +70,7 @@ The two language toggles live on **Settings → General** (`/settings/general`) 
 
 The **Models & services** group covers every model provider and media capability across seven pages:
 
-- **Quick setup** (`/settings/quick-setup`) — absorbs the previous Connections view. Run the 3-stage wizard (**Provider → Connect → Models**) or manage saved provider connections from the service summary row (**DeepTutor** is listed first alongside ModelGo and SiliconFlow). Enter a vendor key once and reuse it across every service that vendor serves.
+- **Quick setup** (`/settings/quick-setup`) — absorbs the previous Connections view. Run the 3-stage wizard (**Provider → Connect → Models**) or manage saved provider connections from the service summary row (**DeepTutor** is listed first alongside ModelGo, Modelflare, and SiliconFlow). Enter a vendor key once and reuse it across every service that vendor serves.
 - **Model configuration** (`/settings/model-config`) — consolidates default selections, background task overrides, fallback chains, chat context limits, harness limits, and per-feature settings (see below).
 - **Language models** (`/settings/llm`) and **Embedding models** (`/settings/embedding`) — master–detail profiles and model catalogs; credential edits trigger model discovery for bulk import, with automatic detection or manual overrides for tools, images, JSON, and reasoning.
 - **Search** (`/settings/search`) — selects the active web search engine, reuses vendor search endpoints from saved chat connections, supports DeepSeek V4 native search, and configures the web fetch backend.
@@ -119,6 +133,8 @@ MCP servers are **not** here: each account manages its own from **Account Menu �
 Open **Settings → Model configuration → Chat → Agent context window**. The default is **131,072 tokens**. The value applies to the next turn, across providers and model switches. You can connect a model without entering its context length. When provider metadata or the built-in model list gives a smaller capacity, Chat uses the smaller limit for that request and keeps your setting. For an unknown deployment with no metadata, choose a window your server can accept.
 
 The window covers input **and** output. Chat targets about 35% for earlier conversation (up to 131,072 tokens). It summarizes older exchanges and keeps recent messages in full when possible. Before each model call, the agent accounts for instructions, tools, history, attachments and the current request. It keeps a 10% safety margin, reserves room for the reply, and shortens older tool results under pressure. If the required input cannot fit, shorten it or remove attachments.
+
+If the last exchange still exceeds the history limit, the Python chat engine reports `history_budget_exceeded` before generating an answer. It keeps the saved messages intact. Start a new chat or shorten the oversized exchange. Increasing the model context window alone may leave the history limit unchanged.
 
 Open **Context window** by the composer to check estimated input, reserved output and free space. Estimates can change after the provider reports usage. In an idle, ordinary chat, **View summary** shows the summary for the selected branch. **Compact history** asks the selected model to summarize older messages, which can incur model charges. It keeps the latest exchange and the original conversation. Editing or deleting an earlier message can invalidate a summary.
 

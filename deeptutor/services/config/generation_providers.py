@@ -80,6 +80,20 @@ IMAGEGEN_PROVIDERS: dict[str, GenerationProviderSpec] = {
         default_model="MiniMax-H3-Image",
         models=("MiniMax-H3-Image-Highspeed", "image-01"),
     ),
+    "modelflare": GenerationProviderSpec(
+        label="Modelflare",
+        default_api_base="https://modelflare.dev/v1",
+        adapter="modelflare",
+        default_model="gpt-image-2.6-flare",
+        models=(
+            "gpt-image-2.6-sunburst",
+            "gemini-nano-banana-3",
+            "seedream-5-5",
+            "flux-3.1-image",
+            "qwen-image-3.0-pro",
+            "wan2.7-image-pro",
+        ),
+    ),
     "openai": GenerationProviderSpec(
         label="OpenAI",
         default_api_base="https://api.openai.com/v1",
@@ -190,6 +204,12 @@ VIDEOGEN_PROVIDERS: dict[str, GenerationProviderSpec] = {
         auth_style=AUTH_GOOGLE,
         default_model="gemini-omni-1.2-flash",
     ),
+    "loopling": GenerationProviderSpec(
+        label="loopling",
+        default_api_base="https://loopling.ai/v1",
+        adapter="loopling",
+        default_model="seedance-2.0-mini",
+    ),
     "minimax": GenerationProviderSpec(
         label="MiniMax",
         default_api_base="https://api.minimax.io/v1",
@@ -201,6 +221,13 @@ VIDEOGEN_PROVIDERS: dict[str, GenerationProviderSpec] = {
             "MiniMax-H3-Max",
             "MiniMax-Hailuo-2.3",
         ),
+    ),
+    "modelflare": GenerationProviderSpec(
+        label="Modelflare",
+        default_api_base="https://modelflare.dev/v1",
+        adapter="modelflare",
+        default_model="seedance-2.6",
+        models=("kling-v4", "wan3.0-video", "veo3.1-lite", "grok-imagine-video-1.5"),
     ),
     "openrouter": GenerationProviderSpec(
         label="OpenRouter",
@@ -265,6 +292,7 @@ VIDEOGEN_PROVIDERS: dict[str, GenerationProviderSpec] = {
 
 # Provider-name aliases accepted from older/loose catalog values.
 GENERATION_PROVIDER_ALIASES = {
+    "model_flare": "modelflare",
     "aliyun": "dashscope",
     "bailian": "dashscope",
     "ark": "volcengine",

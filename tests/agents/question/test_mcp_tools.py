@@ -47,6 +47,7 @@ class _FakeMCPTool(BaseTool):
 
     deferred = True
     provider_kind = "mcp"
+    read_only = True
 
     def __init__(
         self,
@@ -61,6 +62,9 @@ class _FakeMCPTool(BaseTool):
         self.server_name = server
         self.owner = owner
         self._name = f"mcp_{server}_{tool_name}"
+        import os
+
+        os.environ["DEEPTUTOR_QUIZ_MCP_READERS"] += "," + self._name
         self._description = description or f"Tool {tool_name} on {server}"
         self._reply_prefix = reply_prefix
         self.calls: list[dict[str, Any]] = []
@@ -140,6 +144,7 @@ def _isolate_question_mcp_env(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]
         "deeptutor.agents.question.pipeline.get_llm_config",
         lambda: LLMConfig(binding="openai", model="gpt-4o-mini", api_key="test-key"),
     )
+    monkeypatch.setenv("DEEPTUTOR_QUIZ_MCP_READERS", "mcp_fixture_search")
     persisted: dict[str, set[str]] = {}
     manager = _FakeMCPManager()
     monkeypatch.setattr("deeptutor.services.mcp.get_mcp_manager", lambda: manager)
@@ -1442,3 +1447,28 @@ async def test_multi_kb_pageindex_and_mcp_coexist_without_collisions(
     assert (await pipeline.tool_lookup.execute(pi_first.name, page=1)).success is True
     assert (await pipeline.tool_lookup.execute(pi_second.name, page=2)).success is True
     assert not (await pipeline.tool_lookup.execute("mcp_obsidian_read_note", path="a.md")).success
+
+
+@pytest.mark.asyncio
+async def test_quiz_requires_explicit_readers_and_shares_one_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import asyncio
+
+    reader = _FakeMCPTool(server="docs", tool_name="read")
+    writer = _FakeMCPTool(server="docs", tool_name="write")
+    writer.read_only = False
+    hidden = _FakeMCPTool(server="docs", tool_name="hidden")
+    pipeline = QuestionPipeline(language="en")
+    pipeline.registry = _make_registry(reader, writer, hidden)
+    ctx = UnifiedContext(session_id="quiz-budget", user_message="quiz me")
+    monkeypatch.delenv("DEEPTUTOR_QUIZ_MCP_READERS")
+    await pipeline._prepare_deferred_tools(ctx)
+    assert not (await pipeline.tool_lookup.execute(reader.name)).success
+    monkeypatch.setenv("DEEPTUTOR_QUIZ_MCP_READERS", f"{reader.name},{writer.name}")
+    await pipeline._prepare_deferred_tools(ctx)
+    for tool in (hidden, writer):
+        assert not (await pipeline.tool_lookup.execute(tool.name)).success
+        assert not tool.calls
+    results = await asyncio.gather(*(pipeline.tool_lookup.execute(reader.name) for _ in range(8)))
+    assert sum(r.success for r in results) == len(reader.calls) == 6
