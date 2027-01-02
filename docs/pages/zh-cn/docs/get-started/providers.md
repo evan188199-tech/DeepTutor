@@ -112,6 +112,7 @@ LLM/Task 按提供方选 **API format**，**Auto** 自动路由；默认 URL 随
 | <img src="/provider-icons/zhipu-color.svg" alt="" width="16" height="16" /> Zhipu AI | `zhipu` | `embedding-3` | 2048 |
 | <img src="/provider-icons/baiducloud-color.svg" alt="" width="16" height="16" /> Baidu Qianfan | `qianfan` | `qwen3-embedding-8b` | 4096 |
 | Tencent TokenHub | `tencent_tokenhub` | `kinfra-text-embedding-4b` | 2560 |
+| NVIDIA NIM | `nvidia_nim` | `nvidia/nemotron-3.5-embed-1b` | 2048 |
 | Custom OpenAI SDK    | `custom_openai_sdk` | —                    |      —      |
 
 ### 配置
@@ -126,6 +127,13 @@ API key: sk-xxx
 Base URL: https://api.openai.com/v1/embeddings
 Dimension: 3072
 ```
+
+如需用文字检索文档原图，请选择 **NVIDIA NIM**，填写上表中 Nemotron 3.5 Embed
+[1B](https://build.nvidia.com/nvidia/nemotron-3_5-embed-1b/apireference)
+或 [8B](https://build.nvidia.com/nvidia/nemotron-3_5-embed-8b/apireference)
+的模型 ID。服务端须支持 NIM 图像输入。建立索引时，LlamaIndex 会将解析器提取的
+PNG 和 JPEG 原图分别发给配置的图片描述模型和向量服务。查询只支持文字。
+要检索先前跳过的图片，请为已有文档重建索引。
 
 :::caution
 建好知识库之后再换 embedding 模型会引发维度不匹配。DeepTutor 会检测到并提醒你 —— 换了模型就要把知识库重建。
