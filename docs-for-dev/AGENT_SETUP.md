@@ -515,3 +515,7 @@ The most recent unchanged edit can be undone; subsequent edits or generation
 require a new preview instead of overwriting newer content. Interrupted applies
 retain a rollback journal and recover before the next authoring operation.
 Pause ongoing book generation before structural editing.
+
+## Optional lesson preparation
+
+Set `DEEPTUTOR_MASTERY_PREWARM=1` to allow background history condensation and preparation of at most one lesson after a completed mastery turn. This can incur additional model charges. It is off by default.

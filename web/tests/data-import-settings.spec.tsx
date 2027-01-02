@@ -45,7 +45,7 @@ const preview: ImportPreview = {
   attachment_count: 1,
   file_count: 3,
   bytes: 1024,
-  not_imported: ['notebook'],
+  not_imported: ['book'],
   blockers: [],
   warnings: [],
 }
@@ -80,9 +80,7 @@ it('lists blocking conversations and offers no import', async () => {
 
   expect(await screen.findByText('This ZIP cannot be imported.')).toBeTruthy()
   expect(
-    screen.getByText(
-      'These conversations use a knowledge base. Importing knowledge bases is not supported yet.'
-    )
+    screen.getByText('A required knowledge base or original document is missing from the ZIP.')
   ).toBeTruthy()
   expect(screen.getByText('Physics with my notes')).toBeTruthy()
   expect(screen.queryByRole('button', { name: /Import/ })).toBeNull()
@@ -101,7 +99,7 @@ it('imports into a named workspace and opens it', async () => {
   chooseZip()
 
   expect(await screen.findByText(/2 conversations · 5 messages/)).toBeTruthy()
-  expect(screen.getByText(/label:notebook/)).toBeTruthy()
+  expect(screen.getByText(/label:book/)).toBeTruthy()
   const name = screen.getByLabelText('New workspace name') as HTMLInputElement
   expect(name.value).toBe('Laptop export')
   fireEvent.change(name, { target: { value: '  Physics ' } })
@@ -201,4 +199,34 @@ it('sends an expired login to the sign-in page instead of failing the upload', a
   } finally {
     vi.unstubAllGlobals()
   }
+})
+
+it('shows offline sources and opens an interrupted chat only on request', async () => {
+  fixture.upload.mockResolvedValue({
+    ...preview,
+    knowledge_bases: ['力学'],
+    task_count: 1,
+    mastery_count: 2,
+    interrupted_count: 1,
+    warnings: [
+      { code: 'knowledge_rebuild', message: 'server text' },
+      { code: 'interrupted', message: 'server text' },
+    ],
+  })
+  fixture.confirm.mockResolvedValue({
+    workspace_id: 'ws_new',
+    workspace_name: 'Physics',
+    conversation_count: 2,
+    interrupted_sessions: [{ id: 'turn-1', title: 'Lab notes' }],
+  })
+  chooseZip()
+  expect(await screen.findByText(/Knowledge bases · 力学/)).toBeTruthy()
+  expect(screen.getByText(/rebuild search indexes/)).toBeTruthy()
+  expect(screen.getByText(/Task Board · 1/)).toBeTruthy()
+  expect(screen.getByText(/Mastery Path · 2/)).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Import' }))
+  const open = await screen.findByRole('button', { name: /Lab notes/ })
+  expect(fixture.select).not.toHaveBeenCalled()
+  fireEvent.click(open)
+  expect(fixture.select).toHaveBeenCalledWith('ws_new', '/chat/turn-1')
 })

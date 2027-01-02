@@ -3,14 +3,19 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime
 import logging
 import sys
+import time
 from typing import Any
 import uuid
 
 from deeptutor.services.cron.service import CHAT_TURN_BUSY, CronJob
 
 logger = logging.getLogger(__name__)
+
+# A one-shot reminder sent this long after its time says that it is late.
+_LATE_AFTER_MS = 5 * 60_000
 
 
 async def execute_job(job: CronJob) -> tuple[str, str | None]:
@@ -20,9 +25,23 @@ async def execute_job(job: CronJob) -> tuple[str, str | None]:
     nothing reached the user) or ``error`` (running it again could repeat
     something, or cannot help). The scheduler may retry the middle two.
     """
+    if job.state.missed_on_restart and job.owner.kind != "chat":
+        return "error", "missed partner job requires manual action"
     if job.owner.kind == "partner":
         return await _execute_partner_job(job)
     return await _execute_chat_job(job)
+
+
+def _late_note(job: CronJob) -> str:
+    due = job.schedule.at_ms if job.schedule.kind == "at" else None
+    if not due or time.time() * 1000 - due < _LATE_AFTER_MS:
+        return ""
+    when = datetime.fromtimestamp(due / 1000).astimezone().strftime("%Y-%m-%d %H:%M (UTC%z)")
+    return (
+        f"\n\nThis reminder is late: it was due at {when}. Tell the user that it is late "
+        "and when it was due. If doing what it asks no longer makes sense, say so "
+        "instead of doing it."
+    )
 
 
 def _reminder_prompt(job: CronJob) -> str:
@@ -31,6 +50,7 @@ def _reminder_prompt(job: CronJob) -> str:
         "as a brief and natural message in their language. Speak directly to them; "
         "do not narrate scheduler status or mention internal job ids.\n\n"
         f"Reminder: {job.message}"
+        f"{_late_note(job)}"
     )
 
 
@@ -195,6 +215,16 @@ async def _run_chat_turn(job: CronJob, prompt: str) -> tuple[str, str | None]:
         ):
             return "ok", None
     history = visible_branch(messages, session.get("preferences") or {})
+    if job.state.missed_on_restart:
+        # Use the existing idempotent store path, without a model or tool call.
+        due = job.schedule.at_ms or occurrence or 0
+        when = datetime.fromtimestamp(due / 1000).astimezone().strftime("%Y-%m-%d %H:%M %z")
+        text = (
+            f"错过了原定于 {when} 的提醒。未执行任何操作。"
+            if job.owner.language.lower().startswith("zh")
+            else f"Missed reminder scheduled for {when}. No action was taken."
+        )
+        return await _deliver_chat_reminder(store, job, history, job.message, text, metadata, True)
     context = UnifiedContext(
         session_id=job.owner.session_id,
         user_message=prompt,
@@ -237,6 +267,14 @@ async def _run_chat_turn(job: CronJob, prompt: str) -> tuple[str, str | None]:
         reason = errors[-1] if errors else "turn produced no answer"
         return ("undelivered" if can_rerun else "error"), reason
 
+    return await _deliver_chat_reminder(
+        store, job, history, prompt, final_text, metadata, can_rerun
+    )
+
+
+async def _deliver_chat_reminder(
+    store, job, history, prompt, final_text, metadata, can_rerun
+) -> tuple[str, str | None]:
     try:
         delivery = await store.append_chat_reminder(
             job.owner.session_id,

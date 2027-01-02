@@ -53,6 +53,7 @@ SEARCH_PROVIDERS: dict[str, SearchProviderSpec] = {
     "duckduckgo": SearchProviderSpec(label="DuckDuckGo"),
     "you": SearchProviderSpec(label="You.com", requires_api_key=True),
     "webrouter": SearchProviderSpec(label="WebRouter (no proxy support)"),
+    "bowmark": SearchProviderSpec(label="Bowmark", requires_api_key=True),
     "perplexity": SearchProviderSpec(
         label="Perplexity",
         requires_api_key=True,
@@ -66,12 +67,14 @@ SEARCH_PROVIDERS: dict[str, SearchProviderSpec] = {
     "linkup": SearchProviderSpec(label="Linkup", requires_api_key=True, soft_fallback=False),
     "parallel": SearchProviderSpec(label="Parallel", requires_api_key=True, soft_fallback=False),
     "valyu": SearchProviderSpec(label="Valyu", requires_api_key=True, soft_fallback=False),
+    "tinyfish": SearchProviderSpec(label="TinyFish", requires_api_key=True, soft_fallback=False),
     "kagi": SearchProviderSpec(label="Kagi", requires_api_key=True, soft_fallback=False),
     "serper": SearchProviderSpec(label="Serper", requires_api_key=True, soft_fallback=False),
     "serply": SearchProviderSpec(label="Serply", requires_api_key=True, soft_fallback=False),
     "serpapi": SearchProviderSpec(label="SerpApi", requires_api_key=True, soft_fallback=False),
     "searchapi": SearchProviderSpec(label="SearchApi", requires_api_key=True, soft_fallback=False),
     "firecrawl": SearchProviderSpec(label="Firecrawl", requires_api_key=True, soft_fallback=False),
+    "olostep": SearchProviderSpec(label="Olostep", requires_api_key=True, soft_fallback=False),
     # China-hosted engines. Doubao is the one that writes its own answer: Ark
     # exposes web search only as a tool on a Doubao model, never standalone.
     "doubao": SearchProviderSpec(
@@ -106,6 +109,14 @@ SEARCH_PROVIDERS: dict[str, SearchProviderSpec] = {
     ),
     "specstream": SearchProviderSpec(
         label="SpecStream",
+        requires_api_key=True,
+        soft_fallback=False,
+        supports_answer=True,
+    ),
+    # An OpenAI model searches with the Responses API's web_search tool and
+    # writes the answer. Billed to an API key, so it never falls back either.
+    "openai_responses": SearchProviderSpec(
+        label="OpenAI Web Search",
         requires_api_key=True,
         soft_fallback=False,
         supports_answer=True,
