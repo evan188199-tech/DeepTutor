@@ -343,6 +343,9 @@ POST /api/settings/providers/openai-codex/oauth/complete
 POST /api/settings/providers/openai-codex/oauth/logout
 POST /api/settings/providers/openai-codex/oauth/start
 GET /api/settings/providers/openai-codex/oauth/status
+GET /api/settings/providers/personal
+DELETE /api/settings/providers/personal/{provider_id}
+PUT /api/settings/providers/personal/{provider_id}
 GET /api/settings/readiness
 POST /api/settings/reset
 POST /api/settings/services/{service}/preview

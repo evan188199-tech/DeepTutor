@@ -269,7 +269,7 @@ export function SourceNavigator({
       {showNotes ? (
         <div className="min-h-0 flex-1">
           <AnnotationList
-            key={material.material_id}
+            key={material?.material_id}
             annotations={reading.annotations}
             unit={reading.material?.unit ?? "page"}
             activeId={activeAnnotationId}

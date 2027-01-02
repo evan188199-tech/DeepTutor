@@ -13,7 +13,7 @@ vi.mock("@/components/reading/workspace-menu-context", () => ({ useWorkspaceMenu
 vi.mock("@/components/reading/ReadingExtensionBar", () => ({ ReadingExtensionBar: () => null }));
 vi.mock("@/lib/reading-api", async importOriginal => ({
   ...await importOriginal<typeof import("@/lib/reading-api")>(),
-  getReadingPosition: async () => null,
+  getReadingPosition: async () => ({ locator: 1, updated_at: 0 }),
 }));
 
 const reading = vi.hoisted(() => ({

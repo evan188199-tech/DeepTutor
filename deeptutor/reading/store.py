@@ -67,7 +67,6 @@ from deeptutor.reading.models import (
 )
 from deeptutor.services.file_io import atomic_write_text as _atomic_write
 from deeptutor.services.path_service import get_path_service
-from deeptutor.services.session.migration_lock import exclusive_lock
 from deeptutor.services.session.selection_grounding import rendered_markdown_text
 from deeptutor.utils.filenames import file_mime_type, fit_filename_bytes
 
@@ -360,13 +359,6 @@ class ReadingStore:
         with _content_write_lock(self.root, self._content_id(material_id)):
             yield
 
-    @contextmanager
-    def _annotation_guard(self, material_id: str) -> Iterator[None]:
-        lock_dir = self.root / "_annotation_locks"
-        lock_dir.mkdir(parents=True, exist_ok=True)
-        with exclusive_lock(lock_dir / f"{self._content_id(material_id)}.lock"):
-            yield
-
     # -- ingest -----------------------------------------------------------
 
     def ingest(self, source: Path | str, *, filename: str | None = None) -> MaterialManifest:
@@ -401,7 +393,7 @@ class ReadingStore:
         material_id = content_hash(source_data)
         display_name = (filename or path.name).strip() or path.name
 
-        with self._annotation_guard(material_id), self._locked(material_id):
+        with self._locked(material_id):
             existing = self._load_manifest(material_id)
             if existing is not None and self._is_complete(material_id, existing):
                 wants_epub_upgrade = (
@@ -576,7 +568,7 @@ class ReadingStore:
         file exactly as it was.
         """
         resolved_id = self._validate_id(material_id)
-        with self._annotation_guard(resolved_id), self._locked(resolved_id):
+        with self._locked(resolved_id):
             existing = self._load_manifest(resolved_id)
             if existing is None:
                 raise MaterialNotFound(f"material {material_id!r} not found")
@@ -769,7 +761,7 @@ class ReadingStore:
             raise ReadingError(f"{render_mode} materials require playable source bytes")
 
         display_name = (filename or "material").strip() or "material"
-        with self._annotation_guard(material_id), self._locked(material_id):
+        with self._locked(material_id):
             existing = self._load_manifest(content_id)
             material_dir = self._dir(material_id)
             stage_dir = self.root / f".{material_id}.{uuid.uuid4().hex[:8]}.staging"
@@ -1293,7 +1285,7 @@ class ReadingStore:
             yield False
             return
         staged_dir = self.root / f".{material_id}.{uuid.uuid4().hex[:8]}.deleting"
-        with self._annotation_guard(material_id), self._locked(material_id):
+        with self._locked(material_id):
             os.replace(material_dir, staged_dir)
             try:
                 yield True
@@ -1319,7 +1311,7 @@ class ReadingStore:
         if not _CONTENT_ID_RE.fullmatch(resolved_content):
             raise ReadingError(f"invalid content id for material {material_id!r}")
         content_dir = self.root / resolved_content
-        with self._annotation_guard(resolved_content), self._locked(resolved_content):
+        with self._locked(resolved_content):
             for state_dir in (ANNOTATIONS_DIR, POSITIONS_DIR):
                 state_path = content_dir / state_dir / f"{resolved_id}.json"
                 state_path.unlink(missing_ok=True)
@@ -1476,12 +1468,6 @@ class ReadingStore:
         )
 
     def save_annotation(self, material_id: str, annotation: Annotation) -> Annotation:
-        # The API constructs a store per request. An instance-local RLock alone
-        # cannot serialize read/compare/write across requests or workers.
-        with self._annotation_guard(material_id):
-            return self._save_annotation_locked(material_id, annotation)
-
-    def _save_annotation_locked(self, material_id: str, annotation: Annotation) -> Annotation:
         """Insert or update one annotation and return the stored row.
 
         Read-modify-write under the material lock, so two rapid highlights from
@@ -1791,12 +1777,6 @@ class ReadingStore:
 
     def delete_annotation(
         self, material_id: str, annotation_id: str, *, expected_updated_at: float | None = None
-    ) -> bool:
-        with self._annotation_guard(material_id):
-            return self._delete_annotation_locked(material_id, annotation_id, expected_updated_at)
-
-    def _delete_annotation_locked(
-        self, material_id: str, annotation_id: str, expected_updated_at: float | None
     ) -> bool:
         self.manifest(material_id)
         target = str(annotation_id or "").strip()
