@@ -516,6 +516,10 @@ require a new preview instead of overwriting newer content. Interrupted applies
 retain a rollback journal and recover before the next authoring operation.
 Pause ongoing book generation before structural editing.
 
+## Optional lesson preparation
+
+Set `DEEPTUTOR_MASTERY_PREWARM=1` to allow background history condensation and preparation of at most one lesson after a completed mastery turn. This can incur additional model charges. It is off by default.
+
 ## Optional Claude-Mem recall
 
 For a local, single-user account, set `DEEPTUTOR_CLAUDE_MEM_ENABLED=1` and `CLAUDE_MEM_PROJECT` to a single trusted project. Only read operations are exposed. Separate workspaces and authenticated servers do not mount this tool.
