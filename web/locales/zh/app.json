@@ -6486,6 +6486,7 @@
   "Create learning material grounded in this page.": "根据当前笔记生成学习内容。",
   "<h2>...</h2>": "<h2>...</h2>",
   "Review the concept": "复习核心概念",
+  "Chapter titles in order, one per line": "按顺序填写章节标题，每行一个",
   "Table of contents": "目录",
   "Place a formula within a sentence.": "在句子中插入数学公式。",
   "Headings in this page appear here automatically": "页面中的标题会自动显示在这里",

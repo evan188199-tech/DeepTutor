@@ -6458,6 +6458,7 @@
   "Create learning material grounded in this page.": "根據目前筆記生成學習內容。",
   "<h2>...</h2>": "<h2>...</h2>",
   "Review the concept": "複習核心概念",
+  "Chapter titles in order, one per line": "按順序填寫章節標題，每行一個",
   "Table of contents": "目錄",
   "Place a formula within a sentence.": "在句子中插入數學公式。",
   "Headings in this page appear here automatically": "頁面中的標題會自動顯示在這裡",

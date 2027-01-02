@@ -6338,6 +6338,7 @@
   "Create learning material grounded in this page.": "このページをもとに学習教材を作成します。",
   "<h2>...</h2>": "<h2>...</h2>",
   "Review the concept": "概念を復習",
+  "Chapter titles in order, one per line": "章のタイトルを順番に1行ずつ入力",
   "Table of contents": "目次",
   "Place a formula within a sentence.": "文中に数式を配置します。",
   "Headings in this page appear here automatically": "このページの見出しがここに自動で表示されます",
