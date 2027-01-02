@@ -452,7 +452,7 @@ class NotebookManager:
         }
 
         added_to: list[str] = []
-        for notebook_id in notebook_ids:
+        for notebook_id in dict.fromkeys(notebook_ids):
             # One lock per notebook rather than one around the whole loop:
             # the notebooks are independent files and nothing here reads two
             # of them at once, so a single wide lock would only add contention.
@@ -759,14 +759,18 @@ class NotebookManager:
 
 
 _instances: dict[str, NotebookManager] = {}
+_instances_lock = threading.Lock()
 
 
 def get_notebook_manager() -> NotebookManager:
     base_dir = get_path_service().get_notebook_dir().resolve()
     key = str(base_dir)
-    if key not in _instances:
-        _instances[key] = NotebookManager(base_dir=str(base_dir))
-    return _instances[key]
+    # Managers own the write locks, so competing first callers must not
+    # construct separate instances for the same directory.
+    with _instances_lock:
+        if key not in _instances:
+            _instances[key] = NotebookManager(base_dir=str(base_dir))
+        return _instances[key]
 
 
 class _NotebookManagerProxy:

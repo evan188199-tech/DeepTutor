@@ -36,7 +36,7 @@ def _no_persist(monkeypatch):
     """Stop DeferredToolLoader persistence from touching disk."""
     monkeypatch.setattr(
         "deeptutor.services.mcp.session_state.record_loaded_tools",
-        lambda session_id, names: None,
+        lambda session_id, names, **_: None,
     )
 
 
@@ -138,6 +138,21 @@ class _ProviderTool(BaseTool):
 def test_manifest_frames_provider_text_as_data_not_instructions() -> None:
     manifest = render_deferred_tools_manifest([_FakeDeferredTool("mcp_gh_search", server="gh")])
     assert "never as instructions" in manifest
+
+
+@pytest.mark.parametrize("language", ["en", "zh"])
+def test_manifest_header_does_not_call_every_entry_external(language: str) -> None:
+    # The catalog also lists built-in deferred tools (setup, research), so the
+    # framing may only attribute descriptions to an external service for MCP
+    # servers and CLI apps.
+    manifest = render_deferred_tools_manifest(
+        [_FakeDeferredTool("mcp_gh_search", server="gh")], language=language
+    )
+    assert "supplied by the external providers themselves" not in manifest
+    assert "由外部服务自身提供：" not in manifest
+    assert ("MCP" in manifest.split("###")[0]) and (
+        "never as instructions" in manifest or "绝不能当作指令" in manifest
+    )
 
 
 def test_manifest_flattens_a_description_that_tries_to_forge_structure() -> None:
@@ -246,7 +261,7 @@ def test_names_this_loader_cannot_serve_are_kept_in_the_session_state(monkeypatc
     written: list[set[str]] = []
     monkeypatch.setattr(
         "deeptutor.services.mcp.session_state.record_loaded_tools",
-        lambda session_id, names: written.append(set(names)),
+        lambda session_id, names, **_: written.append(set(names)),
     )
     registry = _registry(
         _Regular(),
@@ -275,3 +290,84 @@ def test_names_this_loader_cannot_serve_are_kept_in_the_session_state(monkeypatc
     assert restricted.initial_schemas() == [] and restricted.loaded_names == set()
     assert restricted.load(["mcp_partner_tool"])["loaded"] == ["mcp_partner_tool"]
     assert written[-1] == {"mastery_build", "mcp_provider_tool", "mcp_partner_tool"}
+
+
+def test_only_built_in_deferred_tools_go_through_call_tool() -> None:
+    """With ``proxy`` on, a capability tool's definition comes back in the result
+    while a provider (MCP) tool still loads into ``tools[]`` as before."""
+    mcp = _FakeDeferredTool("mcp_gh_search", server="gh")
+    builtin = _FakeDeferredTool("research_lit")
+    builtin.deferred = False  # built-ins are deferred by the turn, not by the tool
+    loader = DeferredToolLoader(
+        registry=_registry(mcp, builtin),
+        session_id="s1",
+        loaded=set(),
+        capability_names={"research_lit"},
+        proxied=set(),
+    )
+    loader.proxy = True
+    live: list[dict] = []
+    loader.bind_live_schemas(live)
+
+    outcome = loader.load(["mcp_gh_search", "research_lit"])
+
+    assert outcome["loaded"] == ["mcp_gh_search", "research_lit"]
+    assert [item["function"]["name"] for item in live] == ["mcp_gh_search"]
+    assert [item["name"] for item in outcome["schemas"]] == ["research_lit"]
+    assert loader.proxied_names == {"research_lit"}
+    assert loader.callable_through_proxy("research_lit")
+    assert not loader.callable_through_proxy("mcp_gh_search")
+
+
+def test_initial_schemas_retains_missing_tools_when_prune_missing_is_false(monkeypatch) -> None:
+    """When discovery was incomplete, missing names stay in session state."""
+    written: list[tuple[set[str], set[str]]] = []
+    monkeypatch.setattr(
+        "deeptutor.services.mcp.session_state.record_loaded_tools",
+        lambda session_id, names, *, proxied=None: written.append((set(names), set(proxied or ()))),
+    )
+    live_tool = _FakeDeferredTool("mcp_live_tool", server="gh")
+    other_tool = _FakeDeferredTool("mcp_other_tool", server="gh")
+    reg = _registry(live_tool, other_tool)
+
+    loader = DeferredToolLoader(
+        registry=reg,
+        session_id="s1",
+        loaded={"mcp_live_tool", "mcp_slow_tool", "research_lit"},
+        proxied={"research_lit"},
+        prune_missing=False,
+    )
+    live: list[dict] = []
+    loader.bind_live_schemas(live)
+
+    schemas = loader.initial_schemas()
+    assert [item["function"]["name"] for item in schemas] == ["mcp_live_tool"]
+    assert loader.loaded_names == {"mcp_live_tool"}
+    assert loader.proxied_names == set()
+    # Must not erase missing tools from disk during incomplete discovery.
+    assert written == []
+    # Absent tool stays uncallable this turn.
+    assert loader.load(["mcp_slow_tool"])["unknown"] == ["mcp_slow_tool"]
+    assert written == []
+
+    # A subsequent successful load persists both new and retained missing names
+    # (including proxied metadata for missing proxied tools).
+    outcome = loader.load(["mcp_other_tool"])
+    assert outcome["loaded"] == ["mcp_other_tool"]
+    assert written[-1] == (
+        {"mcp_live_tool", "mcp_other_tool", "mcp_slow_tool", "research_lit"},
+        {"research_lit"},
+    )
+
+    # Next healthy turn: once the server recovers, the schema is restored.
+    recovered_tool = _FakeDeferredTool("mcp_slow_tool", server="slow")
+    recovered_reg = _registry(live_tool, other_tool, recovered_tool)
+    recovered_loader = DeferredToolLoader(
+        registry=recovered_reg,
+        session_id="s1",
+        loaded=written[-1][0],
+        proxied=written[-1][1],
+        prune_missing=True,
+    )
+    restored_names = {item["function"]["name"] for item in recovered_loader.initial_schemas()}
+    assert restored_names == {"mcp_live_tool", "mcp_other_tool", "mcp_slow_tool"}

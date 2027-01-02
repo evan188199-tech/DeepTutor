@@ -19,6 +19,7 @@ from .factory import (
     KIWIX_PROVIDER,
     LIGHTRAG_PROVIDER,
     LIGHTRAG_SERVER_PROVIDER,
+    MCP_PROVIDER,
     PAGEINDEX_OSS_PROVIDER,
     PAGEINDEX_PROVIDER,
     WEKNORA_PROVIDER,
@@ -54,12 +55,19 @@ def _active_embedding() -> tuple[str | None, int]:
 
 def _llamaindex_preflight() -> dict:
     emb_model, emb_dim = _active_embedding()
+    if not emb_model:
+        embedding_detail = "Configure one in the model catalog."
+    elif emb_dim == 0:
+        # LlamaIndex sizes its vector store from the returned embeddings.
+        embedding_detail = f"{emb_model} · dimension inferred when indexing"
+    else:
+        embedding_detail = f"{emb_model} · {emb_dim}d"
     checks = [
         _check(
             "embedding",
             "Active embedding model",
-            bool(emb_model) and emb_dim > 0,
-            f"{emb_model} · {emb_dim}d" if emb_model else "Configure one in the model catalog.",
+            bool(emb_model) and emb_dim >= 0,
+            embedding_detail,
         )
     ]
     try:
@@ -289,6 +297,7 @@ _PREFLIGHTS = {
     IMA_PROVIDER: _ima_preflight,
     WEKNORA_PROVIDER: _connected_preflight,
     KIWIX_PROVIDER: _connected_preflight,
+    MCP_PROVIDER: _connected_preflight,
 }
 
 
