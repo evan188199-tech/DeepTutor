@@ -7660,5 +7660,7 @@
   "Send this question, reference and your answer to your AI tutor. Only your rating saves a review.": "Sende die Frage, die Musterlösung und deine Antwort an deinen KI-Tutor. Erst deine Bewertung speichert die Wiederholung.",
   "Feedback unavailable. You can still rate your recall.": "Feedback ist nicht verfügbar. Du kannst dich trotzdem selbst einschätzen.",
   "bankImport.restoreResults": "Fragenbank mit Ergebnissen",
-  "bankImport.restoreHint": "Antworten, Bewertungen, Erledigungsstatus und Datum aus einem DeepTutor-Export wiederherstellen. Vorhandene Noten bleiben erhalten. Wiederholungen werden neu geplant."
+  "bankImport.restoreHint": "Antworten, Bewertungen, Erledigungsstatus und Datum aus einem DeepTutor-Export wiederherstellen. Vorhandene Noten bleiben erhalten. Wiederholungen werden neu geplant.",
+  "Insert result {{result}}": "Ergebnis {{result}} einfügen",
+  "Copy result {{result}}": "Ergebnis {{result}} kopieren"
 }

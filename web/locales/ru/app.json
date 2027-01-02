@@ -7696,5 +7696,7 @@
   "Ask about this area": "Спросить об этой области",
   "Explain this area": "Объясни эту область",
   "Remove marked area": "Удалить выделенную область",
-  "Area on page {{page}}": "Область на странице {{page}}"
+  "Area on page {{page}}": "Область на странице {{page}}",
+  "Insert result {{result}}": "Вставить результат {{result}}",
+  "Copy result {{result}}": "Копировать результат {{result}}"
 }
