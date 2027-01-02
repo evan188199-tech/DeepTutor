@@ -13,6 +13,7 @@ from deeptutor.services.parsing.types import ParsedDocument
 from deeptutor.services.rag.source_visuals import page_image, retrieve_visual, source_state
 from deeptutor.services.rag.visual_assets import VisualAssetStore, collect_visual_assets
 from deeptutor.services.rag.visual_coverage import coverage_overview, record_coverage
+from tests.symlink_support import symlink_or_skip
 
 
 @pytest.fixture
@@ -255,7 +256,7 @@ def test_source_access_is_bounded_to_managed_kb(textbook, tmp_path):
     kb, source, _, _ = textbook
     outside = tmp_path / "private.pdf"
     outside.write_bytes(source.read_bytes())
-    (source.parent / "link.pdf").symlink_to(outside)
+    symlink_or_skip((source.parent / "link.pdf"), outside)
     for path in ("../private.pdf", str(outside), "link.pdf"):
         with pytest.raises(ValueError):
             page_image(kb, path, 1)

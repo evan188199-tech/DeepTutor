@@ -30,6 +30,32 @@ logger = logging.getLogger(__name__)
 
 _UNSET = object()
 
+_OPENER = re.compile(r"[{\[]")
+
+# A double-quoted string (closed or not) or a single bracket.
+_STRING_OR_BRACKET = re.compile(r'"[^"\\]*(?:\\.[^"\\]*)*"?|[\[\]{}]', re.DOTALL)
+
+
+def _is_one_bracketed_value(text: str) -> bool:
+    """Return whether a single ``{...}`` or ``[...]`` spans all of *text*.
+
+    Surrounding whitespace and brackets inside double-quoted strings are ignored.
+    """
+    text = text.strip()
+    if not text.startswith(("{", "[")):
+        return False
+    closers: list[str] = []
+    for match in _STRING_OR_BRACKET.finditer(text):
+        token = match[0]
+        if token in ("{", "["):
+            closers.append("}" if token == "{" else "]")
+        elif token in ("}", "]"):
+            if token != closers.pop():
+                return False
+            if not closers:
+                return match.end() == len(text)
+    return False
+
 
 def _decode_longest_json_value(text: str) -> Any:
     """Return the longest top-level JSON value decodable from *text*.
@@ -52,6 +78,10 @@ def _decode_longest_json_value(text: str) -> Any:
         try:
             parsed, consumed = decoder.raw_decode(text[start:])
         except json.JSONDecodeError as err:
+            # With nothing around the malformed value, whatever decodes inside
+            # it is only a piece of the payload. Leave the whole to repair.
+            if pos == 0 and _is_one_bracketed_value(text):
+                return _UNSET
             # Resume past the failure point: an opener inside the failed span
             # could only yield a fragment of it, and repair handles those.
             pos = start + max(1, err.pos)
@@ -61,6 +91,34 @@ def _decode_longest_json_value(text: str) -> Any:
         if consumed > best_length:
             best, best_length = parsed, consumed
         pos = start + consumed
+
+
+def _mask_fences_in_json_values(text: str) -> str:
+    """Blank out code fences that sit inside a JSON value in *text*.
+
+    Such a fence is part of a string, so it can neither open nor close a
+    Markdown block around the payload. Every other character keeps its offset.
+    """
+    decoder = json.JSONDecoder(strict=False)
+    pos = last = 0
+    pieces: list[str] = []
+    while opener := _OPENER.search(text, pos):
+        start = opener.start()
+        try:
+            _, pos = decoder.raw_decode(text, start)
+        except json.JSONDecodeError as err:
+            pos = max(start + 1, err.pos)
+            continue
+        except RecursionError:
+            break
+        if text.find("```", start, pos) >= 0:
+            pieces.append(text[last:start])
+            pieces.append(text[start:pos].replace("```", "   "))
+            last = pos
+    if not pieces:
+        return text
+    pieces.append(text[last:])
+    return "".join(pieces)
 
 
 def parse_json_response(
@@ -114,7 +172,7 @@ def parse_json_response(
     block_start = -1
     if "```" in response:
         fence = re.compile(r"```([A-Za-z0-9_-]*)[ \t]*\n?(.*?)```", re.DOTALL)
-        matches = list(fence.finditer(response))
+        matches = list(fence.finditer(_mask_fences_in_json_values(response)))
         # A fence drafted inside <think> reasoning is not the payload; leave it
         # for the <think> stripping below instead of picking it here.
         think_spans = [
@@ -131,12 +189,15 @@ def parse_json_response(
             blocks = [m for m in candidates if not m[1]]
         if blocks:
             chosen = next((m for m in blocks if m[2].lstrip().startswith(("{", "["))), blocks[0])
-            extracted_response = chosen[2].strip()
+            extracted_response = response[chosen.start(2) : chosen.end(2)].strip()
             block_start = chosen.start(2) + len(chosen[2]) - len(chosen[2].lstrip())
             log.debug("Extracted JSON from markdown code block")
         elif matches:
             # Other languages are examples, not candidate response payloads.
-            extracted_response = fence.sub("", response)
+            for match in reversed(matches):
+                extracted_response = (
+                    extracted_response[: match.start()] + extracted_response[match.end() :]
+                )
 
     # Parse an extracted fence before any <think> stripping.
     try:

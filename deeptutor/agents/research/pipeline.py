@@ -18,7 +18,8 @@ Phase shape:
   ``APPEND`` / ``FINISH``. ``APPEND`` is an intermediate label that
   mutates the queue (via ``_BlockLoopHost.on_intermediate``). The outer
   scheduler drains the queue in series or parallel; APPEND-added
-  blocks naturally get picked up by subsequent batches.
+  blocks become eligible when the scheduler next checks the pending
+  queue for available slots.
 * **Phase 4 (Reporting)** — sequence of one-shot labeled steps:
   ``OUTLINE`` (report structure) → ``INTRO`` → for each section
   ``SECTION`` → ``CONCLUSION`` → assemble. Each emits its own trace
@@ -257,6 +258,10 @@ _NON_EVIDENCE_TOOL_STATUSES: frozenset[str] = frozenset(
 # Token budget for the note summarization sidecar.
 # How much of the raw tool output we feed into the note summarizer.
 NOTE_RAW_INPUT_TRUNCATE_CHARS = 8000
+# Per-batch concurrency cap for note summarisation LLM calls inside
+# ``_BlockLoopHost._summarise_and_record`` (up to ``MAX_PARALLEL_TOOL_CALLS``
+# tools per round across up to ``max_parallel_topics`` concurrent blocks).
+MAX_PARALLEL_TOOL_SUMMARIES = 4
 
 # ---------------------------------------------------------------------------
 # Defaults — preserved from the legacy presets so refactor is config-stable.
@@ -271,6 +276,10 @@ DEFAULT_REPHRASE_MAX_QUESTIONS_PER_ROUND = 3
 # every LLM budget; this module keeps only runtime behaviour (iteration
 # caps, tool policy), which is main.yaml's half of the split.
 DEFAULT_BLOCK_MAX_ITERATIONS = 5
+# One iteration is one labeled turn, and a block with tools must spend at least
+# one on TOOL before FINISH. Fewer than this leaves no room to read a result and
+# look again. The Research settings panel states this number to the user.
+MIN_TOOL_BLOCK_ITERATIONS = 4
 DEFAULT_REPORT_STEP_MAX_ATTEMPTS = 3
 DEFAULT_INITIAL_SUBTOPICS = 5
 DEFAULT_MAX_PARALLEL_TOPICS = 3
@@ -314,8 +323,31 @@ class ReportOutline:
     sections: tuple[ReportSectionPlan, ...]
 
 
+@dataclass(frozen=True)
+class _SummaryCandidate:
+    """Filtered tool message eligible for summarisation and citation recording."""
+
+    tm: dict[str, Any]
+    tool_name: str
+    query: str
+    raw_answer: str
+    tool_metadata: dict[str, Any] | None
+    is_empty_content: bool
+
+
 class IncompleteReportError(RuntimeError):
     """A report stopped after some parts may already have reached the reader."""
+
+
+def _report_rejection_status(exc: Exception) -> int | None:
+    """Return a permanent client error without parsing or exposing the provider body."""
+    status = getattr(exc, "status_code", None)
+    if status is None:
+        status = getattr(getattr(exc, "response", None), "status_code", None)
+    # Timeouts, conflicts, too-early requests, and rate limits can clear on retry.
+    if isinstance(status, int) and 400 <= status < 500 and status not in {408, 409, 425, 429}:
+        return status
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -428,9 +460,13 @@ class ResearchPipeline:
             if isinstance(planning.get("rephrase"), dict)
             else True
         )
+        # "auto" modes carry their limit under a different key and leave
+        # ``initial_subtopics`` empty.
+        decompose = planning.get("decompose")
+        is_auto = isinstance(decompose, dict) and decompose.get("mode") == "auto"
         self.initial_subtopics = _read_int(
-            planning.get("decompose"),
-            key="initial_subtopics",
+            decompose,
+            key="auto_max_subtopics" if is_auto else "initial_subtopics",
             default=DEFAULT_INITIAL_SUBTOPICS,
         )
 
@@ -643,10 +679,12 @@ class ResearchPipeline:
             return preview_payload
 
         # ----- Phase 3 (research blocks) -----
+        # The queue limit bounds what research adds on its own. A confirmed
+        # outline may be longer: the request config bounds it separately.
         refined_topic = topic.strip()
         queue = DynamicTopicQueue(
             f"research_{context.session_id or 'adhoc'}",
-            max_length=self.queue_max_length,
+            max_length=max(self.queue_max_length, len(confirmed_outline)),
         )
         research_cache = (
             Path(context.runtime.workspace.output_dir) / "research"
@@ -971,7 +1009,9 @@ class ResearchPipeline:
         native_block_tools = self._use_native_block_tools(block_tool_names)
         prompt_tool_names = block_tool_names if native_block_tools else []
         effective_max_iterations = (
-            max(self.block_max_iterations, 4) if prompt_tool_names else self.block_max_iterations
+            max(self.block_max_iterations, MIN_TOOL_BLOCK_ITERATIONS)
+            if prompt_tool_names
+            else self.block_max_iterations
         )
         tool_schemas = (
             self._build_block_tool_schemas(prompt_tool_names) if native_block_tools else None
@@ -1212,20 +1252,32 @@ class ResearchPipeline:
         stream: StreamBus,
         client: Any,
     ) -> list[ResearchedBlock]:
-        researched_by_id: dict[str, ResearchedBlock] = {}
-        rounds = 0
+        max_concurrency = (
+            1 if str(self.execution_mode).lower() == "series" else self.max_parallel_topics
+        )
+        # Re-express the legacy ``rounds > safety_cap`` circuit breaker as a
+        # unified block-dispatch cap so serial / sparse APPEND chains preserve
+        # their ``safety_cap + 1`` boundary without scaling runaway chains by
+        # ``max_concurrency``.
         safety_cap = max(20, (self.queue_max_length or 0) * 4)
+        max_dispatched = safety_cap + 1
+        researched_by_id: dict[str, ResearchedBlock] = {}
+        dispatched_ids: set[str] = set()
+        in_flight: dict[asyncio.Task[ResearchedBlock], TopicBlock] = {}
 
-        while True:
-            pending = queue.get_all_pending_blocks()
-            if not pending:
-                break
-            batch_size = (
-                1 if str(self.execution_mode).lower() == "series" else self.max_parallel_topics
-            )
-            batch = pending[:batch_size]
-            results = await asyncio.gather(
-                *[
+        def _record_block_failure(block: TopicBlock) -> None:
+            if block.status in (TopicStatus.PENDING, TopicStatus.RESEARCHING):
+                queue.mark_failed(block.block_id)
+            researched_by_id[block.block_id] = ResearchedBlock(block=block, knowledge="")
+
+        def _fill_slots() -> None:
+            for block in queue.get_all_pending_blocks():
+                if len(in_flight) >= max_concurrency or len(dispatched_ids) >= max_dispatched:
+                    break
+                if block.block_id in dispatched_ids:
+                    continue
+                dispatched_ids.add(block.block_id)
+                task = asyncio.create_task(
                     self._research_block(
                         block=block,
                         queue=queue,
@@ -1235,27 +1287,43 @@ class ResearchPipeline:
                         stream=stream,
                         client=client,
                     )
-                    for block in batch
-                ],
-                return_exceptions=True,
-            )
-            for block, result in zip(batch, results, strict=True):
-                if isinstance(result, BaseException):
-                    logger.exception("Block %s research failed: %s", block.block_id, result)
-                    if block.status == TopicStatus.RESEARCHING:
-                        queue.mark_failed(block.block_id)
-                    researched_by_id[block.block_id] = ResearchedBlock(block=block, knowledge="")
-                    continue
-                researched_by_id[block.block_id] = result
+                )
+                in_flight[task] = block
 
-            rounds += 1
-            if rounds > safety_cap:
+        try:
+            _fill_slots()
+            while in_flight:
+                done, _ = await asyncio.wait(
+                    in_flight.keys(),
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                for task in done:
+                    block = in_flight.pop(task)
+                    if task.cancelled():
+                        logger.warning("Block %s research was cancelled", block.block_id)
+                        _record_block_failure(block)
+                        continue
+                    try:
+                        researched_by_id[block.block_id] = task.result()
+                    except Exception:
+                        logger.exception("Block %s research failed", block.block_id)
+                        _record_block_failure(block)
+                _fill_slots()
+
+            if len(dispatched_ids) >= max_dispatched and any(
+                b.block_id not in dispatched_ids for b in queue.get_all_pending_blocks()
+            ):
                 logger.warning(
-                    "Research scheduler aborted after %d rounds — queue size %d",
-                    rounds,
+                    "Research scheduler aborted after dispatching %d blocks — queue size %d",
+                    len(dispatched_ids),
                     len(queue.blocks),
                 )
-                break
+        except BaseException:
+            for task in list(in_flight):
+                task.cancel()
+            if in_flight:
+                await asyncio.gather(*in_flight.keys(), return_exceptions=True)
+            raise
 
         # Preserve queue order so parents come before APPENDed children.
         ordered: list[ResearchedBlock] = []
@@ -1353,14 +1421,24 @@ class ResearchPipeline:
             f"{conclusion_number}. {self._t('labels.report_conclusion_part', default='Conclusion')}",
         ]
 
-        def incomplete_error(first_missing: int) -> IncompleteReportError:
+        def incomplete_error(first_missing: int, cause: Exception) -> IncompleteReportError:
+            parts = ", ".join(report_parts[first_missing:])
+            status = _report_rejection_status(cause)
+            if status is not None:
+                notice_template = self._t(
+                    "notices.report_rejected",
+                    default=(
+                        "The provider rejected the report request (HTTP {status}). "
+                        "Check the model and provider settings before retrying. "
+                        "Unwritten parts: {parts}."
+                    ),
+                )
+                return IncompleteReportError(notice_template.format(status=status, parts=parts))
             notice_template = self._t(
                 "notices.report_incomplete",
                 default="The report stopped before these parts could be written: {parts}. Retry to generate the full report.",
             )
-            return IncompleteReportError(
-                notice_template.format(parts=", ".join(report_parts[first_missing:]))
-            )
+            return IncompleteReportError(notice_template.format(parts=parts))
 
         section_texts: list[str] = []
 
@@ -1389,7 +1467,7 @@ class ResearchPipeline:
                 topic=topic, outline=outline, stream=stream, client=client
             )
         except Exception as exc:
-            raise incomplete_error(0) from exc
+            raise incomplete_error(0, exc) from exc
         if intro:
             section_texts.append(intro)
 
@@ -1411,7 +1489,7 @@ class ResearchPipeline:
                     client=client,
                 )
             except Exception as exc:
-                raise incomplete_error(section_index) from exc
+                raise incomplete_error(section_index, exc) from exc
             if body:
                 section_texts.append(body)
                 section_bodies.append(body)
@@ -1428,7 +1506,7 @@ class ResearchPipeline:
                 client=client,
             )
         except Exception as exc:
-            raise incomplete_error(section_count + 1) from exc
+            raise incomplete_error(section_count + 1, exc) from exc
         if conclusion:
             section_texts.append(conclusion)
 
@@ -1992,6 +2070,12 @@ class ResearchPipeline:
                     )
                     return body
             except Exception as exc:
+                # A prose-repair prompt cannot fix rejected request parameters.
+                if (
+                    _report_rejection_status(exc) is not None
+                    or getattr(exc, "retryable", None) is False
+                ):
+                    raise
                 last_reason = f"provider error: {type(exc).__name__}"
                 if attempt >= DEFAULT_REPORT_STEP_MAX_ATTEMPTS:
                     raise
@@ -2522,7 +2606,10 @@ _REPORT_STOPWORDS = {
 }
 
 
-_REPORT_CITATION_MARKER_RE = re.compile(r"`?\[(?P<id>CIT-\d+-\d+|PLAN-\d+)\]`?(?!\s*\()")
+# A Markdown link puts ``(`` directly after ``]``. A space before the paren
+# is ordinary prose ("[CIT-1-01] (2023 data)"), so it must still read as a
+# citation marker rather than a pre-linked one.
+_REPORT_CITATION_MARKER_RE = re.compile(r"`?\[(?P<id>CIT-\d+-\d+|PLAN-\d+)\]`?(?!\()")
 _REPORT_CITATION_LINK_RE = re.compile(r"`?\[(?P<id>CIT-\d+-\d+|PLAN-\d+)\]`?\([^)]*\)")
 _MARKDOWN_HEADING_RE = re.compile(r"^(?P<hashes>#{1,6})\s+(?P<title>.+?)\s*$")
 _LEADING_HEADING_MARKERS_RE = re.compile(r"^(?:#{1,6}\s+)+")
@@ -2895,7 +2982,13 @@ class _BlockLoopHost:
         """Walk every emitted tool message; for citable tools, summarise
         the raw answer through ``_summarise_tool_result``, register the
         result in :class:`CitationManager`, and substitute the summary
-        back into the tool message body the LLM sees."""
+        back into the tool message body the LLM sees.
+
+        LLM summarisations run with bounded concurrency
+        (``MAX_PARALLEL_TOOL_SUMMARIES``), then citation ID generation,
+        registration, and message writeback run strictly in original
+        ``outcome.tool_messages`` order.
+        """
         if not outcome.tool_messages:
             return
         call_meta_by_id: dict[str, tuple[str, dict[str, Any]]] = {}
@@ -2912,6 +3005,7 @@ class _BlockLoopHost:
                 args = {}
             call_meta_by_id[cid] = (name, args)
 
+        candidates: list[_SummaryCandidate] = []
         for tm in outcome.tool_messages:
             tool_call_id = str(tm.get("tool_call_id") or "")
             status = outcome.tool_call_statuses.get(tool_call_id)
@@ -2926,54 +3020,107 @@ class _BlockLoopHost:
             tool_metadata = outcome.tool_metadata_by_id.get(tool_call_id)
             if status != "empty_content" and not raw_answer.strip():
                 continue
+            query_key = {
+                "obsidian_read": "note",
+                "obsidian_list": "folder",
+            }.get(tool_name, "query")
+            query = str(tool_args.get(query_key) or "")
+            if tool_name == "obsidian_list" and not query:
+                query = "/"
+            candidates.append(
+                _SummaryCandidate(
+                    tm=tm,
+                    tool_name=tool_name,
+                    query=query,
+                    raw_answer=raw_answer,
+                    tool_metadata=tool_metadata,
+                    is_empty_content=(status == "empty_content"),
+                )
+            )
+
+        if not candidates:
+            return
+
+        llm_indices = [idx for idx, item in enumerate(candidates) if not item.is_empty_content]
+        llm_results: dict[int, str | Exception] = {}
+
+        async def _summarise_one(item: _SummaryCandidate) -> str | Exception:
             try:
-                query_key = {
-                    "obsidian_read": "note",
-                    "obsidian_list": "folder",
-                }.get(tool_name, "query")
-                query = str(tool_args.get(query_key) or "")
-                if tool_name == "obsidian_list" and not query:
-                    query = "/"
-                if status == "empty_content":
-                    summary = self._citations.summarize_metadata_sources(tool_name, tool_metadata)
+                return await self._pipeline._summarise_tool_result(
+                    tool_name=item.tool_name,
+                    query=item.query,
+                    raw_answer=item.raw_answer,
+                    client=self._client,
+                )
+            except Exception as exc:
+                return exc
+
+        if len(llm_indices) == 1:
+            idx = llm_indices[0]
+            llm_results[idx] = await _summarise_one(candidates[idx])
+        elif len(llm_indices) > 1:
+            semaphore = asyncio.Semaphore(MAX_PARALLEL_TOOL_SUMMARIES)
+
+            async def _summarise_limited(item: _SummaryCandidate) -> str | Exception:
+                async with semaphore:
+                    return await _summarise_one(item)
+
+            tasks = [
+                asyncio.create_task(_summarise_limited(candidates[idx])) for idx in llm_indices
+            ]
+            try:
+                gathered = await asyncio.gather(*tasks)
+            except BaseException:
+                for task in tasks:
+                    if not task.done():
+                        task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
+                raise
+            llm_results = dict(zip(llm_indices, gathered, strict=True))
+
+        for idx, item in enumerate(candidates):
+            try:
+                if item.is_empty_content:
+                    summary = self._citations.summarize_metadata_sources(
+                        item.tool_name, item.tool_metadata
+                    )
                     if not summary:
                         continue
                     raw_answer = ""
                 else:
-                    summary = await self._pipeline._summarise_tool_result(
-                        tool_name=tool_name,
-                        query=query,
-                        raw_answer=raw_answer,
-                        client=self._client,
-                    )
+                    result = llm_results[idx]
+                    if isinstance(result, Exception):
+                        raise result
+                    summary = result
+                    raw_answer = item.raw_answer
                 citation_id = await self._citations.generate_research_citation_id_async(
                     self._block.block_id
                 )
                 trace = ToolTrace.create_with_size_limit(
                     tool_id=f"{self._block.block_id}-tool-{citation_id}",
                     citation_id=citation_id,
-                    tool_type=tool_name,
-                    query=query,
+                    tool_type=item.tool_name,
+                    query=item.query,
                     raw_answer=raw_answer,
                     summary=summary,
                 )
                 registered = await self._citations.add_citation_async(
-                    citation_id, tool_name, trace, raw_answer, tool_metadata
+                    citation_id, item.tool_name, trace, raw_answer, item.tool_metadata
                 )
                 if not registered:
                     logger.warning(
                         "Citation registration returned False for %s (%s) in %s; keeping raw tool message",
                         citation_id,
-                        tool_name,
+                        item.tool_name,
                         self._block.block_id,
                     )
                     continue
                 self._block.add_tool_trace(trace)
-                tm["content"] = f"[{citation_id}] {summary}"
+                item.tm["content"] = f"[{citation_id}] {summary}"
             except Exception:
                 logger.exception(
                     "Failed to record research citation for %s in %s",
-                    tool_name,
+                    item.tool_name,
                     self._block.block_id,
                 )
 
