@@ -50,7 +50,13 @@ A Partner can bind an owner workspace to share its current materials. Manage tho
 
 The ZIP is checked before anything is written: every file must match the export manifest, unsafe paths and damaged databases are rejected, and files the manifest does not list are ignored. Archives up to 1 GiB (4 GiB unpacked) are accepted.
 
-This version imports conversations with their attachments, generated outputs, and presented files. Other exported data, such as notebooks, mastery, books, and knowledge bases, is listed as **not imported**. The whole import is refused when a conversation uses a knowledge base, has an unfinished answer, or references a missing attachment, when the ZIP comes from a newer DeepTutor or uses PocketBase, or when this server stores conversations in PocketBase. If an import is interrupted, **Recover migration** under **Recent operations** removes the partially created workspace.
+The preview lists conversations, attachments, generated files, Favorites, Mastery Path progress and the knowledge bases in the ZIP. Select **Include task cards from this workspace in the ZIP** to bring this workspace’s cards, dates, status and links to exported chats. The option is off by default. Other stores, including Books and Co-Writer, appear under **Not imported in this version**.
+
+You can open local knowledge documents and citations offline after removing the drive. External folders and search indexes stay disconnected. Reconnect folders as needed and rebuild the index in Knowledge before searching. A rebuild may use a paid model. Import never starts a rebuild.
+
+If you see **Interrupted**, open the affected chats from the import result. Check existing outputs and any external activity on the old computer before retrying. Requests do not resume automatically, and the original computer keeps its own state.
+
+Import requires SQLite on both sides. Missing attachments or knowledge sources, unfinished replies in older exports, newer data formats and PocketBase block import. To remove a partially created workspace after an interruption, use **Recover migration** under **Recent operations**.
 
 ## Appearance and General
 
