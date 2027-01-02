@@ -16,7 +16,7 @@ import zipfile
 import pytest
 from starlette.routing import Match
 
-from deeptutor.api.routers.auth import _learning_surface_for_path
+from deeptutor.api.learner_routes import learner_grant
 from deeptutor.multi_user.context import (
     get_current_user_or_none,
     reset_current_user,
@@ -146,7 +146,7 @@ def test_learner_surface_uses_actual_kb_route_template(
         route for route in _materialized_routes(app) if route.matches(scope)[0] is Match.FULL
     )
     assert matched.path == route_path
-    assert _learning_surface_for_path(path, "GET", route_path=matched.path) == surface
+    assert learner_grant("GET", matched.path) == surface
 
 
 def test_knowledge_source_error_translation_is_consistent_and_sanitized() -> None:

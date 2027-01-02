@@ -386,8 +386,8 @@ def numeric_equivalent(user_answer: str, expected_answer: str) -> NumericResult:
     - One trailing unit word may be dropped if the other side has none, except
       single letters, magnitude words (``Mio.``, ``TEUR``) or next to a currency.
     - Multi-part answers (``a) 12; b) 3,5``, ``x=3, y=4``) compare by label or
-      position and are correct only if every part is. Partially labelled
-      answers do not fall back to positional matching; ordinal part markers
+      position and are correct only if every part is. Partial variable labels must agree
+      with their positions on a uniquely named key. Ordinal part markers
       (``a)``) remain positional against named variable keys (``b=3; a=4``).
 
     ``ambiguous`` is set when some other reading would match: a separator, a
@@ -410,7 +410,16 @@ def numeric_equivalent(user_answer: str, expected_answer: str) -> NumericResult:
     ]
     unique_key_labels = None not in key_labels and len(set(key_labels)) == len(keys)
     labelled = unique_key_labels and any(label is not None for label in given_labels)
-    if labelled and (None in given_labels or set(key_labels) != set(given_labels)):
+    if labelled and None in given_labels:
+        # A missing name can only be filled by its own position. Mixing part
+        # markers and assignments, or guessing a permutation, needs review.
+        if key_kinds != {"name"} or any(
+            kind == "item" or (label is not None and label != key_labels[i])
+            for i, (label, kind, _) in enumerate(given)
+        ):
+            return NumericResult(False, False)
+        labelled = False
+    if labelled and set(key_labels) != set(given_labels):
         return NumericResult(False, False)
     by_label = dict(zip(given_labels, (number for _, _, number in given)))
     pairs = [

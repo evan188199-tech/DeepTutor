@@ -159,10 +159,20 @@ function apply(state) {
   slowLogsBtn.textContent = state.logs || 'Logs';
 
   const hasProblem = phase === 'error' || phase === 'stopped';
-  loading.hidden = hasProblem;
+  const choosing = phase === 'choose';
+  el('connection').hidden = !choosing;
+  el('local').textContent = state.localLabel;
+  el('server-label').textContent = state.serverLabel;
+  el('connect').textContent = state.connectLabel;
+  el('choose').textContent = state.chooseLabel;
+  logsBtn.hidden = Boolean(state.remote);
+  el('invalid-server').textContent = state.detail || '';
+  el('invalid-server').hidden = !state.detail;
+  if (choosing && lastPhase !== phase) el('server').value = state.server || '';
+  loading.hidden = hasProblem || choosing;
   problem.hidden = !hasProblem;
 
-  if (hasProblem) {
+  if (hasProblem || choosing) {
     resetSlowTimer(false);
     problemTitle.textContent = state.title || '';
     problemBody.textContent = state.message || '';
@@ -177,12 +187,18 @@ function apply(state) {
       : (STEP_PROGRESS[state.step] ?? currentProgress);
     setProgress(phase === 'stopping' ? target : Math.max(currentProgress, target));
     setStep(state.message || '');
-    resetSlowTimer(phase === 'starting' && !state.contentVisible);
+    resetSlowTimer(phase === 'starting' && !state.contentVisible && !state.remote);
   }
 
   lastPhase = phase;
 }
 
+el('local').addEventListener('click', () => void window.desktop.connect({ mode: 'local' }));
+el('choose').addEventListener('click', () => void window.desktop.choose());
+el('remote-form').addEventListener('submit', event => {
+  event.preventDefault();
+  void window.desktop.connect({ mode: 'remote', url: el('server').value.trim() });
+});
 trayBtn.addEventListener('mousedown', event => event.preventDefault());
 trayBtn.addEventListener('click', () => void window.desktop.minimizeToTray());
 retryBtn.addEventListener('click', () => {
