@@ -42,7 +42,7 @@ import {
   type MaterialDetail,
   type ReadingBookmark,
 } from "@/lib/reading-api";
-import { AnnotationPopover, type PopoverAiAction } from "./AnnotationPopover";
+import type { PopoverAiAction } from "./AnnotationPopover";
 import { passagePrompts } from "@/lib/reading-passage-prompts";
 import {
   PdfDocumentView,
@@ -59,7 +59,7 @@ import {
   useWorkspaceMenuSection,
   type WorkspaceMenuItem,
 } from "./workspace-menu-context";
-import { TextUnitView, unitLabel } from "./TextUnitView";
+import { unitLabel } from "./unit-label";
 import type { ReaderHeading } from "@/lib/reading-outline";
 import {
   EMPTY_READING_HISTORY,
@@ -86,6 +86,16 @@ function EpubLoading() {
     </div>
   );
 }
+
+const TextUnitView = dynamic(
+  () => import("./TextUnitView").then(module => module.TextUnitView),
+  { ssr: false, loading: EpubLoading },
+);
+
+const AnnotationPopover = dynamic(
+  () => import("./AnnotationPopover").then(module => module.AnnotationPopover),
+  { ssr: false },
+);
 
 const EpubDocumentView = dynamic(
   () => import("./EpubDocumentView").then(module => module.EpubDocumentView),

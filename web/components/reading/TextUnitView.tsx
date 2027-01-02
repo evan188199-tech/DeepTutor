@@ -1,3 +1,4 @@
+import { unitLabel } from "./unit-label";
 "use client";
 
 import {
@@ -802,15 +803,3 @@ function TextWithHeadings({
 }
 
 /** Translatable label for a unit kind. Keys are literal so i18n can find them. */
-export function unitLabel(unit: UnitKind): string {
-  switch (unit) {
-    case "chapter":
-      return "Chapter";
-    case "slide":
-      return "Slide";
-    case "section":
-      return "Section";
-    default:
-      return "Page";
-  }
-}

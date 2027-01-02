@@ -18,7 +18,7 @@ import {
 import { AnnotationToolbar } from './AnnotationToolbar'
 import { MarkRow } from './MarkRow'
 import { toSelectable, useMarkSelection } from './useMarkSelection'
-import { unitLabel } from './TextUnitView'
+import { unitLabel } from './unit-label'
 
 export interface AnnotationListProps {
   annotations: AnnotationItem[]
