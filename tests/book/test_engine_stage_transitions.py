@@ -346,7 +346,9 @@ async def test_exploration_failure_degrades_and_retry_does_not_duplicate(
         calls["explore"] += 1
         raise RuntimeError("knowledge base unreachable")
 
-    async def counting_synthesize(self, *, book_id, proposal, exploration, on_round=None):  # noqa: ANN001
+    async def counting_synthesize(
+        self, *, book_id, proposal, exploration, user_intent="", on_round=None
+    ):  # noqa: ANN001
         calls["synthesize"] += 1
         return _spine(book_id)
 
