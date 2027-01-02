@@ -1463,7 +1463,11 @@ async def test_quiz_requires_explicit_readers_and_shares_one_limit(
     pipeline.registry = _make_registry(reader, writer, hidden)
     ctx = UnifiedContext(session_id="quiz-budget", user_message="quiz me")
     monkeypatch.delenv("DEEPTUTOR_QUIZ_MCP_READERS")
+    from deeptutor.services.mcp import get_mcp_manager
+
+    manager = get_mcp_manager()
     await pipeline._prepare_deferred_tools(ctx)
+    assert getattr(manager, "started", None) == 0
     assert not (await pipeline.tool_lookup.execute(reader.name)).success
     monkeypatch.setenv("DEEPTUTOR_QUIZ_MCP_READERS", f"{reader.name},{writer.name}")
     await pipeline._prepare_deferred_tools(ctx)

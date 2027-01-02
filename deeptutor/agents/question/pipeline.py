@@ -2263,7 +2263,7 @@ class QuestionPipeline:
                 "the tools listed in the prompt can be called."
             ),
         )
-        if not can_use_native_tool_calling(
+        if not readers or not can_use_native_tool_calling(
             binding=getattr(self, "binding", "") or "",
             model=getattr(self, "model", None),
         ):
