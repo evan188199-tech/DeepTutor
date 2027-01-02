@@ -85,22 +85,22 @@ def _build_cors_settings() -> dict[str, object]:
     origins = [
         f"http://localhost:{frontend_port}",
         f"http://127.0.0.1:{frontend_port}",
-        "http://localhost:3000",
-        "http://127.0.0.1:3000",
     ]
+    if not auth_settings["enabled"]:
+        # Local Next.js dev server. In multi-user mode this is only trusted if
+        # the operator adds it explicitly through CORS_ORIGIN(S).
+        origins.extend(["http://localhost:3000", "http://127.0.0.1:3000"])
     for origin in extra_origins:
         if origin not in origins:
             origins.append(origin)
 
-    # Auth is disabled by default. In that local/single-user mode, mirror the
-    # pre-v1.3.8 behavior and allow remote Docker/LAN origins out of the box.
-    # When auth is enabled, require explicit CORS_ORIGIN(S) for credentialed
-    # cross-origin requests.
-    allow_origin_regex = None if auth_settings["enabled"] else r"https?://.*"
-    mode = "explicit" if auth_settings["enabled"] else "permissive"
+    # Never reflect arbitrary origins. Same-origin browser requests to the
+    # bundled frontend proxy do not need CORS; split deployments list their
+    # frontend origin explicitly via CORS_ORIGIN(S).
+    mode = "explicit"
     return {
         "allow_origins": origins,
-        "allow_origin_regex": allow_origin_regex,
+        "allow_origin_regex": None,
         "mode": mode,
     }
 
@@ -306,7 +306,7 @@ async def _start_api_services(app, application_container, cleanup, progress_port
             *module_service_callbacks("stop", application_container),
             catalog_scheduler.stop,
         ],
-        recovery_callback=application_container.recover_once,
+        recovery_callback=application_container.recover_if_due,
         control_callback=_handle_background_command,
         renew_interval_seconds=application_container.settings.renew_interval_seconds,
         recovery_interval_seconds=application_container.settings.recovery_interval_seconds,
@@ -373,6 +373,19 @@ async def _close_runtime_clients():
         logger.info("Agentic LLM client pool closed")
     except Exception as e:
         logger.warning(f"Failed to close agentic LLM client pool: {e}")
+
+    # The Codex provider shares one HTTP client per event loop between the
+    # pools above and providers built for a single request, which nobody
+    # closes. Retire what is left so those sockets are released as well.
+    try:
+        from deeptutor.services.llm.provider_core.openai_codex_provider import (
+            close_codex_transports,
+        )
+
+        await close_codex_transports()
+        logger.info("Codex HTTP clients closed")
+    except Exception as e:
+        logger.warning(f"Failed to close Codex HTTP clients: {e}")
 
 
 from deeptutor.services.workspace.activity import WorkspaceActivityMiddleware

@@ -21,6 +21,7 @@ export const PROVIDER_ICONS: Readonly<Record<string, ProviderIconSpec>> = {
   codebuddy: { file: "codebuddy-official.svg" },
   cohere: { file: "cohere-color.svg" },
   dashscope: { file: "bailian-color.svg" },
+  deepgram: { file: "deepgram.svg", mono: true },
   deepseek: { file: "deepseek-color.svg" },
   deeptutor: { file: "deeptutor.png" },
   doubao: { file: "doubao.png" },
@@ -38,13 +39,17 @@ export const PROVIDER_ICONS: Readonly<Record<string, ProviderIconSpec>> = {
   google: { file: "gemini-color.svg" },
   groq: { file: "groq.svg", mono: true },
   jina: { file: "jina.svg", mono: true },
+  kagi: { file: "kagi.svg", mono: true },
   lemonade: { file: "lemonade.ico" },
+  linkup: { file: "linkup.svg", mono: true },
+  litellm: { file: "litellm.svg" },
   llama_cpp: { file: "llama-cpp.svg", darkFile: "llama-cpp-dark.svg" },
   lm_studio: { file: "lmstudio.svg", mono: true },
   llmtr: { file: "llmtr.png" },
   minimax: { file: "minimax-color.svg" },
   minimax_anthropic: { file: "minimax-color.svg" },
   mistral: { file: "mistral-color.svg" },
+  modelflare: { file: "modelflare.svg" },
   modelgo: { file: "modelgo.svg" },
   moonshot: { file: "moonshot.svg", mono: true },
   novita: { file: "novita-official.svg", mono: true },
@@ -54,6 +59,8 @@ export const PROVIDER_ICONS: Readonly<Record<string, ProviderIconSpec>> = {
   onomeo: { file: "onomeo.svg" },
   openai: { file: "openai.svg", mono: true },
   openai_codex: { file: "openai.svg", mono: true },
+  opencode_go: { file: "opencode.svg", mono: true },
+  opencode_zen: { file: "opencode.svg", mono: true },
   openrouter: { file: "openrouter.svg", mono: true },
   orcarouter: { file: "orcarouter.png" },
   ovms: { file: "openvino.ico" },
@@ -78,6 +85,7 @@ export const PROVIDER_ICONS: Readonly<Record<string, ProviderIconSpec>> = {
   volcengine_coding_plan: { file: "volcengine-color.svg" },
   volcengine_speech: { file: "volcengine-color.svg" },
   webrouter: { file: "webrouter.png" },
+  xai: { file: "xai.svg", mono: true },
   xiaomi_mimo: { file: "xiaomimimo.svg", mono: true },
   zhipu: { file: "zhipu-color.svg" },
 };
@@ -140,6 +148,7 @@ const CHINESE_NAMES: Readonly<Record<string, { name: string; labels: string[] }>
 const PROVIDER_BADGES: Readonly<Record<string, "Partner" | "Sponsor">> = {
   siliconflow: "Partner",
   modelgo: "Sponsor",
+  modelflare: "Sponsor",
 };
 
 export function canonicalProviderBrand(provider?: string | null): string {

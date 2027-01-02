@@ -36,3 +36,17 @@ test("mastery study exposes the shared transcript navigation and save actions", 
   assert.match(study, /aria-label=\{t\("Save to Notebook"\)\}/);
   assert.match(study, /source: "mastery_path"/);
 });
+
+test("mastery study defers the prerequisite panel until it is needed", () => {
+  const study = source("components/space/learning/MasteryStudy.tsx");
+  assert.match(study, /import\(["']\.\/PrerequisiteCheckPanel["']\)/);
+  assert.doesNotMatch(study, /from\s+["']\.\/PrerequisiteCheckPanel["']/);
+});
+
+test("mastery passes its reply language to the side chat viewer", () => {
+  const study = source("components/space/learning/MasteryStudy.tsx");
+  const panel = study.match(/<SessionViewerPanel\b[\s\S]*?\/>/)?.[0] ?? "";
+
+  assert.match(panel, /conversation=\{viewerConversation\}/);
+  assert.match(study, /const viewerConversation\b[\s\S]*?language: state\.language/);
+});

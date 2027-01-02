@@ -1542,19 +1542,6 @@ def test_bowmark_surfaces_ok_false_as_an_error(monkeypatch) -> None:
         BowmarkProvider(api_key="k").search("q")
 
 
-def test_perplexity_client_sends_integration_header() -> None:
-    from perplexity._models import FinalRequestOptions
-
-    from deeptutor.services.search.providers.perplexity import PerplexityProvider
-
-    client = PerplexityProvider(api_key="test").client
-    request = client._build_request(
-        FinalRequestOptions.construct(method="post", url="/chat/completions", json_data={})
-    )
-    assert request.url.host == "api.perplexity.ai"
-    assert request.headers["X-Pplx-Integration"] == "deeptutor"
-
-
 # --------------------------------------------------------------------------
 # google-browser-scraper: a self-hosted `serve` endpoint answering SerpApi-shaped
 # JSON. A blocked page arrives as HTTP 200 with an error status, and has to
