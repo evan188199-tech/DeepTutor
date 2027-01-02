@@ -217,7 +217,7 @@ export interface SendMessageOptions {
    *  came from a question card, so the backend can commit the answer to the
    *  engine before the tutor's first token instead of pairing a bare "C"
    *  with a question from scrollback. */
-  masteryAnswer?: { question_id: string; text: string } | null;
+  masteryAnswer?: { question_id: string; text: string; attachment_ids?: string[] } | null;
   /** Which mastery question this message drops. Set when the learner used the
    *  card's skip control, so the engine is clear of it before the tutor's
    *  first ``mastery_status`` — otherwise the next ``mastery_quiz`` simply
@@ -424,7 +424,7 @@ export interface MessageRequestSnapshot {
   readingReferences?: ReadingReferencePayload[];
   masteryPathId?: string;
   masterySessionMode?: string;
-  masteryAnswer?: { question_id: string; text: string };
+  masteryAnswer?: { question_id: string; text: string; attachment_ids?: string[] };
   masterySkip?: { question_id: string };
   timedMediaId?: string;
   persona?: string;
@@ -2274,9 +2274,11 @@ function hydrateRequestSnapshot(
   const masteryAnswer = asRecord(stored.masteryAnswer);
   if (typeof masteryAnswer?.question_id === "string" &&
       typeof masteryAnswer.text === "string") {
+    const attachmentIds = asStringArray(masteryAnswer.attachment_ids);
     snapshot.masteryAnswer = {
       question_id: masteryAnswer.question_id,
       text: masteryAnswer.text,
+      ...(attachmentIds.length ? { attachment_ids: attachmentIds } : {}),
     };
   }
   const masterySkip = asRecord(stored.masterySkip);
