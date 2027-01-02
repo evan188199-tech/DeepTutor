@@ -53,7 +53,7 @@
         "kind": "python-package",
         "requirement": "deeptutor-bilibili-subtitles==0.7.10",
         "sha256": "049936c487cb53ada235a16fa3b357f0f0a9b1134f49d3b5ae85fb258f77e4d5",
-        "url": "https://raw.githubusercontent.com/FurinaEsE/deeptutor-bilibili-subtitles/ee647fb418fca68bf15f624e091a937f02239618/catalog-artifacts/v0.7.10/deeptutor_bilibili_subtitles_0.7.10-py3-none-any.whl",
+        "url": "https://raw.githubusercontent.com/FurinaEsE/deeptutor-bilibili-subtitles/ee647fb418fca68bf15f624e091a937f02239618/catalog-artifacts/v0.7.10/deeptutor_bilibili_subtitles-0.7.10-py3-none-any.whl",
         "size_bytes": 89900,
         "platform_tags": [
           "py3-none-any"

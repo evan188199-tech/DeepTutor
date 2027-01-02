@@ -1,5 +1,9 @@
 *.mp4 filter=lfs diff=lfs merge=lfs -text
 
+# The web contract generator and notebook palette test compare against LF text.
+web/contracts/generated/*.ts text eol=lf
+web/features/notes/components/notes.css text eol=lf
+
 # Force critical build and script files to use LF line endings for cross-platform compatibility
 # This prevents CRLF-related security issues in Docker containers and shell scripts
 Dockerfile text eol=lf
@@ -16,3 +20,8 @@ docker-compose.*.yml text eol=lf
 *.toml text eol=lf
 *.cfg text eol=lf
 *.ini text eol=lf
+# cmd.exe scans batch files line by line and misses ":label" targets in
+# LF-only files ("The system cannot find the batch label specified"), so the
+# Windows launchers must keep CRLF in the working tree.
+*.bat text eol=crlf
+*.cmd text eol=crlf

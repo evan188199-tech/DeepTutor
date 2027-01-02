@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from deeptutor.co_writer.storage import CoWriterStorage, RevisionConflict
-from deeptutor.notes.blocks import blocks_to_markdown, validate_blocks
+from deeptutor.notes.blocks import blocks_to_markdown, inline_markdown, validate_blocks
 from deeptutor.notes.proposals import list_proposals, propose, review
 
 
@@ -252,11 +252,96 @@ def test_projection_keeps_nested_links_tables_and_learning_content():
     md = blocks_to_markdown(validate_blocks([heading, link, table, learning]))
     assert (
         "## Title" in md
-        and "  Nested" in md
+        and "\n\nNested" in md
         and "[**Source**](https://example.com)" in md
         and "| --- |" in md
         and "Question?" in md
     )
+
+
+def _nested(kind, text, *children):
+    return {"type": kind, "props": {}, "content": text, "children": list(children)}
+
+
+def test_numbered_item_children_stay_inside_the_item():
+    md = blocks_to_markdown(
+        [
+            _nested("numberedListItem", "Install", _nested("bulletListItem", "Linux")),
+            _nested(
+                "numberedListItem",
+                "Run",
+                _nested("numberedListItem", "Start", _nested("paragraph", "Wait")),
+            ),
+        ]
+    )
+
+    assert md == "1. Install\n\n   - Linux\n\n1. Run\n\n   1. Start\n\n      Wait"
+
+
+def test_nested_paragraphs_do_not_become_code_blocks():
+    md = blocks_to_markdown(
+        [_nested("paragraph", "One", _nested("paragraph", "Two", _nested("paragraph", "Three")))]
+    )
+
+    assert md == "One\n\nTwo\n\nThree"
+
+
+def test_bullet_and_check_item_children_use_the_bullet_width():
+    md = blocks_to_markdown(
+        [
+            _nested("bulletListItem", "A", _nested("bulletListItem", "B")),
+            _nested("checkListItem", "C", _nested("paragraph", "D")),
+        ]
+    )
+
+    assert md == "- A\n\n  - B\n\n- [ ] C\n\n  D"
+
+
+def _run(text, *styles):
+    return {"type": "text", "text": text, "styles": dict.fromkeys(styles, True)}
+
+
+@pytest.mark.parametrize(
+    ("runs", "expected"),
+    [
+        ([_run("Note: ", "bold"), _run("read this")], "**Note:** read this"),
+        ([_run("See"), _run(" chapter 3", "italic")], "See *chapter 3*"),
+        ([_run("old ", "strike"), _run("new")], "~~old~~ new"),
+        (
+            [_run("by ", "bold"), _run("zero", "bold", "italic"), _run(" here ", "bold")],
+            "**by** ***zero*** **here** ",
+        ),
+        (
+            [_run("All ", "bold"), _run("living", "bold", "italic"), _run(", things", "bold")],
+            "**All *living*, things**",
+        ),
+        (
+            [_run("(", "bold"), _run("Hamlet", "bold", "italic"), _run(" by W.)", "bold")],
+            "**(*Hamlet* by W.)**",
+        ),
+        (
+            [_run("see ", "italic"), _run("this", "bold", "italic"), _run(", one", "italic")],
+            "*see **this**, one*",
+        ),
+        ([_run("a", "bold", "italic"), _run(", b", "bold")], "***a*, b**"),
+        ([_run("a", "bold"), _run("-"), _run("b", "bold")], "**a**-**b**"),
+        ([{"type": "text", "text": "a", "styles": {"bold": False}}], "a"),
+        ([_run("un", "bold"), _run("do", "bold", "italic")], "**un*****do***"),
+        (
+            [_run("Cell (", "bold"), _run("cellula", "bold", "italic"), _run(")", "bold")],
+            "**Cell (*cellula*)**",
+        ),
+        ([_run("a", "bold"), _run("b ", "bold", "strike"), _run("c")], "**a**~~**b**~~ c"),
+        ([_run("a ", "italic", "strike"), _run("b")], "~~*a*~~ b"),
+        ([_run("Title\n", "bold"), _run("text")], "**Title**\ntext"),
+        ([_run("a"), _run(" ", "bold"), _run("b")], "a b"),
+        ([_run("a"), _run(" ", "strike"), _run("b")], "a b"),
+        ([_run(" x ", "code")], "` x `"),
+        ([_run("x", "code", "bold"), _run(" ", "bold"), _run("y")], "**`x`** y"),
+    ],
+)
+def test_emphasis_markers_stay_next_to_the_text(runs, expected):
+    assert inline_markdown(runs) == expected
 
 
 def test_rejects_duplicate_block_ids_and_traversal(store):
