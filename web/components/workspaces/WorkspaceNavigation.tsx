@@ -5,6 +5,7 @@ import { useWorkspaceAccount } from '@/hooks/useWorkspaceAccount'
 import { recoveryPrincipal } from '@/lib/recovery-principal'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { listWorkspaces } from '@/lib/workspaces-api'
+import { normalizeNoteHref } from '@/lib/note-href'
 import {
   activeWorkspaceId,
   registerWorkspaceNavigator,
@@ -69,16 +70,24 @@ export function WorkspaceNavigation() {
           event.button !== 0 || anchor.target === '_blank' || anchor.hasAttribute('download')) return
       const url = new URL(anchor.href)
       if (url.origin !== window.location.origin) return
+      const path = normalizeNoteHref(url.pathname)
       const target = workspaceIdOf(url.searchParams)
       if (target !== null && target !== activeWorkspaceId()) {
         event.preventDefault()
         event.stopImmediatePropagation()
+        url.pathname = path
         void selectWorkspace(target, url.toString())
+        return
+      }
+      if (path !== url.pathname) {
+        event.preventDefault()
+        event.stopImmediatePropagation()
+        router.push(path + url.search + url.hash)
       }
     }
     document.addEventListener('click', follow, true)
     return () => document.removeEventListener('click', follow, true)
-  }, [])
+  }, [router])
   return (
     <Suspense>
       <ScopeCanonicalizer />

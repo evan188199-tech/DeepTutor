@@ -7,8 +7,8 @@ from unittest.mock import AsyncMock
 from fastapi import HTTPException
 import pytest
 
+from deeptutor.api.learner_routes import learner_grant
 from deeptutor.api.routers import mastery_path
-from deeptutor.api.routers.auth import _learning_surface_for_path
 from deeptutor.learning.models import (
     KnowledgePoint,
     KnowledgeType,
@@ -99,5 +99,5 @@ def test_resume_cannot_reach_another_workspace_of_the_same_user(mu_isolated_root
 
 
 def test_learner_accounts_reach_resume_through_the_chat_permission() -> None:
-    path = "/api/mastery-paths/topics/shared/objectives/kp1/resume"
-    assert _learning_surface_for_path(path, "POST") == "chat"
+    path = "/api/mastery-paths/topics/{path_id}/objectives/{kp_id}/resume"
+    assert learner_grant("POST", path) == "chat"

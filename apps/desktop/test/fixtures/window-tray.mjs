@@ -1,3 +1,4 @@
+import { writeFile } from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';
@@ -42,6 +43,7 @@ async function run() {
     return setMenu.call(this, next);
   };
   const created = once(app, 'browser-window-created');
+  await writeFile(path.join(home, 'connection.json'), JSON.stringify({ mode: 'local' }));
   await import(main);
   const [, window] = await created;
   await once(window.webContents, 'did-finish-load');

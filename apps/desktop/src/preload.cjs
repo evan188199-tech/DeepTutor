@@ -3,6 +3,8 @@ contextBridge.exposeInMainWorld('desktop', {
   platform: process.platform,
   initialStatus: () => ipcRenderer.sendSync('desktop:status-sync'),
   status: () => ipcRenderer.invoke('desktop:status'),
+  connect: choice => ipcRenderer.invoke('desktop:connect', choice),
+  choose: () => ipcRenderer.invoke('desktop:choose'),
   restart: () => ipcRenderer.invoke('desktop:restart'),
   logs: () => ipcRenderer.invoke('desktop:logs'),
   minimizeToTray: () => ipcRenderer.invoke('desktop:minimizeToTray'),

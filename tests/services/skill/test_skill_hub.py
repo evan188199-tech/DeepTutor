@@ -6,6 +6,7 @@ import io
 import os
 from pathlib import Path
 import shutil
+import sys
 import tempfile
 import zipfile
 
@@ -36,6 +37,7 @@ from deeptutor.services.skill.spec import (
     read_tags,
     validate_frontmatter,
 )
+from tests.symlink_support import symlink_or_skip
 
 # ── fixtures ──────────────────────────────────────────────────────────────
 
@@ -155,7 +157,7 @@ def test_install_tree_skips_disallowed_files_and_rejects_symlinks(
     assert svc.read_skill_file("demo", "references/ok.md") == "fine"
 
     pkg2 = _make_package(tmp_path / "pkg2", frontmatter="name: demo2\ndescription: d")
-    (pkg2 / "link.md").symlink_to(pkg2 / "SKILL.md")
+    symlink_or_skip((pkg2 / "link.md"), pkg2 / "SKILL.md")
     with pytest.raises(SkillImportError):
         svc.install_tree(pkg2)
     assert not (svc.root / "demo2").exists()  # staged tree never lands
@@ -226,6 +228,18 @@ def test_extract_skill_zip_preserves_dirs_and_blocks_traversal(tmp_path: Path) -
     evil.write_bytes(_zip_bytes({"../escape.md": "x"}))
     with pytest.raises(SkillImportError):
         _extract_skill_zip(evil, tmp_path / "out2")
+
+
+def test_extract_skill_zip_takes_one_folder_and_measures_only_that(tmp_path: Path) -> None:
+    pack = tmp_path / "pack.zip"
+    crowd = {f"other/{index}.md": "x" for index in range(700)}
+    pack.write_bytes(_zip_bytes({"one/SKILL.md": "x", "one-more/SKILL.md": "y", **crowd}))
+
+    _extract_skill_zip(pack, tmp_path / "one", folder="one")
+    assert [p.name for p in (tmp_path / "one").iterdir()] == ["one"]
+
+    with pytest.raises(SkillImportError, match="too many"):
+        _extract_skill_zip(pack, tmp_path / "all")
 
 
 # ── ClawHubProvider over MockTransport ───────────────────────────────────
@@ -523,6 +537,61 @@ def test_command_provider_fetch(tmp_path: Path, svc: SkillService) -> None:
     assert provider.verify("demo").status == "unknown"
     with pytest.raises(HubError):
         provider.search("anything")
+
+
+def _hub_cli_on_path(bin_dir: Path, monkeypatch: pytest.MonkeyPatch) -> str:
+    """Put a stand-in registry CLI named ``myhub`` on PATH and return that name,
+    the way a hub is configured. On Windows it is a ``.cmd`` shim, which is
+    what ``npm install -g`` leaves there; elsewhere a shell script."""
+    monkeypatch.setenv("HUB_CLI_PYTHON", sys.executable)
+    if os.name == "nt":
+        # cmd.exe reads a batch file in the console code page, so the shim
+        # holds no path of its own: it takes them from the environment and
+        # from its own directory.
+        shim = bin_dir / "myhub.cmd"
+        shim.write_text('@"%HUB_CLI_PYTHON%" "%~dp0hub_cli.py" %*\n', encoding="ascii")
+    else:
+        shim = bin_dir / "myhub"
+        shim.write_text('#!/bin/sh\nexec "$HUB_CLI_PYTHON" "$(dirname "$0")/hub_cli.py" "$@"\n')
+        shim.chmod(0o755)
+    return "myhub"
+
+
+def test_command_provider_runs_a_cli_installed_as_a_cmd_shim(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # On Windows CreateProcess appends only .exe to a bare command name, so
+    # a CLI installed by npm (myhub.cmd on PATH) was not found and the fetch
+    # died with FileNotFoundError [WinError 2].
+    pkg = _make_package(tmp_path / "srcpkg", frontmatter="name: demo\ndescription: d")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "hub_cli.py").write_text(
+        "import shutil, sys\n"
+        "args = sys.argv[1:]\n"
+        "assert args[0] == 'pull' and args[2] == '--out', args\n"
+        f"shutil.copytree({str(pkg)!r}, args[3], dirs_exist_ok=True)\n",
+        encoding="utf-8",
+    )
+    command = _hub_cli_on_path(bin_dir, monkeypatch)
+    monkeypatch.setenv("PATH", str(bin_dir) + os.pathsep + os.environ.get("PATH", ""))
+    provider = CommandProvider("myhub", fetch_cmd=f"{command} pull {{slug}} --out {{dest}}")
+    fetched = provider.fetch("demo")
+    try:
+        assert (fetched.root / "SKILL.md").is_file()
+    finally:
+        fetched.cleanup()
+
+
+def test_missing_fetch_command_reports_hub_error(tmp_path, monkeypatch) -> None:
+    work = tmp_path / "scratch"
+    work.mkdir()
+    monkeypatch.setattr("deeptutor.services.skill.hub.tempfile.mkdtemp", lambda **_: str(work))
+    provider = CommandProvider("myhub", fetch_cmd="missing-deeptutor-test-hub-cli")
+    with pytest.raises(HubError, match="myhub") as raised:
+        provider.fetch("demo")
+    assert isinstance(raised.value.__cause__, OSError)
+    assert not work.exists()
 
 
 def test_command_provider_failure_cleans_up() -> None:

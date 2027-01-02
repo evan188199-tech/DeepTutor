@@ -77,6 +77,7 @@ async function run() {
       once(window.webContents, 'did-finish-load').then(() => console.log(`${scenario}: shell loaded`)),
     ]).then(() => window));
   }));
+  await writeFile(path.join(home, 'connection.json'), JSON.stringify({ mode: 'local' }));
   await import(mainURL);
   console.log(`${scenario}: main module loaded`);
   const window = await readyWindow;
