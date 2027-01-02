@@ -13555,6 +13555,11 @@ export interface components {
       readonly quote: string;
       /** Rects */
       readonly rects: readonly (readonly number[])[];
+      /**
+       * Resolution
+       * @default resolved
+       */
+      readonly resolution: string;
       /** Selectors */
       readonly selectors?: readonly {
         readonly [key: string]: unknown;
@@ -13587,6 +13592,8 @@ export interface components {
        * @default yellow
        */
       readonly color: string;
+      /** Expected Updated At */
+      readonly expected_updated_at?: number | null;
       /**
        * Kind
        * @default highlight
@@ -17972,6 +17979,11 @@ export interface components {
        * @default []
        */
       readonly user_answer_images: readonly components["schemas"]["AnswerImageItem"][];
+      /**
+       * User Reasoning
+       * @default
+       */
+      readonly user_reasoning: string;
     };
     /** NotebookEntryListResponse */
     readonly NotebookEntryListResponse: {
@@ -18749,6 +18761,8 @@ export interface components {
        * @default
        */
       readonly user_answer: string;
+      /** User Reasoning */
+      readonly user_reasoning?: string | null;
     };
     /** QuizResultsRequest */
     readonly QuizResultsRequest: {
@@ -19317,6 +19331,56 @@ export interface components {
        * @default
        */
       readonly text: string;
+    };
+    /**
+     * ServiceUsage
+     * @description Calls paid for without being model calls, per service and provider.
+     *
+     *     ``units`` adds up what each kind of call used: tokens and items for
+     *     embeddings, characters for speech, images, videos. ``billing`` is how the
+     *     provider is paid for: ``api`` (an API key), ``subscription``, ``local`` or
+     *     ``free``.
+     */
+    readonly ServiceUsage: {
+      /**
+       * Billing
+       * @default
+       */
+      readonly billing: string;
+      /**
+       * Calls
+       * @default 0
+       */
+      readonly calls: number;
+      /**
+       * Duration Seconds
+       * @default 0
+       */
+      readonly duration_seconds: number;
+      /**
+       * Failed Calls
+       * @default 0
+       */
+      readonly failed_calls: number;
+      /**
+       * Model
+       * @default
+       */
+      readonly model: string;
+      /**
+       * Provider
+       * @default
+       */
+      readonly provider: string;
+      /** Service */
+      readonly service: string;
+      /**
+       * Units
+       * @default {}
+       */
+      readonly units: {
+        readonly [key: string]: number;
+      };
     };
     /** SessionBranchBody */
     readonly SessionBranchBody: {
@@ -21011,6 +21075,8 @@ export interface components {
       /** User Answer Images */
       readonly user_answer_images?:
         readonly components["schemas"]["AnswerImageUpload"][] | null;
+      /** User Reasoning */
+      readonly user_reasoning?: string | null;
     };
     /** UrlImportRequest */
     readonly UrlImportRequest: {
@@ -21033,8 +21099,18 @@ export interface components {
       readonly active_days: number;
       /** Days */
       readonly days: readonly components["schemas"]["DailyUsage"][];
+      /**
+       * Measured Services
+       * @default []
+       */
+      readonly measured_services: readonly string[];
       /** Models */
       readonly models: readonly components["schemas"]["ModelUsage"][];
+      /**
+       * Services
+       * @default []
+       */
+      readonly services: readonly components["schemas"]["ServiceUsage"][];
       /** Sessions */
       readonly sessions: number;
       /** Timezone */
@@ -22163,6 +22239,7 @@ export type SchemaRuntimeStatus = components["schemas"]["RuntimeStatus"];
 export type SchemaServerPayload = components["schemas"]["ServerPayload"];
 export type SchemaServicePreviewPayload =
   components["schemas"]["ServicePreviewPayload"];
+export type SchemaServiceUsage = components["schemas"]["ServiceUsage"];
 export type SchemaSessionBranchBody =
   components["schemas"]["SessionBranchBody"];
 export type SchemaSessionDetail = components["schemas"]["SessionDetail"];
@@ -40616,7 +40693,9 @@ export interface operations {
   };
   readonly delete_annotation_api_reading_materials__material_id__annotations__annotation_id__delete: {
     readonly parameters: {
-      readonly query?: never;
+      readonly query?: {
+        readonly expected_updated_at?: number | null;
+      };
       readonly header?: {
         readonly Authorization?: string | null;
       };

@@ -744,6 +744,7 @@ class SQLiteSessionStore:
                 for row in conn.execute("PRAGMA table_info(notebook_entries)")
             ):
                 conn.execute("ALTER TABLE notebook_entries ADD COLUMN duplicate_archived_at REAL")
+            self._migrate_notebook_entries_add_user_reasoning(conn)
             self._migrate_assessment_attempt_origins(conn)
             self._migrate_assessment_attempt_link_state(conn)
             self._migrate_turn_runtime_columns(conn)
@@ -995,6 +996,15 @@ class SQLiteSessionStore:
             return
         if "ai_judgment" not in cols:
             conn.execute("ALTER TABLE notebook_entries ADD COLUMN ai_judgment TEXT DEFAULT ''")
+
+    @staticmethod
+    def _migrate_notebook_entries_add_user_reasoning(conn: sqlite3.Connection) -> None:
+        """Keep the learner's explanation separate from the exact-match answer."""
+        cols = {row[1] for row in conn.execute("PRAGMA table_info(notebook_entries)")}
+        if "user_reasoning" not in cols:
+            conn.execute(
+                "ALTER TABLE notebook_entries ADD COLUMN user_reasoning TEXT NOT NULL DEFAULT ''"
+            )
 
     @staticmethod
     def _migrate_notebook_entries_add_ai_verdict(conn: sqlite3.Connection) -> None:
@@ -4306,13 +4316,19 @@ class SQLiteSessionStore:
             user_answer = item.get("user_answer") or ""
             existing = conn.execute(
                 """
-                SELECT is_correct, result, user_answer, ai_verdict_json, quiz_attempt_id
+                SELECT is_correct, result, user_answer, user_reasoning, ai_verdict_json, quiz_attempt_id
                 FROM notebook_entries
                 WHERE origin_type = ? AND origin_ref = ?
                   AND turn_id = ? AND question_id = ?
                 """,
                 (origin_type, origin_ref, turn_id, question_id),
             ).fetchone()
+            # Older clients omit reasoning on partial writes. An explicit
+            # empty string clears it, as does a different selected answer.
+            same_answer = existing is not None and existing["user_answer"] == user_answer
+            reasoning = item.get("user_reasoning")
+            if reasoning is None:
+                reasoning = existing["user_reasoning"] if same_answer else ""
             previous_attempt = existing["quiz_attempt_id"] if existing is not None else None
             new_attempt = item.get("quiz_attempt_id")
             if new_attempt is not None:
@@ -4329,8 +4345,8 @@ class SQLiteSessionStore:
                 and new_attempt is None
                 and not item.get("repair_revision")
                 and not (source == "mastery_path" and item.get("result") == "voided")
-                and existing is not None
-                and existing["user_answer"] == user_answer
+                and same_answer
+                and existing["user_reasoning"] == reasoning
             )
             attempt_id = new_attempt or previous_attempt
             if previous_attempt is not None and not keep_judgment and new_attempt is None:
@@ -4368,14 +4384,14 @@ class SQLiteSessionStore:
                 INSERT INTO notebook_entries (
                     session_id, origin_type, origin_ref, turn_id, question_id,
                     question, question_type, options_json, correct_answer,
-                    explanation, difficulty, user_answer,
+                    explanation, difficulty, user_answer, user_reasoning,
                     user_answer_images_json, source, material_id,
                     material_title, section_id, section_title, score_trend,
                     assessment_type, result, mastery_path_id, knowledge_point_id,
                     attempt_count, hints_used, confidence, response_time, quality,
                     is_correct, resolved, bookmarked, followup_session_id,
                     created_at, updated_at, quiz_attempt_id
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, '', ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, '', ?, ?, ?)
                 ON CONFLICT(origin_type, origin_ref, turn_id, question_id) DO UPDATE SET
                     session_id = excluded.session_id,
                     question = excluded.question,
@@ -4386,6 +4402,7 @@ class SQLiteSessionStore:
                     difficulty = excluded.difficulty,
                     user_answer = excluded.user_answer,
                     quiz_attempt_id = excluded.quiz_attempt_id,
+                    user_reasoning = excluded.user_reasoning,
                     user_answer_images_json = CASE
                         WHEN ? THEN notebook_entries.user_answer_images_json
                         ELSE excluded.user_answer_images_json
@@ -4440,6 +4457,7 @@ class SQLiteSessionStore:
                     item.get("explanation") or "",
                     item.get("difficulty") or "",
                     user_answer,
+                    reasoning,
                     images_json if images_json is not None else "[]",
                     *provenance,
                     *assessment,
@@ -5119,6 +5137,7 @@ class SQLiteSessionStore:
             "explanation": row["explanation"] or "",
             "difficulty": row["difficulty"] or "",
             "user_answer": row["user_answer"] or "",
+            "user_reasoning": row["user_reasoning"] if "user_reasoning" in keys else "",
             "user_answer_images": images,
             "is_correct": is_correct,
             "source": (row["source"] or "deep_question") if "source" in keys else "deep_question",
@@ -5329,7 +5348,7 @@ class SQLiteSessionStore:
                 n.origin_type, n.origin_ref, n.turn_id, n.question_id,
                 n.question, n.question_type, n.options_json,
                 n.correct_answer, n.explanation, n.difficulty,
-                n.user_answer, n.user_answer_images_json, n.source, n.material_id,
+                n.user_answer, n.user_reasoning, n.user_answer_images_json, n.source, n.material_id,
                 n.material_title, n.section_id, n.section_title, n.score_trend,
                 n.assessment_type, n.result, n.mastery_path_id, n.knowledge_point_id,
                 n.attempt_count, n.hints_used, n.confidence, n.response_time, n.quality,

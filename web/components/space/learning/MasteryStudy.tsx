@@ -24,7 +24,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { SelectionSpeechToolbar } from "@/components/voice/SelectionSpeechToolbar";
+import { InlineCalculator } from "@/components/learning/InlineCalculatorLoader";
 import { ChatViewerBridges } from "@/components/chat/home/ChatViewerBridges";
 import { buildSessionActivity } from "@/lib/session-activity";
 import { TurnNavigator } from "@/components/chat/home/TurnNavigator";
@@ -131,6 +131,14 @@ const ChatMessageList = dynamic(
 
 const SaveToNotebookModal = dynamic(
   () => import("@/components/notebook/SaveToNotebookModal"),
+  { ssr: false },
+);
+// Only needed once text is selected, so the route does not pay for it up front.
+const SelectionSpeechToolbar = dynamic(
+  () =>
+    import("@/components/voice/SelectionSpeechToolbar").then(
+      (module) => module.SelectionSpeechToolbar,
+    ),
   { ssr: false },
 );
 // Loaded after the page: the line waits for the topic anyway.
@@ -1012,10 +1020,12 @@ export function MasteryStudy({
 
           {!sessionError && (
             <div
+              data-inline-calculator=""
               ref={composerBoxRef}
               className="shrink-0 bg-[var(--background)]"
             >
               {sessionMode !== "outline" && waypoint.id === topic.next.knowledge_point_id && <WaypointGate step={topic.next} />}
+              <InlineCalculator />
               <MasteryComposer
                 placeholder={t("Ask your tutor about “{{waypoint}}”…", {
                   waypoint: waypoint.name,
