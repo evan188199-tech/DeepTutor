@@ -356,3 +356,12 @@ def test_text_around_a_value_keeps_the_code_fence_inside_it(wrapper: str, langua
         "correct_answer": "B",
     }
     assert parse_json_response(wrapper % json.dumps(payload)) == payload
+
+
+def test_fence_mask_preserves_offsets_across_several_json_values():
+    from deeptutor.utils.json_parser import _mask_fences_in_json_values
+
+    raw = 'lead {"example":"```"} [1,2] ```json [ "```" ] ``` tail'
+    masked = _mask_fences_in_json_values(raw)
+    assert masked == 'lead {"example":"   "} [1,2] ```json [ "   " ] ``` tail'
+    assert len(masked) == len(raw)

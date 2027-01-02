@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager, nullcontext, suppress
 import html
 import json
 import re
@@ -12,7 +12,7 @@ from typing import Literal
 import uuid
 
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
-from pydantic import BaseModel, Field, StrictInt
+from pydantic import BaseModel, Field, StrictBool, StrictInt, model_validator
 from pydantic import ValidationError as PydanticValidationError
 
 from deeptutor.learning import policy as learning_policy
@@ -41,6 +41,7 @@ from deeptutor.learning.prerequisite_check import (
     change_prerequisite_check,
     prerequisite_candidates,
     prerequisite_check_view,
+    select_study_point,
 )
 from deeptutor.learning.service import LearningService
 from deeptutor.learning.storage import (
@@ -236,10 +237,21 @@ class RenamePathRequest(BaseModel):
     name: str = ""
 
 
-class ReviewSettingsRequest(BaseModel):
-    """A per-path recall target; higher values schedule shorter intervals."""
+class TopicArchiveRequest(BaseModel):
+    archived: StrictBool
 
-    desired_retention: float = Field(..., ge=0.7, le=0.99, allow_inf_nan=False)
+
+class ReviewSettingsRequest(BaseModel):
+    """Update either setting independently without rescheduling on pause or resume."""
+
+    desired_retention: float | None = Field(default=None, ge=0.7, le=0.99, allow_inf_nan=False)
+    paused: StrictBool | None = None
+
+    @model_validator(mode="after")
+    def require_setting(self):
+        if self.desired_retention is None and self.paused is None:
+            raise ValueError("Provide desired_retention or paused")
+        return self
 
 
 class ReviewStrategyRequest(BaseModel):
@@ -271,9 +283,10 @@ class PinTopicRequest(BaseModel):
 
 
 class MoveTopicFolderRequest(BaseModel):
-    """File a path into a folder; an empty folder_id means Uncategorized."""
+    """Replace memberships. Legacy clients can still send a single folder_id."""
 
     folder_id: str = Field(default="", max_length=64)
+    folder_ids: list[str] | None = None
 
 
 class ChapterImport(BaseModel):
@@ -313,8 +326,9 @@ class ConfirmTopicRequest(GenerateTopicDraftRequest):
     name: str = Field(default="", max_length=120)
     description: str = Field(default="", max_length=500)
     emoji: str = Field(default="🧭", max_length=16)
-    #: Folder to file the new path in; empty means Uncategorized.
+    #: Multi-select folders. An empty selection means Uncategorized.
     folder_id: str = Field(default="", max_length=64)
+    folder_ids: list[str] | None = None
     # Optional: a mastery goal is created *before* it has an outline, and the
     # outline is then designed with the tutor in the goal's first session.
     # The region ceiling is the generator's, not a second opinion: a route
@@ -348,6 +362,12 @@ class ResumeObjectiveRequest(BaseModel):
     """``deferred_at`` from the objective report names the deferral to clear."""
 
     deferred_at: float = Field(..., allow_inf_nan=False)
+
+
+class StudyPointRequest(BaseModel):
+    session_id: str = Field(min_length=1, max_length=256)
+    knowledge_point_id: str = Field(min_length=1, max_length=256)
+    expected_revision: StrictInt = Field(ge=0)
 
 
 class PrerequisiteCheckRequest(BaseModel):
@@ -523,6 +543,7 @@ def _review_settings_payload(progress: LearningProgress) -> dict:
     return {
         "desired_retention": progress.desired_retention,
         "scope": "path",
+        "paused": progress.reviews_suspended,
         "strategy": strategy,
     }
 
@@ -532,7 +553,6 @@ def _topic_payload_from_snapshot(
     topic: MasteryTopic,
     session_count: int,
     active_interaction: MasteryInteraction | None,
-    folder_name: str = "",
 ) -> dict:
     from deeptutor.learning.module_checks import latest_checks
 
@@ -554,12 +574,12 @@ def _topic_payload_from_snapshot(
         "path_id": path_id,
         "name": learning_policy.path_display_name(progress),
         "metadata": topic.metadata.model_dump(mode="json"),
-        # The folder's name travels with the path so a list can label and
-        # group it without a second request; "" means Uncategorized.
-        "folder_name": folder_name,
+        "folders": [{"folder_id": f.folder_id, "name": f.name} for f in topic.folders],
+        "folder_name": topic.folders[0].name if topic.folders else "",
         "sources": sources,
         "path_revision": progress.version,
         "prerequisite_check": prerequisite_check_view(progress),
+        "study_selections": progress.study_selections,
         "next": learning_policy.next_objective(
             projected,
             now=moment,
@@ -592,13 +612,11 @@ def _topic_payload(store: LearningStore, path_id: str) -> dict:
     active_interaction = (
         store.get_active_interaction(path_id) if progress.pending_question is not None else None
     )
-    folder = store.get_topic_folder(topic.metadata.folder_id) if topic.metadata.folder_id else None
     return _topic_payload_from_snapshot(
         progress,
         topic,
         len(store.list_session_ids(path_id)),
         active_interaction,
-        folder.name if folder is not None else "",
     )
 
 
@@ -606,16 +624,15 @@ def _topic_payload(store: LearningStore, path_id: str) -> dict:
 
 
 @router.get("/topics")
-async def list_topics():
+async def list_topics(include_archived: bool = False):
     store = LearningStore()
 
     def project() -> list[dict]:
-        folder_names = {folder.folder_id: folder.name for folder, _ in store.list_topic_folders()}
         return [
-            _topic_payload_from_snapshot(
-                *snapshot, folder_names.get(snapshot[1].metadata.folder_id, "")
+            _topic_payload_from_snapshot(*snapshot)
+            for snapshot in store.list_topic_snapshots(
+                status=None if include_archived else "active"
             )
-            for snapshot in store.list_topic_snapshots(status="active")
         ]
 
     topics = await asyncio.to_thread(project)
@@ -723,17 +740,13 @@ async def create_topic(body: ConfirmTopicRequest):
     sources = _topic_sources(body.sources)
     source_aliases = _topic_source_aliases(body.sources, sources)
     store = LearningStore()
-    if body.folder_id:
-        _validate_folder_id(body.folder_id)
-        if await asyncio.to_thread(store.get_topic_folder, body.folder_id) is None:
-            raise HTTPException(status_code=404, detail="Folder not found")
+    folder_ids = _folder_selection(body)
     metadata = TopicMetadata(
         path_id=path_id,
         goal=body.goal.strip(),
         description=body.description.strip(),
         emoji=body.emoji.strip() or "🧭",
         map_seed=store._default_map_seed(path_id),
-        folder_id=body.folder_id,
     )
     # A name is a different object from a goal: the goal is the sentence they
     # wrote, the name is the label they will recognise in a list months later.
@@ -755,9 +768,12 @@ async def create_topic(body: ConfirmTopicRequest):
             modules=modules,
             metadata=metadata,
             sources=sources,
+            folder_ids=folder_ids,
             relation_refs=_relation_refs(body.modules, modules),
             source_aliases=source_aliases,
         )
+    except TopicFolderNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="Folder not found") from exc
     except ObjectiveRelationError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     payload = await asyncio.to_thread(_topic_payload, store, path_id)
@@ -785,27 +801,46 @@ async def get_prerequisite_candidates(path_id: str, origin_id: str):
     }
 
 
-@router.post("/topics/{path_id}/prerequisite-check")
-async def update_prerequisite_check(path_id: str, body: PrerequisiteCheckRequest):
-    """Apply an explicit learner decision while preserving the pending question."""
+async def _require_study_session(
+    store: LearningStore, path_id: str, session_id: str, *, allow_other_modes: bool = False
+) -> None:
     from deeptutor.capabilities.mastery.mode import normalize_mode
     from deeptutor.services.session import get_session_store
 
+    bound_path = await asyncio.to_thread(store.path_id_for_session, session_id)
+    if bound_path != path_id:
+        raise HTTPException(status_code=404, detail="Session not found on this path")
+    session = await get_session_store().get_session(session_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="Session not found on this path")
+    preferences = session.get("preferences") or {}
+    if not allow_other_modes and normalize_mode(preferences.get("mastery_session_mode")) != "study":
+        raise HTTPException(status_code=409, detail="Open a study session first.")
+
+
+@router.put("/topics/{path_id}/study-point")
+async def update_study_point(path_id: str, body: StudyPointRequest):
+    """Select a study waypoint in this session without changing the learner's grades."""
     _validate_book_id(path_id)
     store = LearningStore()
     async with _exclusive_path_mutation(path_id, create_unbound_path=False, cancel_turn=False):
-        bound_path = await asyncio.to_thread(store.path_id_for_session, body.session_id)
-        if bound_path != path_id:
-            raise HTTPException(status_code=404, detail="Session not found on this path")
-        session = await get_session_store().get_session(body.session_id)
-        if session is None:
-            raise HTTPException(status_code=404, detail="Session not found on this path")
-        preferences = session.get("preferences") or {}
-        if (
-            body.action != "cancel"
-            and normalize_mode(preferences.get("mastery_session_mode")) != "study"
-        ):
-            raise HTTPException(status_code=409, detail="Open a study session first.")
+        await _require_study_session(store, path_id, body.session_id)
+        try:
+            await asyncio.to_thread(select_study_point, store, path_id, **body.model_dump())
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return await asyncio.to_thread(_topic_payload, store, path_id)
+
+
+@router.post("/topics/{path_id}/prerequisite-check")
+async def update_prerequisite_check(path_id: str, body: PrerequisiteCheckRequest):
+    """Apply an explicit learner decision while preserving the pending question."""
+    _validate_book_id(path_id)
+    store = LearningStore()
+    async with _exclusive_path_mutation(path_id, create_unbound_path=False, cancel_turn=False):
+        await _require_study_session(
+            store, path_id, body.session_id, allow_other_modes=body.action == "cancel"
+        )
         try:
             await asyncio.to_thread(change_prerequisite_check, store, path_id, **body.model_dump())
         except PrerequisiteCheckConflict as exc:
@@ -857,6 +892,19 @@ async def edit_topic_sources(path_id: str, body: EditTopicSourcesRequest):
     return await asyncio.to_thread(_topic_payload, LearningStore(), path_id)
 
 
+@router.put("/topics/{path_id}/archive")
+async def archive_topic(path_id: str, body: TopicArchiveRequest):
+    _validate_book_id(path_id)
+    store = LearningStore()
+    try:
+        await asyncio.to_thread(
+            store.mutate, path_id, lambda tx: tx.set_topic_archived(body.archived)
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Mastery topic not found") from exc
+    return await asyncio.to_thread(_topic_payload, store, path_id)
+
+
 @router.get("/topics/{path_id}/review-settings")
 async def get_review_settings(path_id: str):
     _validate_book_id(path_id)
@@ -871,25 +919,35 @@ async def update_review_settings(path_id: str, body: ReviewSettingsRequest):
     _validate_book_id(path_id)
     if not await asyncio.to_thread(LearningStore().exists, path_id):
         raise HTTPException(status_code=404, detail="Mastery topic not found")
-    async with _exclusive_path_mutation(path_id):
+    # Pausing only gates reminders. A retention change reschedules the path
+    # and still needs exclusive access, but a pause must not cancel a lesson.
+    async with (
+        _exclusive_path_mutation(path_id, create_unbound_path=False)
+        if body.desired_retention is not None
+        else nullcontext()
+    ):
         store = LearningStore()
 
         def update(tx):
             from deeptutor.learning.review_strategy import scheduler_for_progress
 
-            if tx.progress.desired_retention == body.desired_retention and all(
-                state.desired_retention == body.desired_retention
-                for state in tx.progress.repetition_states.values()
+            changes = {}
+            target = body.desired_retention
+            if target is not None and (
+                tx.progress.desired_retention != target
+                or any(
+                    state.desired_retention != target
+                    for state in tx.progress.repetition_states.values()
+                )
             ):
-                return
-            scheduler_for_progress(tx.progress).set_desired_retention(
-                tx.progress, body.desired_retention
-            )
-            tx.touch()
-            tx.emit(
-                "review.settings_changed",
-                {"desired_retention": tx.progress.desired_retention},
-            )
+                scheduler_for_progress(tx.progress).set_desired_retention(tx.progress, target)
+                changes["desired_retention"] = target
+            if body.paused is not None and tx.progress.reviews_paused != body.paused:
+                tx.progress.reviews_paused = body.paused
+                changes["paused"] = body.paused
+            if changes:
+                tx.touch()
+                tx.emit("review.settings_changed", changes)
 
         try:
             await asyncio.to_thread(store.mutate, path_id, update)
@@ -1034,6 +1092,19 @@ async def delete_review_strategy(template_id: str):
 # path lease or advances its revision, so it cannot interrupt a tutor turn.
 
 
+def _folder_selection(body: ConfirmTopicRequest | MoveTopicFolderRequest) -> list[str]:
+    if body.folder_ids is None:
+        _validate_folder_id(body.folder_id)
+        return [body.folder_id] if body.folder_id else []
+    if body.folder_id:
+        raise HTTPException(status_code=422, detail="Send folder_ids or folder_id, not both")
+    for folder_id in body.folder_ids:
+        if not folder_id or len(folder_id) > 64:
+            raise HTTPException(status_code=422, detail="Invalid folder_id")
+        _validate_folder_id(folder_id)
+    return body.folder_ids
+
+
 def _validate_folder_id(folder_id: str) -> None:
     if ".." in folder_id or "/" in folder_id or "\\" in folder_id or ":" in folder_id:
         raise HTTPException(status_code=400, detail="Invalid folder_id")
@@ -1078,7 +1149,7 @@ async def rename_topic_folder(folder_id: str, body: TopicFolderRequest):
 
 @router.delete("/folders/{folder_id}")
 async def delete_topic_folder(folder_id: str):
-    """Delete a folder. Its paths move to Uncategorized; none are deleted."""
+    """Delete a folder and only its memberships. Other folders and paths remain."""
     _validate_folder_id(folder_id)
     if not await asyncio.to_thread(LearningStore().delete_topic_folder, folder_id):
         raise HTTPException(status_code=404, detail="Folder not found")
@@ -1097,10 +1168,10 @@ async def set_topic_pinned(path_id: str, body: PinTopicRequest):
 @router.put("/topics/{path_id}/folder")
 async def move_topic_to_folder(path_id: str, body: MoveTopicFolderRequest):
     _validate_book_id(path_id)
-    _validate_folder_id(body.folder_id)
+    folder_ids = _folder_selection(body)
     store = LearningStore()
     try:
-        moved = await asyncio.to_thread(store.move_topic_to_folder, path_id, body.folder_id)
+        moved = await asyncio.to_thread(store.set_topic_folders, path_id, folder_ids)
     except TopicFolderNotFoundError as exc:
         raise HTTPException(status_code=404, detail="Folder not found") from exc
     if not moved:

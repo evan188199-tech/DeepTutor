@@ -100,7 +100,8 @@ def _mask_fences_in_json_values(text: str) -> str:
     Markdown block around the payload. Every other character keeps its offset.
     """
     decoder = json.JSONDecoder(strict=False)
-    pos = 0
+    pos = last = 0
+    pieces: list[str] = []
     while opener := _OPENER.search(text, pos):
         start = opener.start()
         try:
@@ -110,8 +111,14 @@ def _mask_fences_in_json_values(text: str) -> str:
             continue
         except RecursionError:
             break
-        text = text[:start] + text[start:pos].replace("```", "   ") + text[pos:]
-    return text
+        if text.find("```", start, pos) >= 0:
+            pieces.append(text[last:start])
+            pieces.append(text[start:pos].replace("```", "   "))
+            last = pos
+    if not pieces:
+        return text
+    pieces.append(text[last:])
+    return "".join(pieces)
 
 
 def parse_json_response(
