@@ -156,7 +156,10 @@ async def test_verified_question_visuals_and_learner_photos_are_labelled_apart()
 
     seen = {}
 
-    async def request(config, instruction, payload, sources=None, native_images=None):
+    async def request(config, instruction, payload, sources=None, native_images=None, **options):
+        assert options["cache_prefix"] is False
+        assert "_learner_images" not in payload[0]
+        assert "answer_image_count" in options["trailing"]
         seen["images"] = native_images
         return {
             "verdicts": [

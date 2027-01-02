@@ -860,7 +860,6 @@ class LearningStore:
                         "ALTER TABLE mastery_interactions "
                         "ADD COLUMN answer_images_json TEXT NOT NULL DEFAULT '[]'"
                     )
-                self._ensure_topic_folder_column(conn)
                 # V2 metadata is a persisted part of every topic, not a
                 # runtime-only fallback. Existing V1 paths receive neutral,
                 # deterministic metadata during schema initialization; their
