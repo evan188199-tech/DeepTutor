@@ -739,12 +739,43 @@ def _epub_parse_member(zf: zipfile.ZipFile, member: str, filename: str) -> Any |
         return None
 
 
+class _EpubText:
+    """Normalize prose separately so whitespace inside <pre> survives inline markup."""
+
+    def __init__(self) -> None:
+        self._parts: list[str] = []
+        self._blocks: list[str] = []
+        self._preformatted = False
+
+    def append(self, text: str) -> None:
+        self._parts.append(text)
+
+    def set_preformatted(self, enabled: bool) -> None:
+        if enabled != self._preformatted:
+            self._flush()
+            self._preformatted = enabled
+
+    def _flush(self) -> None:
+        if self._preformatted:
+            raw = "".join(self._parts).replace("\r\n", "\n").replace("\r", "\n")
+            block = raw.removeprefix("\n").removesuffix("\n")
+        else:
+            block = _normalize_epub_text(self._parts)
+        if block:
+            self._blocks.append(block)
+        self._parts.clear()
+
+    def finish(self) -> str:
+        self._flush()
+        return "\n".join(self._blocks)
+
+
 class _EpubHTMLTextParser(HTMLParser):
     """Best-effort text renderer for EPUB chapters that are not valid XML."""
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
-        self.parts: list[str] = []
+        self.parts = _EpubText()
         self._ignored_depth = 0
         self._in_head = False
 
@@ -767,6 +798,8 @@ class _EpubHTMLTextParser(HTMLParser):
             self._in_head = False
         if tag in {"script", "style"}:
             self._ignored_depth += 1
+        elif not self._ignored_depth and tag == "pre":
+            self.parts.set_preformatted(True)
         elif not self._ignored_depth and tag == "br":
             self.parts.append("\n")
         elif not self._ignored_depth and tag in _EPUB_BLOCK_TAGS:
@@ -778,6 +811,8 @@ class _EpubHTMLTextParser(HTMLParser):
             self._in_head = False
         elif tag in {"script", "style"} and self._ignored_depth:
             self._ignored_depth -= 1
+        elif not self._ignored_depth and tag == "pre":
+            self.parts.set_preformatted(False)
         elif not self._ignored_depth and tag in _EPUB_BLOCK_TAGS:
             self.parts.append("\n\n")
 
@@ -786,7 +821,7 @@ class _EpubHTMLTextParser(HTMLParser):
             self.parts.append(data)
 
 
-def _epub_render_text(element: Any, parts: list[str]) -> None:
+def _epub_render_text(element: Any, parts: _EpubText) -> None:
     """Append the text of one XHTML element and its subtree to ``parts``.
 
     Element text is emitted before its children and each child's tail after
@@ -797,7 +832,9 @@ def _epub_render_text(element: Any, parts: list[str]) -> None:
     tag = _local_name(element.tag) if isinstance(element.tag, str) else ""
     if tag in {"head", "script", "style"}:
         return
-    if tag in _EPUB_BLOCK_TAGS:
+    if tag == "pre":
+        parts.set_preformatted(True)
+    elif tag in _EPUB_BLOCK_TAGS:
         parts.append("\n\n")
     if element.text:
         parts.append(element.text)
@@ -807,7 +844,9 @@ def _epub_render_text(element: Any, parts: list[str]) -> None:
         _epub_render_text(child, parts)
         if child.tail:
             parts.append(child.tail)
-    if tag in _EPUB_BLOCK_TAGS:
+    if tag == "pre":
+        parts.set_preformatted(False)
+    elif tag in _EPUB_BLOCK_TAGS:
         parts.append("\n\n")
 
 
@@ -815,12 +854,12 @@ def _epub_xhtml_text(root: Any) -> str:
     """Render one XHTML document as plain text with paragraph breaks.
 
     Keeps the source whitespace of text nodes (XHTML carries its own word
-    spacing) and collapses each line afterwards, so ``<b>world</b>.`` stays
+    spacing) and collapses prose lines afterwards, so ``<b>world</b>.`` stays
     ``world.`` instead of gaining a stray space.
     """
-    parts: list[str] = []
+    parts = _EpubText()
     _epub_render_text(root, parts)
-    return _normalize_epub_text(parts)
+    return parts.finish()
 
 
 def _normalize_epub_text(parts: Iterable[str]) -> str:
@@ -842,7 +881,7 @@ def _epub_chapter_text(zf: zipfile.ZipFile, member: str, filename: str) -> str:
         except Exception:
             logger.warning("EPUB %s: skipping unparseable member %s", filename, member)
             return ""
-        text = _normalize_epub_text(parser.parts)
+        text = parser.parts.finish()
         if text:
             logger.info("EPUB %s: used tolerant HTML parser for %s (%s)", filename, member, exc)
         return text
@@ -865,10 +904,30 @@ def _epub_is_packaging_residue(name: str) -> bool:
     return any(part == "__MACOSX" or part.startswith(".") for part in name.split("/") if part)
 
 
+def _epub_archive_member(path: str, name_set: set[str], archive_prefix: str = "") -> str:
+    """Normalize a package-internal reference to an archive member name.
+
+    OCF files live at the package root, so a root-absolute reference such as
+    ``/OEBPS/ch1.xhtml`` names ``OEBPS/ch1.xhtml`` in an ordinary EPUB and
+    ``Book/OEBPS/ch1.xhtml`` when the whole package has an archive wrapper.
+    """
+    member = posixpath.normpath(path)
+    if member in name_set:
+        return member
+    rooted = member.lstrip("/")
+    if member.startswith("/") and archive_prefix:
+        wrapped = posixpath.join(archive_prefix, rooted)
+        if wrapped in name_set:
+            return wrapped
+    if rooted in name_set:
+        return rooted
+    return member
+
+
 def _epub_open_package(
     zf: zipfile.ZipFile,
     filename: str,
-) -> tuple[list[str], str, Any | None]:
+) -> tuple[list[str], str, str, Any | None]:
     """Locate an EPUB's package document: content members, OPF path, OPF root.
 
     The standard chain is ``META-INF/container.xml`` -> ``rootfile`` -> OPF.
@@ -882,12 +941,12 @@ def _epub_open_package(
     names = [name for name in zf.namelist() if not _epub_is_packaging_residue(name)]
     container = next((name for name in names if name.endswith(_EPUB_CONTAINER_PATH)), "")
     if not container:
-        return names, "", None
+        return names, "", "", None
     prefix = container[: -len(_EPUB_CONTAINER_PATH)]
 
     container_root = _epub_parse_member(zf, container, filename)
     if container_root is None:
-        return names, "", None
+        return names, prefix, "", None
 
     rootfile = ""
     for node in container_root.iter():
@@ -895,10 +954,13 @@ def _epub_open_package(
             rootfile = node.get("full-path") or ""
             break
     opf_path = f"{prefix}{rootfile}" if rootfile else ""
-    if not opf_path or opf_path not in set(names):
-        return names, "", None
+    if not opf_path:
+        return names, prefix, "", None
+    opf_path = _epub_archive_member(opf_path, set(names))
+    if opf_path not in set(names):
+        return names, prefix, "", None
 
-    return names, opf_path, _epub_parse_member(zf, opf_path, filename)
+    return names, prefix, opf_path, _epub_parse_member(zf, opf_path, filename)
 
 
 def _epub_content_files(zf: zipfile.ZipFile, filename: str) -> list[str]:
@@ -907,7 +969,7 @@ def _epub_content_files(zf: zipfile.ZipFile, filename: str) -> list[str]:
     Falls back to every HTML/XHTML member in archive order when package
     metadata is missing or unusable.
     """
-    names, opf_path, opf_root = _epub_open_package(zf, filename)
+    names, archive_prefix, opf_path, opf_root = _epub_open_package(zf, filename)
     name_set = set(names)
     if opf_root is None:
         return _epub_html_members(names)
@@ -933,7 +995,11 @@ def _epub_content_files(zf: zipfile.ZipFile, filename: str) -> list[str]:
         href = manifest.get(idref)
         if not href:
             continue
-        member = posixpath.normpath(posixpath.join(opf_dir, unquote(href.split("#", 1)[0])))
+        member = _epub_archive_member(
+            posixpath.join(opf_dir, unquote(href.split("#", 1)[0])),
+            name_set,
+            archive_prefix,
+        )
         if member in name_set and member not in seen:
             ordered.append(member)
             seen.add(member)
@@ -950,7 +1016,7 @@ def _epub_package_navigation(
     spine_members: list[str],
 ) -> list[EpubOutlineItem]:
     """Read EPUB3 nav or EPUB2 NCX entries and map them to spine locators."""
-    _, opf_path, opf_root = _epub_open_package(zf, filename)
+    names, archive_prefix, opf_path, opf_root = _epub_open_package(zf, filename)
     if opf_root is None:
         return []
 
@@ -959,6 +1025,7 @@ def _epub_package_navigation(
     ncx_member = ""
     spine_toc = ""
     manifest: dict[str, tuple[str, str]] = {}
+    name_set = set(names)
     for node in opf_root.iter():
         name = _local_name(node.tag)
         if name == "item":
@@ -969,8 +1036,10 @@ def _epub_package_navigation(
             if item_id and href:
                 manifest[item_id] = (href, media_type)
                 if "nav" in properties.split():
-                    nav_member = posixpath.normpath(
-                        posixpath.join(opf_dir, unquote(href.split("#", 1)[0]))
+                    nav_member = _epub_archive_member(
+                        posixpath.join(opf_dir, unquote(href.split("#", 1)[0])),
+                        name_set,
+                        archive_prefix,
                     )
         elif name == "spine":
             spine_toc = str(node.get("toc") or "")
@@ -978,14 +1047,22 @@ def _epub_package_navigation(
     if spine_toc in manifest:
         href, media_type = manifest[spine_toc]
         if media_type == "application/x-dtbncx+xml" or href.lower().endswith(".ncx"):
-            ncx_member = posixpath.normpath(posixpath.join(opf_dir, unquote(href.split("#", 1)[0])))
+            ncx_member = _epub_archive_member(
+                posixpath.join(opf_dir, unquote(href.split("#", 1)[0])),
+                name_set,
+                archive_prefix,
+            )
 
     locator_by_member = {member: index for index, member in enumerate(spine_members, start=1)}
 
     def resolve_target(href: str, base_member: str) -> tuple[int, str, str]:
         raw_path, separator, raw_anchor = href.partition("#")
         path = unquote(raw_path)
-        member = posixpath.normpath(posixpath.join(posixpath.dirname(base_member), path))
+        member = _epub_archive_member(
+            posixpath.join(posixpath.dirname(base_member), path),
+            name_set,
+            archive_prefix,
+        )
         return (
             locator_by_member.get(member, 0),
             member,
