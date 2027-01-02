@@ -20,7 +20,7 @@ from urllib.parse import urlsplit
 
 import requests
 
-from ..base import BaseSearchProvider, SearchProviderError, clamp, rows_of
+from ..base import BaseSearchProvider, SearchProviderError, clamp, is_web_result_url, rows_of
 from ..types import SearchResult, WebSearchResponse
 from . import register_provider
 
@@ -79,7 +79,9 @@ class OlostepProvider(BaseSearchProvider):
         if not isinstance(links, list):
             raise SearchProviderError("Olostep API error: response has no result.links list")
 
-        results = [_parse_link(link) for link in rows_of(links) if _is_http_url(link.get("url"))]
+        results = [
+            _parse_link(link) for link in rows_of(links) if is_web_result_url(link.get("url"))
+        ]
         results = results[:cap]
         metadata: dict[str, Any] = {"finish_reason": "stop"}
         if data.get("id"):
@@ -95,10 +97,6 @@ class OlostepProvider(BaseSearchProvider):
             usage=usage,
             metadata=metadata,
         )
-
-
-def _is_http_url(value: Any) -> bool:
-    return isinstance(value, str) and value.startswith(("http://", "https://"))
 
 
 def _text(value: Any) -> str:
