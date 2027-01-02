@@ -101,6 +101,9 @@ const nextConfig = {
   // production build never rewrites the tsconfig watched by a live dev server.
   typescript: {
     tsconfigPath: process.env.DEEPTUTOR_NEXT_TSCONFIG || "tsconfig.json",
+    // CI runs `npm run typecheck` immediately before `next build`; skipping the
+    // duplicate build-time check avoids running tsc twice on the same source.
+    ignoreBuildErrors: process.env.DEEPTUTOR_SKIP_NEXT_TYPECHECK === "1",
   },
 
   // Expose the build-time version to the browser so the sidebar badge
@@ -123,8 +126,9 @@ const nextConfig = {
 
   // web/proxy.ts clones request bodies before rewriting them. Keep enough room
   // for individual large-body endpoints that still use Proxy. Knowledge-base
-  // create/upload batches use dedicated streaming route handlers instead, so
-  // their total size is not coupled to this in-memory clone limit.
+  // create/upload batches and data-migration ZIP imports use dedicated
+  // streaming route handlers instead, so their total size is not coupled to
+  // this in-memory clone limit.
   experimental: {
     proxyClientMaxBodySize: 210 * 1024 * 1024,
     // Agentic reads and full-draft edits routinely exceed Next's 30-second

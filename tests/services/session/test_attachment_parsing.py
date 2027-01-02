@@ -44,6 +44,49 @@ async def test_pdf_fallback_extraction_in_worker_preserves_batch_and_limits(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("with_fresh_pdf", [False, True])
+async def test_stored_pdf_keeps_its_place_among_new_uploads(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, with_fresh_pdf: bool
+) -> None:
+    from deeptutor.utils.document_extractor import extract_chat_documents
+
+    store = LocalDiskAttachmentStore(root=tmp_path / "attachments")
+    url = await store.put(
+        session_id="session", attachment_id="old", filename="old.PDF", data=b"Optics"
+    )
+    records = [
+        {"id": "old", "filename": "old.PDF", "url": url},
+        {"id": "text", "filename": "notes.txt", "base64": base64.b64encode(b"Notes").decode()},
+    ]
+    expected = ["[File: old.PDF]\nOptics", "[File: notes.txt]\nNotes"]
+    if with_fresh_pdf:
+        import pymupdf
+
+        with pymupdf.open() as pdf:
+            pdf.new_page().insert_text((40, 60), "Algebra")
+            data = pdf.tobytes()
+        await store.put(session_id="session", attachment_id="new", filename="new.pdf", data=data)
+        records.append(
+            {"id": "new", "filename": "new.pdf", "base64": base64.b64encode(data).decode()}
+        )
+        expected.append("[File: new.pdf]\nAlgebra")
+
+    class Parser:
+        def active_engine(self) -> str:
+            return "custom"
+
+        def parse(self, path: Path, **_: object) -> ParsedDocument:
+            return ParsedDocument(markdown="Algebra" if path.name.endswith("new.pdf") else "Optics")
+
+    monkeypatch.setattr("deeptutor.services.parsing.get_parse_service", lambda: Parser())
+    texts, updated = await extract_chat_documents(records)
+    _, contexts = await parse_chat_pdf_attachments(
+        updated, attachment_store=store, session_id="session", document_texts=texts
+    )
+    assert contexts == expected
+
+
+@pytest.mark.asyncio
 async def test_non_pdf_batch_does_not_read_parser_settings(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -264,6 +307,10 @@ async def test_image_page_markers_survive_parser_text_quota(
 
     extracted = records[0]["extracted_text"]
     assert len(extracted) == records[0]["extracted_chars"] == 120
+    delivery = records[0]["_delivery"]
+    assert delivery["original_chars"] == 500
+    assert delivery["chars"] == len(extracted.split("\n\n[Embedded", 1)[0])
+    assert delivery["reason"] == "document_limit"
     assert extracted.endswith("--- Page 1 ---\n[图片 1: image-01.png]")
     assert contexts == [f"[File: notes.pdf]\n{extracted}"]
 
@@ -355,7 +402,68 @@ async def test_parser_failure_preserves_usable_native_pdf_text(
     )
 
     assert records[0]["extracted_text"] == "native text"
+    assert records[0]["_delivery"]["fallback"] is True
+    assert records[0]["_delivery"]["chars"] == 11
     assert "configured parser offline" in records[0]["parser_error"]
     assert "extraction_error" not in records[0]
     assert contexts == ["[File: notes.pdf]\nnative text"]
     assert progress == ["submitting", "fallback"]
+
+
+@pytest.mark.asyncio
+async def test_parsed_pdf_delivery_uses_remaining_quota_and_never_restores_excess_fallback(
+    monkeypatch, tmp_path
+):
+    store = LocalDiskAttachmentStore(root=tmp_path / "attachments")
+    inputs = []
+    for key in ("a", "b", "c"):
+        await store.put(session_id="s", attachment_id=key, filename="notes.pdf", data=b"pdf")
+        inputs.append({"id": key, "filename": "notes.pdf", "extracted_text": "native"})
+
+    class Parser:
+        def parse(self, path, **kwargs):
+            return ParsedDocument(markdown="parsed")
+
+    monkeypatch.setattr("deeptutor.services.parsing.get_parse_service", lambda: Parser())
+    monkeypatch.setattr(
+        "deeptutor.services.session.attachment_parsing.get_chat_attachment_limits",
+        lambda: ChatAttachmentLimits(1000, 1000, 8, 10),
+    )
+    records, _ = await parse_chat_pdf_attachments(
+        inputs, attachment_store=store, session_id="s", document_texts=[]
+    )
+    first, second, last = (r["_delivery"] for r in records)
+    assert first["chars"] == first["original_chars"] == 6
+    assert "reason" not in first
+    assert (second["chars"], second["original_chars"], second["reason"]) == (4, 6, "turn_limit")
+    assert last["chars"] == 0 and last["reason"] == "turn_limit"
+    assert records[-1]["extracted_text"] == ""
+
+
+@pytest.mark.asyncio
+async def test_fallback_uses_only_the_remaining_text_budget(monkeypatch, tmp_path):
+    store = LocalDiskAttachmentStore(root=tmp_path / "attachments")
+    for key in ("a", "b"):
+        await store.put(session_id="s", attachment_id=key, filename="notes.pdf", data=b"pdf")
+
+    class Parser:
+        def parse(self, path, **kwargs):
+            if path.name.startswith("a_"):
+                return ParsedDocument(markdown="expanded")
+            raise RuntimeError("offline")
+
+    monkeypatch.setattr("deeptutor.services.parsing.get_parse_service", lambda: Parser())
+    monkeypatch.setattr(
+        "deeptutor.services.session.attachment_parsing.get_chat_attachment_limits",
+        lambda: ChatAttachmentLimits(1000, 1000, 10, 10),
+    )
+    records, _ = await parse_chat_pdf_attachments(
+        [{"id": key, "filename": "notes.pdf", "extracted_text": "native"} for key in ("a", "b")],
+        attachment_store=store,
+        session_id="s",
+        document_texts=[],
+    )
+    delivery = records[1]["_delivery"]
+    assert (delivery["chars"], delivery["original_chars"]) == (2, 6)
+    assert delivery["reason"] == "turn_limit" and delivery["fallback"]
+    assert records[1]["extracted_text"].startswith("na... (truncated")
