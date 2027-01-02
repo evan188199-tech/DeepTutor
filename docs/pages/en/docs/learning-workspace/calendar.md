@@ -26,6 +26,8 @@ Open **Schedule** (the fourth fixed place in the Focus sidebar), which groups **
 
 In the same chat or note, ask to reschedule specific blocks or cancel individual events in a plan you previously added. Check the old and new times, reminders and removals, then choose **Apply calendar changes**. Unlisted events stay in place. If the calendar changed while the preview was open, request a fresh preview. Edit recurring and all-day events directly in Calendar.
 
+A one-time reminder missed while DeepTutor was closed appears in its original chat after restart. This notice does not run the instruction or call tools. Missed partner tasks and interrupted runs wait for manual action.
+
 ## 2. Track concrete actions on the Task Board
 
 ![Workspace Task Board](/screenshots/dev/task-board.png)
