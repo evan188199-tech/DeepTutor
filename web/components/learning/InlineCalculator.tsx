@@ -61,7 +61,7 @@ function pointBelow(field: HTMLTextAreaElement, index: number) {
 }
 
 function offerFor(field: HTMLTextAreaElement, language: string): Offer | null {
-  if (field.disabled || field.readOnly) return null;
+  if (!field.closest("[data-inline-calculator]") || field.disabled || field.readOnly) return null;
   const { value, selectionStart: start, selectionEnd: end } = field;
   if (start === end) {
     // Only at the end of a line: there is nothing to work out in front of a
@@ -103,7 +103,7 @@ function insertInto({ field, from, to, insert }: Offer) {
 }
 
 /**
- * Works out a calculation the learner has written, in any text field.
+ * Works out a calculation the learner has written, in the learning composer.
  *
  * Type "10004*0,8=" or select a calculation, and its result is offered next to
  * it; a click or Tab writes it in. The learner still sets the calculation up —

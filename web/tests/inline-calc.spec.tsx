@@ -89,7 +89,7 @@ function Field({ initial = "" }: { initial?: string }) {
   const [value, setValue] = useState(initial);
   return (
     <>
-      <textarea value={value} onChange={(event) => setValue(event.target.value)} />
+      <textarea data-inline-calculator="" value={value} onChange={(event) => setValue(event.target.value)} />
       <output>{value}</output>
       <InlineCalculator />
     </>

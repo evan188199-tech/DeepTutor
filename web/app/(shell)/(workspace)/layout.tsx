@@ -1,6 +1,5 @@
 import { PageCustomizationProvider } from '@/context/PageCustomizationContext'
 import TaskBoardRuntime from '@/components/tasks/TaskBoardRuntime'
-import { InlineCalculator } from '@/components/learning/InlineCalculatorLoader'
 
 export default function WorkspaceLayout({
   children,
@@ -11,7 +10,6 @@ export default function WorkspaceLayout({
     <PageCustomizationProvider>
       {/* Inside WorkspaceRuntimeBoundary (from parent shell): each workspace owns its board sync. */}
       <TaskBoardRuntime>{children}</TaskBoardRuntime>
-      <InlineCalculator />
     </PageCustomizationProvider>
   )
 }

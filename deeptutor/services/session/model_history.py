@@ -12,6 +12,8 @@ import hashlib
 import json
 from typing import Any
 
+from .provider_response_state import portable_tool_call_id
+
 MODEL_TURN_KEY = "model_turn"
 MODEL_TURN_VERSION = 1
 # Structured Little Tutor source, written beside ``model_turn`` on the
@@ -135,7 +137,7 @@ def _is_complete_model_turn(value: Any) -> bool:
         if not isinstance(message, dict):
             return False
         role = message.get("role")
-        if role not in {"system", "user", "assistant", "tool"}:
+        if not isinstance(role, str) or role not in {"system", "user", "assistant", "tool"}:
             return False
         if role == "tool":
             call_id = message.get("tool_call_id")
@@ -144,7 +146,9 @@ def _is_complete_model_turn(value: Any) -> bool:
             pending.remove(call_id)
         elif pending:
             return False
-        calls = message.get("tool_calls") or []
+        calls = message.get("tool_calls")
+        if calls is None:
+            calls = []
         if not isinstance(calls, list) or (calls and role != "assistant"):
             return False
         for call in calls:
@@ -325,7 +329,10 @@ def replay_group(
                     for key in ("_provider_response_state", "thinking_blocks", "reasoning_content"):
                         message.pop(key, None)
                     for call in message.get("tool_calls") or []:
+                        call["id"] = portable_tool_call_id(call["id"])
                         call.pop("extra_content", None)
+                    if message.get("role") == "tool":
+                        message["tool_call_id"] = portable_tool_call_id(message["tool_call_id"])
             return _without_completed_thinking(messages)
     messages = []
     for row in rows:
