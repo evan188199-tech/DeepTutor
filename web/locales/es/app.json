@@ -7675,5 +7675,7 @@
   "workspaceDefaults.inherit": "Usar la configuración de la cuenta",
   "workspaceDefaults.noAgent": "Sin agente ni Partner",
   "workspaceDefaults.hint": "Estas opciones se aplican a los chats nuevos de este espacio de trabajo. Puedes cambiarlas en el cuadro de mensaje.",
-  "workspaceDefaults.missingPersona": "La personalidad de este espacio de trabajo no está disponible. Elige otra o conserva el tono predeterminado."
+  "workspaceDefaults.missingPersona": "La personalidad de este espacio de trabajo no está disponible. Elige otra o conserva el tono predeterminado.",
+  "Insert result {{result}}": "Insertar resultado {{result}}",
+  "Copy result {{result}}": "Copiar resultado {{result}}"
 }
