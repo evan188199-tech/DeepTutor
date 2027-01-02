@@ -1771,6 +1771,7 @@ class TestJudgeUsage:
                     assert terminal["type"] == "done"
                     assert terminal["request_id"] == started["request_id"]
                     assert terminal["usage"] == {
+                        "cache_read_input_tokens": 60,
                         "prompt_tokens": 90,
                         "completion_tokens": 9,
                         "total_tokens": 99,
