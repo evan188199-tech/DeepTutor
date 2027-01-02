@@ -71,12 +71,10 @@ import type { ContextBranch } from "@/features/chat/transport/context-summary";
 import ComposerResources, {
   type ComposerResourceItem,
 } from "./ComposerResources";
-import KnowledgeSelector from "./KnowledgeSelector";
 import ModelSelector from "./ModelSelector";
 import styles from "./ChatComposer.module.css";
 import { ComposerTray, type TrayCreate, type TrayMode } from "./ComposerTray";
 import { PartnerLinkList, type AnswerModeProps, type PartnerLinkProps } from "./AnswerModeMenu";
-import { ConnectorList, SkillList } from "./ComposerExtensions";
 import type { LeadToken } from "./ComposerLead";
 import { modeIcon } from "./ComposerIcons";
 import type { ComposerResourceCatalog } from "@/hooks/useComposerResources";
@@ -85,6 +83,12 @@ import { CREATE_KINDS, isCreationKind } from "@/lib/creations";
 
 import { useTaskBoard } from "@/lib/task-board-store";
 import { sessionTaskLinks } from "@/lib/task-board-api";
+
+// The shared chat and reading composer only mounts a picker after the
+// learner opens its resource menu. Keep those views off the initial route.
+const KnowledgeSelector = dynamic(() => import("./KnowledgeSelector"), { ssr: false });
+const ConnectorList = dynamic(() => import("./ComposerExtensions").then(mod => mod.ConnectorList), { ssr: false });
+const SkillList = dynamic(() => import("./ComposerExtensions").then(mod => mod.SkillList), { ssr: false });
 
 const MasterySnapshots = dynamic(() => import("./SnapshotPickers").then((mod) => mod.MasterySnapshots), { ssr: false });
 const NoteSnapshots = dynamic(() => import("./SnapshotPickers").then((mod) => mod.NoteSnapshots), { ssr: false });
