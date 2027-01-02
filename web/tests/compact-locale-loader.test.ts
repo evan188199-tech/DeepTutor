@@ -28,3 +28,9 @@ test("compact resources preserve interpolation, escapes, empty values and specia
   const source = '{"Hello {{name}}":"Hello {{name}}","key":"Translated", "quote\\\"":"quote\\\"", "empty":"", "__proto__":"safe", "constructor":"constructor"}';
   assert.deepEqual(compact(source).resources, JSON.parse(source));
 });
+
+test("identity prefixes preserve spaces, newlines and own properties", () => {
+  const keys = ["Try it", "Try  again", "Try ", " welcome", "Try\nthis", "__proto__", ""];
+  const data = Object.fromEntries(keys.map(key => [key, key]));
+  assert.deepEqual(compact(JSON.stringify(data)).resources, data);
+});
