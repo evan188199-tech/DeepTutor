@@ -478,6 +478,11 @@
             "title": "Rects",
             "type": "array"
           },
+          "resolution": {
+            "default": "resolved",
+            "title": "Resolution",
+            "type": "string"
+          },
           "selectors": {
             "items": {
               "additionalProperties": true,
@@ -523,6 +528,18 @@
             "default": "yellow",
             "title": "Color",
             "type": "string"
+          },
+          "expected_updated_at": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Updated At"
           },
           "kind": {
             "default": "highlight",
@@ -10255,6 +10272,11 @@
             },
             "title": "User Answer Images",
             "type": "array"
+          },
+          "user_reasoning": {
+            "default": "",
+            "title": "User Reasoning",
+            "type": "string"
           }
         },
         "required": [
@@ -11972,6 +11994,18 @@
             "default": "",
             "title": "User Answer",
             "type": "string"
+          },
+          "user_reasoning": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Reasoning"
           }
         },
         "required": [
@@ -17438,6 +17472,18 @@
               }
             ],
             "title": "User Answer Images"
+          },
+          "user_reasoning": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Reasoning"
           }
         },
         "required": [
@@ -56904,6 +56950,23 @@
             "schema": {
               "title": "Annotation Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "expected_updated_at",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Expected Updated At"
             }
           },
           {

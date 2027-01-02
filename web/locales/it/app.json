@@ -7679,5 +7679,19 @@
   "bankImport.restoreResults": "Banca delle domande con risultati",
   "bankImport.restoreHint": "Ripristina risposte, voti, stato di risoluzione e date da un file esportato da DeepTutor. I voti esistenti restano invariati e i ripassi vengono riprogrammati.",
   "Insert result {{result}}": "Inserisci il risultato {{result}}",
-  "Copy result {{result}}": "Copia il risultato {{result}}"
+  "Copy result {{result}}": "Copia il risultato {{result}}",
+  "Search annotations…": "Cerca annotazioni…",
+  "No matching annotations": "Nessuna annotazione corrispondente",
+  "Try a different word, or clear the search.": "Prova un’altra parola o cancella la ricerca.",
+  "Download annotated PDF": "Scarica il PDF annotato",
+  "Download as Markdown": "Scarica in formato Markdown",
+  "Annotated original when available, otherwise the marks": "Originale annotato, se disponibile, altrimenti le annotazioni",
+  "Change colour": "Cambia colore",
+  "Document order": "Ordine del documento",
+  "Select annotations": "Seleziona annotazioni",
+  "Filter by colour": "Filtra per colore",
+  "All colours": "Tutti i colori",
+  "Could not copy to the clipboard.": "Impossibile copiare negli appunti.",
+  "Some annotations could not be removed.": "Impossibile eliminare alcune annotazioni.",
+  "This annotation was removed. Copy your draft before closing.": "Questa annotazione è stata eliminata. Copia la bozza prima di chiudere."
 }
