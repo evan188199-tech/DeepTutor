@@ -3,14 +3,26 @@
 // resource dictionary unchanged (including explicit translations).
 module.exports = function compactLocaleLoader(source) {
   this.cacheable?.();
-  const identities = [];
+  const identities = new Map();
   const translations = [];
   for (const [key, value] of Object.entries(JSON.parse(source))) {
-    if (key === value) identities.push(key);
-    else translations.push([key, value]);
+    if (key !== value) {
+      translations.push([key, value]);
+      continue;
+    }
+    // Share common first words, preserving their exact whitespace and casing.
+    const split = key.indexOf(" ") + 1;
+    const prefix = key.slice(0, split);
+    if (!identities.has(prefix)) identities.set(prefix, []);
+    identities.get(prefix).push(key.slice(split));
   }
   return `module.exports = Object.fromEntries([
-    ...${JSON.stringify(identities)}.map(key => [key, key]),
+    ...${JSON.stringify([...identities])}.flatMap(([prefix, suffixes]) =>
+      suffixes.map(suffix => {
+        const key = prefix + suffix;
+        return [key, key];
+      })
+    ),
     ...${JSON.stringify(translations)}
   ]);`;
 };
