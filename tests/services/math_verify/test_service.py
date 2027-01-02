@@ -392,9 +392,11 @@ async def test_manual_retrigger_cancels_previous_job_before_persisting_pending(
 
 def test_job_keys_are_isolated_between_workspaces(tmp_path):
     from deeptutor.services.math_verify.service import MathVerifyCoordinator
+    from deeptutor.services.path_service import get_path_service
     from deeptutor.services.workspace.context import WorkspaceScope, workspace_context
 
-    with workspace_context(WorkspaceScope("first", tmp_path, tmp_path / "a")):
+    root = get_path_service().workspace_root
+    with workspace_context(WorkspaceScope("first", root, tmp_path / "a")):
         a = MathVerifyCoordinator._job_key("same", 1)
-    with workspace_context(WorkspaceScope("second", tmp_path, tmp_path / "b")):
+    with workspace_context(WorkspaceScope("second", root, tmp_path / "b")):
         assert MathVerifyCoordinator._job_key("same", 1) != a
