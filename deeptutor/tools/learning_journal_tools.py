@@ -65,8 +65,7 @@ class LearningUpdateTool(_PromptHintsMixin, BaseTool):
                 "records the session and next focus, add_record stores one "
                 "durable insight (ADR-style). Record only takeaways "
                 "confirmed by the learner; "
-                "do not dump preferences here (use write_memory). "
-                + _NOT_MASTERY_PROGRESS
+                "do not dump preferences here (use write_memory). " + _NOT_MASTERY_PROGRESS
             ),
             parameters=[
                 ToolParameter(
