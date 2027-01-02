@@ -425,9 +425,11 @@ async def test_admission_interruption_preserves_protected_terminal_recovery(
     with monkeypatch.context() as outage:
         if failure == "cancel-write":
             send = client.send
-        outage.setattr(
-            client, "send", lambda path, req_config: send(*fail_terminal_write(path, req_config))
-        )
+            outage.setattr(
+                client,
+                "send",
+                lambda path, req_config: send(*fail_terminal_write(path, req_config)),
+            )
         admission = asyncio.create_task(runtime.start_turn({"content": "Explain this"}))
         await asyncio.wait_for(receipt_ready.wait(), timeout=5)
         if failure == "uncancelled-receipt":

@@ -209,6 +209,7 @@ def test_requested_count_stays_inside_the_vendor_limit(web, name, field, most) -
         ("jina", 401, {"code": 401, "readableMessage": "Invalid key"}),
         ("perplexity", 401, {"error": {"message": "Invalid key"}}),
         ("openai_responses", 401, {"error": {"message": "Invalid key", "code": "x"}}),
+        ("olostep", 401, {"object": "error", "code": "invalid_api_key", "detail": "Invalid key"}),
     ],
 )
 def test_http_failures_keep_their_status_and_reason(web, name, status, payload) -> None:

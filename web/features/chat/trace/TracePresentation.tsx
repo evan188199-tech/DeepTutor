@@ -580,7 +580,9 @@ const PROVIDER_LABELS: Record<string, string> = {
   bocha: "Bocha",
   zhipu: "Zhipu",
   deepseek: "DeepSeek",
+  olostep: "Olostep",
   specstream: "SpecStream",
+  tinyfish: "TinyFish",
   webrouter: "WebRouter",
 };
 

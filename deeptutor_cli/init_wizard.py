@@ -246,6 +246,13 @@ SEARCH_PROVIDERS: tuple[SearchProviderSpec, ...] = (
         hint="web and academic sources",
     ),
     SearchProviderSpec(
+        name="tinyfish",
+        label="TinyFish",
+        requires_api_key=True,
+        env_keys=("TINYFISH_API_KEY", "SEARCH_API_KEY"),
+        hint="ranked web results with snippets",
+    ),
+    SearchProviderSpec(
         name="kagi",
         label="Kagi",
         requires_api_key=True,
@@ -258,6 +265,13 @@ SEARCH_PROVIDERS: tuple[SearchProviderSpec, ...] = (
         requires_api_key=True,
         env_keys=("SERPAPI_API_KEY", "SEARCH_API_KEY"),
         hint="Google results · paid",
+    ),
+    SearchProviderSpec(
+        name="olostep",
+        label="Olostep",
+        requires_api_key=True,
+        env_keys=("OLOSTEP_API_KEY", "SEARCH_API_KEY"),
+        hint="ranked links with descriptions · 500 free credits",
     ),
     # China-hosted engines. Worth calling out separately in the wizard: they are
     # the ones that stay reachable on mainland networks, where the DuckDuckGo
@@ -350,6 +364,13 @@ SEARCH_PROVIDERS: tuple[SearchProviderSpec, ...] = (
         label="WebRouter",
         requires_api_key=False,
         hint="no API key needed · falls back across backends",
+    ),
+    SearchProviderSpec(
+        name="bowmark",
+        label="Bowmark",
+        requires_api_key=True,
+        env_keys=("BOWMARK_API_KEY", "SEARCH_API_KEY"),
+        hint="typed functions for live web data",
     ),
     SearchProviderSpec(
         name="searxng",

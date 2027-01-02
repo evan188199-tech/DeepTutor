@@ -154,8 +154,10 @@ Changing the embedding model after creating a knowledge base will cause a mismat
 | Parallel | `parallel` | API key | Long page excerpts |
 | Valyu | `valyu` | API key | Adds page text |
 | Kagi | `kagi` | API key | Ranked results |
+| TinyFish | API key | Ranked results with snippets (US/English by default) |
 | You.com | `you` | API key | Results with passages |
 | Firecrawl | `firecrawl` | API key | Optional page extraction |
+| Olostep | `olostep` | API key | Ranked links with descriptions |
 | Serper | `serper` | API key | Google results; web and Scholar |
 | Serply | `serply` | API key | Google results; web, News and Scholar |
 | SerpApi | `serpapi` | API key | Google results |
