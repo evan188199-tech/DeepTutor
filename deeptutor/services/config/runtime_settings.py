@@ -59,6 +59,11 @@ DEFAULT_SYSTEM_SETTINGS: dict[str, Any] = {
     # validated against the FETCH_PROVIDERS table in _normalize_system.
     # DEEPTUTOR_FETCH_BACKEND is the deployment override.
     "web_fetch_backend": "local",
+    # Per-owner "bring your own key" provider credentials (#1927). Off by
+    # default: an ordinary user may store their own provider API key only when
+    # an administrator opts the deployment in. The key lives in the owner's
+    # private secrets store, never in a model catalog.
+    "allow_personal_providers": False,
     # How long DeepTutor waits and how often it tries again, whichever vendor
     # serves the call; vendor adapters receive these and never pick their own.
     # Bounds are in HARNESS_LIMIT_RANGES. Edited in Settings → Model
@@ -99,7 +104,7 @@ DEFAULT_SYSTEM_SETTINGS: dict[str, Any] = {
     "chat_attachment_max_file_mb": 20,
     "chat_attachment_max_total_mb": 25,
     "chat_attachment_max_chars_per_doc": 200_000,
-    "chat_attachment_max_chars_total": 150_000,
+    "chat_attachment_max_chars_total": 400_000,
     # Images the manifest cannot carry across turns are re-attached by the
     # turn executor instead (#1438). This bounds how many of a conversation's
     # earlier images ride along on every later turn — a re-sent payload, so
@@ -1763,6 +1768,9 @@ class RuntimeSettingsService:
             ),
             "web_fetch_backend": _normalize_web_fetch_backend(settings.get("web_fetch_backend")),
             **{key: _harness_limit(settings.get(key), key) for key in HARNESS_LIMIT_RANGES},
+            "allow_personal_providers": _coerce_bool(
+                settings.get("allow_personal_providers"), False
+            ),
             "web_search_source_filtering": {
                 "enabled": _coerce_bool(source_filter.get("enabled"), True),
                 "blocked_domains": _string_or_list(source_filter.get("blocked_domains")),

@@ -13,7 +13,7 @@
       "sha256": "ccf9d4db44b19a2899e38bf6452f47fc115910c75053c167c3db36ef767ae29e"
     },
     "auth.py": {
-      "sha256": "1617d5f65b29b19bb9b82a63f93afa486d9f41cd59b918c6c7c1d34f9de8fea4"
+      "sha256": "b03dc9f7c076d55a69c4c41b6452d02969c8fd2000ee9fbb0150efb0e2d6ff7e"
     },
     "book.py": {
       "sha256": "c36b9f352f37a23c4d6f04c8381479ac98e18eca87cd9f4a3d9e7f9b030019ea"
@@ -58,7 +58,7 @@
       "sha256": "0bfd755f683d67da9599096b6340068c01bc41a1ab60c252f8045a940e0e4b13"
     },
     "mastery_path.py": {
-      "sha256": "69b0b2b65dd0ea60b4a1941821aa953312fb6d8f91fb3303c2041edfcabda81c"
+      "sha256": "f3a93f5e3da8bcb4e9267ab3ff65ae8434c1dd5a5400e44048de595fa6acbf80"
     },
     "mcp_settings.py": {
       "sha256": "4787a534650f000b20f15ba7749506c4579901f3ceff1f9a0a680033406d569e"
@@ -91,7 +91,7 @@
       "sha256": "1b149c069737f01116f35a450be1d5aa79fe0e76bd98fa64b68c8967f3b5dad8"
     },
     "practice.py": {
-      "sha256": "4a66b04f2923ec5c948820b76f65fbcc496f32b1beadfcbef8ca61b962492840"
+      "sha256": "22a05f6a99a35575a88b10673db83607105e0040f2f9a80dbe0e68d1d218519a"
     },
     "question.py": {
       "sha256": "005ade831d653dff55fb5a73f8867041c4312b86f1a9ee3c8674a55d92146a82"
@@ -115,7 +115,7 @@
       "sha256": "8b24c1eda9d82af57a1f1cf1a680ec7defc4243ed2a711133e7510447b2b3e07"
     },
     "settings.py": {
-      "sha256": "bf379f81c064d21ae767c83f9e8d24f256762871282c9bef80219986ce66136a"
+      "sha256": "57b1cd77941ec48105799440c3a2d3858322072b17e4d8d00a81b66e664556b7"
     },
     "skills.py": {
       "sha256": "e77c9a0b48f83db2f0003ca45b4651ddb5a4a24f70f5d7aadefa828ea99559eb"
@@ -151,10 +151,10 @@
       "sha256": "42c7c27d0ae707d23827ac4c11bc93d2545036917656cc121730e49f190ce3b0"
     },
     "voice.py": {
-      "sha256": "b87b85b43c76702b13b74f7546e804275c785f118db43a6a6c5c500183dc6a0d"
+      "sha256": "04ae551fee28a993aba24cbb7ae6f33ea0a24debca55913e9fd7f0163bee1b50"
     },
     "workspace.py": {
-      "sha256": "4259fd78669dd9226f45c2728153a5e538ec44038edda972ba33dd52a6bed911"
+      "sha256": "2f4f88dc2af658e60c6fe642b6197bb206a2734e892c74360fd37bf591f7c791"
     },
     "workspace_files.py": {
       "sha256": "c321d05f0630c4b0da146df6ee73714ad634e51b705beef19d7c0346bb565736"
@@ -1527,6 +1527,14 @@
         "kind": "http",
         "methods": [
           "GET"
+        ]
+      },
+      {
+        "path": "/topics/{path_id}/study-point",
+        "name": "update_study_point",
+        "kind": "http",
+        "methods": [
+          "PUT"
         ]
       },
       {
@@ -4231,6 +4239,30 @@
         "kind": "http",
         "methods": [
           "POST"
+        ]
+      },
+      {
+        "path": "/providers/personal",
+        "name": "list_personal_providers",
+        "kind": "http",
+        "methods": [
+          "GET"
+        ]
+      },
+      {
+        "path": "/providers/personal/{provider_id}",
+        "name": "save_personal_provider",
+        "kind": "http",
+        "methods": [
+          "PUT"
+        ]
+      },
+      {
+        "path": "/providers/personal/{provider_id}",
+        "name": "delete_personal_provider",
+        "kind": "http",
+        "methods": [
+          "DELETE"
         ]
       },
       {

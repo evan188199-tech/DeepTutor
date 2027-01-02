@@ -448,7 +448,12 @@ class TestExactVerdictNumeric:
         assert self._verdict("1250", "Goodwill = 1.250; NCI = 300") is None
         assert self._verdict("a) 1.000; b) 250", "a) 1.000; b) 250").result == "correct"
 
-    def test_partial_named_assignment_reaches_the_llm(self):
+    def test_consistent_partial_labels_are_graded_without_a_judge(self):
+        for answer in ("x=3; 4", "3; y=4"):
+            assert self._verdict(answer, "x=3; y=4").result == "correct"
+            assert numeric_equivalent(answer, "x=3; y=4").correct
+
+    def test_conflicting_partial_assignment_reaches_the_llm(self):
         assert self._verdict("y=3; 4", "x=3; y=4") is None
         assert self._verdict("a=3; 4", "b=3; a=4") is None
         assert self._verdict("a) 3; 4", "b=3; a=4").result == "correct"

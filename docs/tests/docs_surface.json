@@ -7,6 +7,7 @@
       "doctor",
       "init",
       "kb",
+      "mcp",
       "memory",
       "module",
       "notebook",
@@ -52,6 +53,9 @@
         "search",
         "set-default",
         "sync"
+      ],
+      "mcp": [
+        "serve"
       ],
       "memory": [
         "clear",
@@ -378,6 +382,7 @@
     "/api/mastery-paths/topics/{path_id}/sessions",
     "/api/mastery-paths/topics/{path_id}/sessions/{session_id}/mode",
     "/api/mastery-paths/topics/{path_id}/sources",
+    "/api/mastery-paths/topics/{path_id}/study-point",
     "/api/mastery-paths/topics/{path_id}/withdraw-answer",
     "/api/mastery-paths/withdrawals",
     "/api/memory/backup",
@@ -663,6 +668,8 @@
     "/api/settings/providers/openai-codex/oauth/logout",
     "/api/settings/providers/openai-codex/oauth/start",
     "/api/settings/providers/openai-codex/oauth/status",
+    "/api/settings/providers/personal",
+    "/api/settings/providers/personal/{provider_id}",
     "/api/settings/readiness",
     "/api/settings/reset",
     "/api/settings/services/{service}/preview",

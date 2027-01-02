@@ -2,7 +2,7 @@
 
 import "@/app/fonts/noto-serif-sc/noto-serif-sc.css";
 import { isPageCovered } from "@/lib/page-cover";
-import { buildVisiblePath, type MessageId, tipMessageId } from "@/lib/message-branches";
+import { buildVisiblePath, isTranscriptMessage, type MessageId, tipMessageId } from "@/lib/message-branches";
 import { isPersistedMessageId } from "@/lib/optimistic-id";
 import { consumePracticeSolve, PRACTICE_SOLVE_PARAM } from "@/lib/practice-solve-handoff";
 import { COMMAND_CONFIRMATION_FAILED } from "@/features/chat/transport/command-delivery";
@@ -1215,7 +1215,8 @@ export default function ChatWorkspace() {
   /** Delete a turn and release any side-chat tab the server detached from it. */
   const handleDeleteTurn = useCallback(
     async (messageId: number | string) => {
-      const { detachedThreadIds, deletedMessageIds } = await deleteTurn(messageId);
+      const result = await deleteTurn(messageId);
+      const { detachedThreadIds, deletedMessageIds } = result;
       for (const threadSessionId of detachedThreadIds) {
         // A turn delete removes a user row and its assistant row. Only forget
         // a tab still filed under one of those rows: a learner may already
@@ -1227,6 +1228,7 @@ export default function ChatWorkspace() {
           );
         }
       }
+      return result;
     },
     [deleteTurn],
   );
@@ -2470,7 +2472,9 @@ export default function ChatWorkspace() {
   // late settings response replace a manual choice or a different chat.
   const consultTouched = useRef<string | null>(null);
   const [consultWarning, setConsultWarning] = useState(false);
-  const consultKey = state.boundFromKey || state.sessionKey;
+  const consultKey = JSON.stringify([state.workspaceId, state.boundFromKey || state.sessionKey]);
+  const personaTouched = useRef<string | null>(null);
+  const [personaWarning, setPersonaWarning] = useState(false);
   const [consultLoad, setConsultLoad] = useState<{ key: string; options: ConsultOptions | null } | null>(null);
   const consultOptions = consultLoad?.key === consultKey ? consultLoad.options : null;
   const consultLoadFailed = consultLoad?.key === consultKey && !consultOptions;
@@ -2482,11 +2486,20 @@ export default function ChatWorkspace() {
   useEffect(() => {
     let cancelled = false;
     setConsultWarning(false);
-    void getChatConsult().then((options) => {
+    setPersonaWarning(false);
+    void getChatConsult(state.workspaceId ?? "").then((options) => {
       if (!cancelled) setConsultLoad({ key: consultKey, options });
     }).catch(() => { if (!cancelled) setConsultLoad({ key: consultKey, options: null }); });
     return () => { cancelled = true; };
-  }, [consultKey]);
+  }, [consultKey, state.workspaceId]);
+
+  useEffect(() => {
+    if (!newChat || consultOptions?.persona == null || personaTouched.current === consultKey) return;
+    personaTouched.current = consultKey;
+    const missing = consultOptions.persona_available === false;
+    setPersonaWarning(missing);
+    setPersonaSelection(missing ? "" : consultOptions.persona);
+  }, [newChat, consultOptions, consultKey, setPersonaSelection]);
 
   useEffect(() => {
     if (!newChat || !consultOptions || !knowledgeBasesLoaded ||
@@ -3186,7 +3199,7 @@ export default function ChatWorkspace() {
     if (!screenMessages.length) return;
     const title =
       screenMessages
-        .find((msg) => msg.role === "user")
+        .find((msg) => msg.role === "user" && isTranscriptMessage(msg))
         ?.content.trim()
         .slice(0, 80) || "Chat Session";
     downloadChatMarkdown(screenMessages, { title });
@@ -3574,6 +3587,11 @@ export default function ChatWorkspace() {
                   </div>
                 </div>
               ) : null}
+              {personaWarning && newChat && (
+                <p role="alert" className="mx-auto max-w-[960px] px-6 text-sm text-[var(--destructive)]">
+                  {t("workspaceDefaults.missingPersona")}
+                </p>
+              )}
               {consultLoadFailed && newChat && (
                 <p role="alert" className="mx-auto max-w-[960px] px-6 text-sm text-[var(--destructive)]">
                   {t("Failed to load settings")}
@@ -3666,7 +3684,11 @@ export default function ChatWorkspace() {
                 onSelectPersonaPicker={handleSelectPersonaPicker}
                 onClearPersona={handleClearPersona}
                 personaSelection={state.personaSelection}
-                onPersonaSelectionChange={setPersonaSelection}
+                onPersonaSelectionChange={(name) => {
+                  personaTouched.current = consultKey;
+                  setPersonaWarning(false);
+                  setPersonaSelection(name);
+                }}
                 personaSelectorOpen={personaSelectorOpen}
                 onPersonaSelectorOpenChange={setPersonaSelectorOpen}
                 replyLanguageOverride={state.replyLanguageOverride}

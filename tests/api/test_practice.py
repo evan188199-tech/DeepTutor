@@ -606,6 +606,71 @@ def test_daily_scheduler_and_dst():
     )
 
 
+@pytest.mark.parametrize("rating", ["hard", "good", "easy"])
+def test_same_day_reviews_do_not_grow_the_interval(rating):
+    state = first = schedule({}, "good", 0)
+    for minute in (5, 10, 15, 20):
+        state = schedule(state, rating, minute * 60)
+    assert state["interval_days"] == first["interval_days"]
+
+
+@pytest.mark.parametrize("rating, days", [("hard", 10), ("good", 20), ("easy", 26)])
+def test_an_early_review_counts_the_days_since_the_last_answer(rating, days):
+    state = {"interval_days": 10, "review_count": 2, "last_review_at": 0, "due_at": 10 * DAY}
+    assert schedule(state, rating, 8 * DAY)["interval_days"] == days
+    assert schedule(state, rating, 2 * DAY)["interval_days"] == 10
+
+
+def test_the_due_day_counts_as_on_time_even_when_it_has_26_hours():
+    noon = datetime(2026, 10, 25, 12, tzinfo=timezone.utc).timestamp()
+    start, end = day_bounds("Antarctica/Troll", noon)
+    assert end - start == 26 * 3600
+    state = schedule({}, "good", end - 1800 - 3 * DAY)
+    assert schedule(state, "good", start)["interval_days"] == 7.5
+    assert schedule(state, "good", state["due_at"] - 26 * 3600)["interval_days"] < 7.5
+
+
+@pytest.mark.parametrize("rating, days", [("hard", 3.6), ("good", 150), ("easy", 195)])
+def test_a_late_review_counts_the_days_since_the_last_answer(rating, days):
+    late = schedule(schedule({}, "good", 0), rating, 60 * DAY)
+    assert late["interval_days"] == days
+    assert late["due_at"] == (60 + days) * DAY
+
+
+@pytest.mark.parametrize("hours", [-6, 0, 8])
+def test_reviews_on_the_due_day_keep_the_daily_schedule(hours):
+    state = schedule({}, "good", 0)
+    for days in (7.5, 18.75, 46.875, 117.188):
+        state = schedule(state, "good", state["due_at"] + hours * 3600)
+        assert state["interval_days"] == days
+
+
+@pytest.mark.parametrize(
+    "rating, days", [("again", 0.007), ("hard", 12), ("good", 25), ("easy", 32.5)]
+)
+@pytest.mark.parametrize(
+    "timestamps",
+    [
+        {"due_at": 10 * DAY, "last_review_at": None},
+        {"due_at": 10 * DAY},
+        {"last_review_at": 0},
+        {},
+    ],
+)
+def test_reviews_without_timestamps_keep_the_interval_schedule(rating, days, timestamps):
+    state = {
+        "entry_id": 1,
+        "version": 2,
+        "interval_days": 10,
+        "ease": 2.5,
+        "streak": 0,
+        "lapses": 0,
+        "review_count": 2,
+        **timestamps,
+    }
+    assert schedule(state, rating, 60 * DAY)["interval_days"] == days
+
+
 @pytest.mark.parametrize(
     ("filename", "data", "expected"),
     [
@@ -1850,3 +1915,95 @@ def test_mastery_feedback_is_explicit_scoped_and_read_only(bank, monkeypatch, mo
         assert not asked
     if mode != "changed":
         assert repo.state(eid) == before
+
+
+@pytest.mark.parametrize("fmt", ["json", "csv", "xlsx"])
+def test_restore_exported_results_is_opt_in_and_idempotent(bank, fmt):
+    store, repo, client = bank
+    first = seed(store)
+    seed(
+        store,
+        question_id="q2",
+        question="Four?",
+        user_answer="B",
+        result="correct",
+        is_correct=True,
+    )
+    seed(store, question_id="q3", question="Pending?", user_answer="", result="ungraded")
+    with repo.connect() as conn:
+        conn.execute("UPDATE notebook_entries SET resolved=1 WHERE id=?", (first["id"],))
+    data = client.post("/practice/export", json={"format": fmt}).content
+    response = client.post(
+        "/practice/import/preview",
+        files={"file": ("backup." + fmt, data)},
+        data={"target": "restore"},
+    )
+    staged = response.json()
+    assert not staged["errors"], staged
+
+    def commit(token):
+        return client.post("/practice/import/commit", json={"token": token}).json()
+
+    result = commit(staged["token"])
+    assert result["created"] == 3 and result == commit(staged["token"])
+    with repo.connect() as conn:
+        rows = {
+            r["question"]: r
+            for r in conn.execute(
+                "SELECT * FROM notebook_entries WHERE origin_type='external_import'"
+            )
+        }
+        wrong = rows["2 + 2?"]
+        assert wrong["resolved"] and wrong["user_answer"] == "A" and wrong["result"] == "incorrect"
+        assert wrong["created_at"] == pytest.approx(first["created_at"], abs=0.001, rel=0)
+        assert rows["Four?"]["is_correct"] and rows["Four?"]["result"] == "correct"
+        assert rows["Pending?"]["result"] == "ungraded"
+        assert (
+            conn.execute(
+                "SELECT count(*) FROM practice_review_state WHERE entry_id IN (?,?)",
+                (rows["Four?"]["id"], rows["Pending?"]["id"]),
+            ).fetchone()[0]
+            == 0
+        )
+        conn.execute("UPDATE notebook_entries SET resolved=0 WHERE id=?", (wrong["id"],))
+    staged = client.post(
+        "/practice/import/preview",
+        files={"file": ("backup." + fmt, data)},
+        data={"target": "restore"},
+    ).json()
+    assert commit(staged["token"])["duplicates"] == 3
+    with repo.connect() as conn:
+        assert not conn.execute(
+            "SELECT resolved FROM notebook_entries WHERE id=?", (wrong["id"],)
+        ).fetchone()[0]
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [{"created_at": "NaN"}, {"result": "incorrect"}, {"resolved": "maybe"}, {"created_at": 1e80}],
+)
+def test_restore_refuses_invalid_grades_without_changing_standard_import(bank, overrides):
+    _, repo, client = bank
+    data = json.dumps(
+        [
+            {
+                "question": "A?",
+                "correct_answer": "Yes",
+                "is_correct": True,
+                "result": "correct",
+                "resolved": True,
+                "created_at": 1700000000,
+                **overrides,
+            }
+        ]
+    )
+    files = {"file": ("questions.json", data)}
+    bad = client.post("/practice/import/preview", files=files, data={"target": "restore"}).json()
+    assert bad["errors"] and not bad["token"]
+    good = client.post("/practice/import/preview", files=files).json()
+    assert (
+        client.post("/practice/import/commit", json={"token": good["token"]}).json()["created"] == 1
+    )
+    with repo.connect() as conn:
+        row = conn.execute("SELECT result,is_correct,resolved FROM notebook_entries").fetchone()
+        assert tuple(row) == ("ungraded", 0, 0)

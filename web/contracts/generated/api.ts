@@ -4978,6 +4978,26 @@ export interface paths {
     readonly patch?: never;
     readonly trace?: never;
   };
+  readonly "/api/mastery-paths/topics/{path_id}/study-point": {
+    readonly parameters: {
+      readonly query?: never;
+      readonly header?: never;
+      readonly path?: never;
+      readonly cookie?: never;
+    };
+    readonly get?: never;
+    /**
+     * Update Study Point
+     * @description Select a study waypoint in this session without changing the learner's grades.
+     */
+    readonly put: operations["update_study_point_api_mastery_paths_topics__path_id__study_point_put"];
+    readonly post?: never;
+    readonly delete?: never;
+    readonly options?: never;
+    readonly head?: never;
+    readonly patch?: never;
+    readonly trace?: never;
+  };
   readonly "/api/mastery-paths/topics/draft": {
     readonly parameters: {
       readonly query?: never;
@@ -14035,7 +14055,7 @@ export interface components {
        * @default bank
        * @enum {string}
        */
-      readonly target: "bank" | "mistakes";
+      readonly target: "bank" | "mistakes" | "restore";
     };
     /** Body_import_visualizer_api_visualizers_import_post */
     readonly Body_import_visualizer_api_visualizers_import_post: {
@@ -15033,6 +15053,13 @@ export interface components {
       /** Server Url */
       readonly server_url: string;
     };
+    /** ConsultTarget */
+    readonly ConsultTarget: {
+      /** Consult Partner Id */
+      readonly consult_partner_id?: string | null;
+      /** Knowledge Bases */
+      readonly knowledge_bases?: readonly string[];
+    };
     /** ContextSummaryResponse */
     readonly ContextSummaryResponse: {
       /** Compacted */
@@ -15343,6 +15370,8 @@ export interface components {
     };
     /** CreateWorkspacePayload */
     readonly CreateWorkspacePayload: {
+      readonly chat_defaults?:
+        components["schemas"]["WorkspaceChatDefaults"] | null;
       /** Instructions */
       readonly instructions?: string | null;
       /** Name */
@@ -19277,6 +19306,56 @@ export interface components {
        */
       readonly text: string;
     };
+    /**
+     * ServiceUsage
+     * @description Calls paid for without being model calls, per service and provider.
+     *
+     *     ``units`` adds up what each kind of call used: tokens and items for
+     *     embeddings, characters for speech, images, videos. ``billing`` is how the
+     *     provider is paid for: ``api`` (an API key), ``subscription``, ``local`` or
+     *     ``free``.
+     */
+    readonly ServiceUsage: {
+      /**
+       * Billing
+       * @default
+       */
+      readonly billing: string;
+      /**
+       * Calls
+       * @default 0
+       */
+      readonly calls: number;
+      /**
+       * Duration Seconds
+       * @default 0
+       */
+      readonly duration_seconds: number;
+      /**
+       * Failed Calls
+       * @default 0
+       */
+      readonly failed_calls: number;
+      /**
+       * Model
+       * @default
+       */
+      readonly model: string;
+      /**
+       * Provider
+       * @default
+       */
+      readonly provider: string;
+      /** Service */
+      readonly service: string;
+      /**
+       * Units
+       * @default {}
+       */
+      readonly units: {
+        readonly [key: string]: number;
+      };
+    };
     /** SessionBranchBody */
     readonly SessionBranchBody: {
       /** New Key */
@@ -19656,6 +19735,15 @@ export interface components {
        * @default #2563eb
        */
       readonly todo: string;
+    };
+    /** StudyPointRequest */
+    readonly StudyPointRequest: {
+      /** Expected Revision */
+      readonly expected_revision: number;
+      /** Knowledge Point Id */
+      readonly knowledge_point_id: string;
+      /** Session Id */
+      readonly session_id: string;
     };
     /** SubagentMessageRequest */
     readonly SubagentMessageRequest: {
@@ -20156,6 +20244,11 @@ export interface components {
     readonly TTSRequest: {
       /** Format */
       readonly format?: string | null;
+      /**
+       * Stream
+       * @description Allow independently playable clips for read-aloud.
+       */
+      readonly stream?: boolean;
       /** Text */
       readonly text: string;
       /** Voice */
@@ -20804,6 +20897,8 @@ export interface components {
     readonly UpdateWorkspacePayload: {
       /** Archived */
       readonly archived?: boolean | null;
+      readonly chat_defaults?:
+        components["schemas"]["WorkspaceChatDefaults"] | null;
       /** Instructions */
       readonly instructions?: string | null;
       /** Name */
@@ -20976,8 +21071,18 @@ export interface components {
       readonly active_days: number;
       /** Days */
       readonly days: readonly components["schemas"]["DailyUsage"][];
+      /**
+       * Measured Services
+       * @default []
+       */
+      readonly measured_services: readonly string[];
       /** Models */
       readonly models: readonly components["schemas"]["ModelUsage"][];
+      /**
+       * Services
+       * @default []
+       */
+      readonly services: readonly components["schemas"]["ServiceUsage"][];
       /** Sessions */
       readonly sessions: number;
       /** Timezone */
@@ -21318,6 +21423,17 @@ export interface components {
     readonly WhiteboardPinRequest: {
       /** Event Id */
       readonly event_id: string;
+    };
+    /**
+     * WorkspaceChatDefaults
+     * @description Absent fields inherit independently. Empty persona/consult explicitly opt out.
+     */
+    readonly WorkspaceChatDefaults: {
+      readonly consult?: components["schemas"]["ConsultTarget"] | null;
+      /** Persona */
+      readonly persona?: string | null;
+      /** Subagent Consult Budget */
+      readonly subagent_consult_budget?: number | null;
     };
     /** WorkspaceCreateRequest */
     readonly WorkspaceCreateRequest: {
@@ -21699,6 +21815,7 @@ export type SchemaConnectSubagentRequest =
   components["schemas"]["ConnectSubagentRequest"];
 export type SchemaConnectWeKnoraRequest =
   components["schemas"]["ConnectWeKnoraRequest"];
+export type SchemaConsultTarget = components["schemas"]["ConsultTarget"];
 export type SchemaContextSummaryResponse =
   components["schemas"]["ContextSummaryResponse"];
 export type SchemaCreateBookRequest =
@@ -22094,6 +22211,7 @@ export type SchemaRuntimeStatus = components["schemas"]["RuntimeStatus"];
 export type SchemaServerPayload = components["schemas"]["ServerPayload"];
 export type SchemaServicePreviewPayload =
   components["schemas"]["ServicePreviewPayload"];
+export type SchemaServiceUsage = components["schemas"]["ServiceUsage"];
 export type SchemaSessionBranchBody =
   components["schemas"]["SessionBranchBody"];
 export type SchemaSessionDetail = components["schemas"]["SessionDetail"];
@@ -22143,6 +22261,8 @@ export type SchemaSourceSyncResponse =
   components["schemas"]["SourceSyncResponse"];
 export type SchemaStarterPrompt = components["schemas"]["StarterPrompt"];
 export type SchemaStatusColors = components["schemas"]["StatusColors"];
+export type SchemaStudyPointRequest =
+  components["schemas"]["StudyPointRequest"];
 export type SchemaSubagentMessageRequest =
   components["schemas"]["SubagentMessageRequest"];
 export type SchemaSubagentSettingsPayload =
@@ -22264,6 +22384,8 @@ export type SchemaWebSourceSyncJobInfo =
   components["schemas"]["WebSourceSyncJobInfo"];
 export type SchemaWhiteboardPinRequest =
   components["schemas"]["WhiteboardPinRequest"];
+export type SchemaWorkspaceChatDefaults =
+  components["schemas"]["WorkspaceChatDefaults"];
 export type SchemaWorkspaceCreateRequest =
   components["schemas"]["WorkspaceCreateRequest"];
 export type SchemaWorkspaceMaterialRequest =
@@ -32952,6 +33074,45 @@ export interface operations {
       };
     };
   };
+  readonly update_study_point_api_mastery_paths_topics__path_id__study_point_put: {
+    readonly parameters: {
+      readonly query?: never;
+      readonly header?: {
+        readonly Authorization?: string | null;
+      };
+      readonly path: {
+        readonly path_id: string;
+      };
+      readonly cookie?: {
+        readonly dt_token?: string | null;
+      };
+    };
+    readonly requestBody: {
+      readonly content: {
+        readonly "application/json": components["schemas"]["StudyPointRequest"];
+      };
+    };
+    readonly responses: {
+      /** @description Successful Response */
+      readonly 200: {
+        headers: {
+          readonly [name: string]: unknown;
+        };
+        content: {
+          readonly "application/json": unknown;
+        };
+      };
+      /** @description Validation Error */
+      readonly 422: {
+        headers: {
+          readonly [name: string]: unknown;
+        };
+        content: {
+          readonly "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   readonly generate_topic_route_api_mastery_paths_topics_draft_post: {
     readonly parameters: {
       readonly query?: never;
@@ -43423,7 +43584,9 @@ export interface operations {
   };
   readonly get_chat_consult_api_settings_chat_consult_get: {
     readonly parameters: {
-      readonly query?: never;
+      readonly query?: {
+        readonly workspace_id?: string | null;
+      };
       readonly header?: {
         readonly Authorization?: string | null;
       };

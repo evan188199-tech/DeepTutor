@@ -16,6 +16,7 @@ import re
 from deeptutor.services.voice.base import (
     BaseTTSAdapter,
     VoiceProviderError,
+    speech_meter,
     synthesize_with_timeout,
 )
 from deeptutor.services.voice.config import TTSConfig
@@ -91,12 +92,37 @@ async def synthesize_segments(
     return await asyncio.to_thread(join_audio, parts)
 
 
+async def _counted(
+    stream: AsyncGenerator[bytes, None], piece: str, config: TTSConfig
+) -> AsyncGenerator[bytes, None]:
+    """Count one streamed speech request in the usage ledger when its stream ends."""
+    from deeptutor.services.llm.service_usage import CHARACTERS
+
+    meter = speech_meter("tts", config)
+    # Until the stream has been read to its end, the listener stopped or the
+    # turn was cancelled.
+    status = "interrupted"
+    try:
+        async with aclosing(stream):
+            async for chunk in stream:
+                yield chunk
+        status = "completed"
+    except BaseException as exc:
+        if not isinstance(exc, (GeneratorExit, asyncio.CancelledError)):
+            status = "failed"
+        raise
+    finally:
+        meter.finish(status=status, units={CHARACTERS: len(piece)})
+
+
 def stream_segments(
     adapter: BaseTTSAdapter, pieces: list[str], config: TTSConfig, *, stream_mp3: bool = False
 ) -> AsyncGenerator[bytes, None] | None:
     """One stream in the negotiated format, or ``None`` for file-only providers."""
     open_stream = adapter.stream_mp3 if stream_mp3 else adapter.stream_pcm
     first = open_stream(pieces[0], config)
+    if first is not None:
+        first = _counted(first, pieces[0], config)
     if first is None or len(pieces) == 1:
         return first
 
@@ -105,6 +131,8 @@ def stream_segments(
             stream = open_stream(piece, config) if index else first
             if stream is None:
                 raise VoiceProviderError("The provider could not stream the next speech segment.")
+            if index:
+                stream = _counted(stream, piece, config)
             async with aclosing(stream):
                 if stream_mp3:
                     async with aclosing(_stream_mp3_frames(stream)) as frames:

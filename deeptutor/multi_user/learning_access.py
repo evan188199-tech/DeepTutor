@@ -164,7 +164,9 @@ def assert_learning_surface(surface: str) -> None:
     policy = current_learning_policy()
     if policy is None:
         return
-    if surface not in set(policy.get("allowed_surfaces") or DEFAULT_LEARNING_SURFACES):
+    if not surface or surface not in set(
+        policy.get("allowed_surfaces") or DEFAULT_LEARNING_SURFACES
+    ):
         target = f"{surface} surface" if surface else "requested server surface"
         raise PermissionError(f"This learning account cannot use the {target}.")
 

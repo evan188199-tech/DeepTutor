@@ -64,6 +64,8 @@ Filter the bank by topic, source, or search text. **Export results** includes al
 
 Markdown is meant for reading. It has the questions, options, answers, and explanations in the numbered exam layout shown above, without tags or your own answers. To import the questions again, export CSV, Excel, or JSON instead.
 
+Choose **Question Bank with results** before selecting a DeepTutor CSV, Excel or JSON export to restore answers, grading results, resolved status and original dates. Existing grades stay unchanged. Review intervals and individual attempts are not included.
+
 In Anki, use **File → Import** and select the downloaded UTF-8 text file. Its header specifies tabs and HTML. Check that the prompt and options appear on the front and the answer and explanation on the back. The file includes tags and stable note IDs. Exports contain question content and may include your answers. They do not restore the review schedule.
 
 ## Find duplicate questions
@@ -88,6 +90,8 @@ Open Practice and choose **Start today's review** when questions are due. Try to
 | **Easy** | You knew it confidently |
 
 **Again** returns the question in the same round. A saved rating updates the next due date. A skipped question stays due. At the end, the page reports how many reviews were saved and the next review date. Today's queue puts overdue questions first and works in sets of up to 20. A new mistake comes back the next day.
+
+**Mastered** and **Easy** count the days since your last rating when setting the next interval, and a correct rating never shortens it; reviews close to the due date keep the usual schedule. **Hard** grows less when you review early and the usual amount on or after the due date. Intervals already stretched by earlier reviews stay as they are.
 
 ## Organize and diagnose
 
