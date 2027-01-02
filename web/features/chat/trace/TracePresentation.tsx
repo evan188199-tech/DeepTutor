@@ -48,6 +48,7 @@ import {
   isChatLoopAnswerContent,
   isTracePending,
   selectTraceDisplayItems,
+  turnFailed,
 } from "./selectors";
 
 // `title` and `hint` are i18n keys resolved via `t(...)` at render time so the
@@ -209,6 +210,16 @@ function describeToolCall(
         chip: clip(str(a.query)) || null,
         mono: false,
       };
+    case "eduhub_search":
+      return {
+        verb: t("Searching EduHub"),
+        chip: clip(str(a.query)) || null,
+        mono: false,
+      };
+    case "eduhub_present":
+      return { verb: t("Showing EduHub resources"), chip: null, mono: false };
+    case "propose_skill_install":
+      return { verb: t("Checking the skill file"), chip: null, mono: false };
     case "web_fetch":
       return {
         verb: t("Fetching page"),
@@ -563,11 +574,13 @@ const PROVIDER_LABELS: Record<string, string> = {
   duckduckgo: "DuckDuckGo",
   ddg: "DuckDuckGo",
   openai: "OpenAI",
+  openai_responses: "OpenAI Web Search",
   aliyun_iqs: "Aliyun IQS",
   iqs: "IQS",
   bocha: "Bocha",
   zhipu: "Zhipu",
   deepseek: "DeepSeek",
+  olostep: "Olostep",
   specstream: "SpecStream",
   tinyfish: "TinyFish",
   webrouter: "WebRouter",
@@ -1580,6 +1593,9 @@ export function StreamingStatus({
   else if (mode === "quizzing") modeLabel = t("{{name}} Quizzing…", { name });
   else if (mode === "reflecting")
     modeLabel = t("{{name}} Reflecting…", { name });
+  // Over is not the same as done: the error card below says why.
+  const failed = mode === "responded" && turnFailed(events);
+  if (failed) modeLabel = t("Failed");
   else if (mode === "responded") modeLabel = t("DeepTutor responded.");
 
   const label =
@@ -1605,8 +1621,9 @@ export function StreamingStatus({
     // Their mark where the orb would be, their name held still, and what
     // they are doing breathing beside it — "Paul is thinking…", "Paul
     // answered". DeepTutor's own phase words do not apply to someone else.
-    const doing =
-      mode === "responded"
+    const doing = failed
+      ? t("Failed")
+      : mode === "responded"
         ? t("trace.answerer.done")
         : mode === "tool_using"
           ? t("trace.answerer.tools")

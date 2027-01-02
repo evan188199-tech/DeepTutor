@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 
 import requests
 
-from ..base import BaseSearchProvider
+from ..base import BaseSearchProvider, is_web_result_url
 from ..types import Citation, SearchResult, WebSearchResponse
 from . import register_provider
 
@@ -77,7 +77,7 @@ class TinyFishProvider(BaseSearchProvider):
         search_results = [
             _parse_row(row)
             for row in rows
-            if isinstance(row, dict) and _is_http_url(row.get("url"))
+            if isinstance(row, dict) and is_web_result_url(row.get("url"))
         ][:cap]
         citations = [
             Citation(
@@ -105,10 +105,6 @@ class TinyFishProvider(BaseSearchProvider):
             search_results=search_results,
             metadata=metadata,
         )
-
-
-def _is_http_url(value: Any) -> bool:
-    return isinstance(value, str) and value.startswith(("http://", "https://"))
 
 
 def _text(value: Any) -> str:
