@@ -78,7 +78,9 @@ from deeptutor.services.path_service import get_path_service
 from deeptutor.services.persona import visible_persona_exists
 from deeptutor.services.personal_providers import (
     PersonalProviderError,
-    get_personal_provider_service,
+)
+from deeptutor.services.personal_providers import (
+    get_personal_provider_service as _personal_provider_store,
 )
 from deeptutor.services.session.usage_statistics import UsageStatistics
 from deeptutor.services.settings.chat_consult import ChatConsultSettings
@@ -791,6 +793,12 @@ def _suggested_models(spec: Any) -> list[str]:
 def _requires_api_key(spec: Any) -> bool:
     """Whether setup should ask for a key. Local servers and sign-ins need none."""
     return not (spec.is_local or getattr(spec, "is_oauth", False))
+
+
+def get_personal_provider_service():
+    from deeptutor.multi_user.paths import get_owner_secrets_dir
+
+    return _personal_provider_store(get_owner_secrets_dir())
 
 
 def _require_personal_provider_actor() -> None:
