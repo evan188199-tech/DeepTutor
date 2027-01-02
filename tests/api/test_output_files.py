@@ -11,6 +11,7 @@ import pytest
 
 from deeptutor.services.auth import TokenPayload
 from deeptutor.services.path_service import PathService
+from tests.symlink_support import symlink_or_skip
 
 OutputAppFactory = Callable[[dict[str, TokenPayload | None], bool], tuple[TestClient, Path, Path]]
 
@@ -218,7 +219,7 @@ def test_symlink_outside_user_root_is_rejected(output_app, tmp_path: Path) -> No
     external.write_bytes(b"other user's data")
     link = _write_output(users_root / "u_alice", relative_path, b"placeholder")
     link.unlink()
-    link.symlink_to(external)
+    symlink_or_skip(link, external)
 
     with client:
         client.cookies.set("dt_token", "alice-token")
@@ -242,7 +243,7 @@ def test_absolute_parent_and_symlink_escapes_are_rejected(tmp_path: Path) -> Non
 
     link = public_root / "workspace" / "chat" / "chat" / "session-1" / "exec" / "link.pdf"
     link.parent.mkdir(parents=True, exist_ok=True)
-    link.symlink_to(external)
+    symlink_or_skip(link, external)
     assert service.resolve_public_output_path(link.absolute()) is None
 
 

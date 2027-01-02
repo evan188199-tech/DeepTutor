@@ -19,11 +19,13 @@ from .models import (
     Occurrence,
     UpdateCalendar,
 )
+from .plan import CalendarPlan, PlanChanges
 from .recurrence import (
     Timing,
     continuation,
     expand,
     format_instant,
+    move_monthly_weekday,
     normalize_rule,
     parse_date,
     parse_instant,
@@ -265,6 +267,56 @@ class CalendarStore:
                 self._changed(db)
             return missing
 
+    def revise_plan(
+        self, plan: CalendarPlan, scope: str, *, expected_revision: int | None = None
+    ) -> PlanChanges:
+        """Preview or commit an explicit revision. Omitting a block never deletes it."""
+        events = plan.events(scope)
+        remove = [plan.event_id(scope, key) for key in plan.remove_block_ids]
+        with self.connect(write=expected_revision is not None) as db:
+            if expected_revision is None:
+                db.execute("BEGIN")
+            revision = self._revision(db)
+            if expected_revision is not None and revision != expected_revision:
+                raise ValueError("Calendar changed. Request a fresh preview.")
+            existing = {
+                key: CalendarEvent.model_validate_json(payload)
+                for key, payload in db.execute(
+                    "SELECT id,payload FROM events WHERE id IN (SELECT value FROM json_each(?))",
+                    (json.dumps([*events, *remove]),),
+                )
+            }
+            added = {key: event for key, event in events.items() if key not in existing}
+            removed = [existing[key] for key in remove if key in existing]
+            updated = []
+            if plan.update_existing:
+                for block in plan.blocks:
+                    key = plan.event_id(scope, block.block_id)
+                    event = events[key]
+                    old = existing.get(key)
+                    if old is None:
+                        continue
+                    fields = {"title", "start", "end", "tzid"}
+                    if "notes" in block.model_fields_set:
+                        fields.add("notes")
+                    if "reminder_minutes" in plan.model_fields_set:
+                        fields.add("reminders")
+                    values = event.model_dump(include=fields)
+                    if values != old.model_dump(include=fields):
+                        updated.append((old, values))
+            for old in [*removed, *(row for row, _ in updated)]:
+                if old.source != "dito" or old.rrule or old.series_id or old.all_day:
+                    raise ValueError("This event must be edited directly in Calendar.")
+            changes = PlanChanges(revision, added, updated, removed)
+            if expected_revision is not None and changes.count:
+                for key, event in added.items():
+                    self._new(db, event.model_dump(), id=key, source="dito")
+                for old, values in updated:
+                    self._patch(db, old, values)
+                db.executemany("DELETE FROM events WHERE id=?", [(row.id,) for row in removed])
+                self._changed(db)
+            return changes
+
     @staticmethod
     def _fields(event):
         return event.model_dump(include=set(EventInput.model_fields))
@@ -336,8 +388,12 @@ class CalendarStore:
                             .astimezone(zone(master.tzid))
                             .date()
                         )
-                        changes["rrule"] = shift_weekdays(
-                            continuation(rule, key), (target - origin).days
+                        following = continuation(rule, key)
+                        moved = move_monthly_weekday(
+                            following, first=origin, origin=origin, target=target
+                        )
+                        changes["rrule"] = (
+                            moved[0] if moved else shift_weekdays(following, (target - origin).days)
                         )
                     new = self._new(
                         db,
@@ -387,13 +443,21 @@ class CalendarStore:
                         and "start" in changes
                         and changes.get("all_day", master.all_day) == master.all_day
                     ):
+                        moved = None
                         if master.all_day:
                             delta = parse_date(changes["start"]) - parse_date(key)
                             day_delta = delta.days
+                            if "rrule" not in changes:
+                                moved = move_monthly_weekday(
+                                    master.rrule,
+                                    first=next(rule.starts()).date(),
+                                    origin=parse_date(key),
+                                    target=parse_date(changes["start"]),
+                                )
                             duration = parse_date(changes.get("end", master.end)) - parse_date(
                                 changes["start"]
                             )
-                            start = parse_date(master.start) + delta
+                            start = moved[1] if moved else parse_date(master.start) + delta
                             changes.update(
                                 start=start.isoformat(), end=(start + duration).isoformat()
                             )
@@ -407,13 +471,25 @@ class CalendarStore:
                             duration = parse_instant(
                                 changes.get("end", master.end)
                             ) - parse_instant(changes["start"])
-                            start = parse_instant(master.start).astimezone(tz) + delta
+                            start = parse_instant(master.start).astimezone(tz)
+                            if "rrule" not in changes:
+                                moved = move_monthly_weekday(
+                                    master.rrule,
+                                    first=next(rule.starts()).date(),
+                                    origin=origin.date(),
+                                    target=target.date(),
+                                )
+                            start += delta
+                            if moved:
+                                start = datetime.combine(moved[1], start.time(), tz)
                             changes.update(
                                 start=format_instant(start),
                                 end=format_instant(start.astimezone(timezone.utc) + duration),
                             )
                         if "rrule" not in changes:
-                            changes["rrule"] = shift_weekdays(master.rrule, day_delta)
+                            changes["rrule"] = (
+                                moved[0] if moved else shift_weekdays(master.rrule, day_delta)
+                            )
                     reset = any(k in changes for k in ("start", "all_day", "tzid", "rrule"))
                     linked = [r for r in self._series(db, master.id) if own_link(r, master)]
                     if reset:

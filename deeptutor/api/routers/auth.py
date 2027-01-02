@@ -663,138 +663,6 @@ async def require_admin(
     return payload
 
 
-_LEARNER_KB_READ_ROUTES = frozenset(
-    {
-        "/api/knowledge-bases",
-        "/api/knowledge-bases/list",
-        "/api/knowledge-bases/{kb_name}",
-        "/api/knowledge-bases/{kb_name}/files",
-        "/api/knowledge-bases/{kb_name}/files/{filename:path}",
-        "/api/knowledge-bases/{kb_name}/file-preview-text/{filename:path}",
-        "/api/knowledge-bases/{kb_name}/visual-assets/{asset_id}",
-        "/api/knowledge-bases/{kb_name}/indexing-run",
-        "/api/knowledge-bases/{kb_name}/indexing-readiness",
-        "/api/knowledge-bases/{kb_name}/progress",
-    }
-)
-
-
-_PERSONAL_PAGE_ROUTES = frozenset(
-    {
-        ("GET", "/api/settings/display"),
-        ("GET", "/api/settings/page-customization"),
-        ("PUT", "/api/settings/page-customization/chat"),
-        ("PUT", "/api/settings/page-customization/learning"),
-    }
-)
-
-
-_LEARNER_SETTINGS_WRITE_ROUTES = frozenset(
-    {
-        # UI preferences resolve through the per-user path service into the
-        # caller's OWN workspace (interface.json) — saving theme/language is
-        # safe for learning accounts.
-        ("PUT", "/api/settings/ui"),
-        *_PERSONAL_PAGE_ROUTES,
-        # Per-user settings draft document. Applying a draft to the runtime
-        # catalog stays admin-gated in the endpoint itself.
-        ("PUT", "/api/settings/draft"),
-        ("DELETE", "/api/settings/draft"),
-        # Workspace self-management: the caller's own registrations inside
-        # their own scope directory. Data migration/export/root-migration
-        # routes under the same prefix stay denied — they move data across
-        # scopes and carry no internal admin gate.
-        ("POST", "/api/settings/workspace/registrations"),
-        ("PATCH", "/api/settings/workspace/registrations/{workspace_id}"),
-    }
-)
-
-
-_LEARNER_CHAT_ROUTES = frozenset(
-    {
-        # Chat composer: record a message, then read an answer aloud.
-        ("POST", "/api/voice/stt"),
-        ("POST", "/api/voice/tts"),
-        # The chat home reads and refreshes the current user's starter prompts.
-        ("GET", "/api/dashboard/suggestions"),
-        ("POST", "/api/dashboard/suggestions/refresh"),
-    }
-)
-
-
-_LEARNER_SHELL_READ_ROUTES = frozenset(
-    {
-        # The workspace shell itself, not a learning surface. SettingsStore
-        # reads GET /api/settings on every mount and the status strip reads
-        # /api/system/status, so denying them left every learning account
-        # staring at "Settings fetch failed: HTTP 403" instead of a workspace.
-        # Both handlers are already redacted for a non-admin: GET /api/settings
-        # returns only the caller's own "ui" block (no catalog, providers or
-        # connection targets), and system status drops the model and provider
-        # names. The draft below is the caller's own unapplied document,
-        # resolved through their own path scope; applying it stays
-        # admin-gated in the endpoint.
-        ("GET", "/api/settings"),
-        ("GET", "/api/settings/draft"),
-        ("GET", "/api/system/status"),
-    }
-)
-
-
-def _learning_surface_for_path(
-    path: str, method: str = "GET", *, route_path: str | None = None
-) -> str:
-    normalized = "/" + str(path or "").lstrip("/")
-    for root, surface in (
-        ("/api/reading", "reading"),
-        ("/api/courses", "reading"),
-        ("/api/dashboard/learning-library/materials", "reading"),
-        ("/api/dashboard/learning-library/reading", "reading"),
-        ("/api/books", "books"),
-        ("/api/dashboard/learning-library/books", "books"),
-        ("/api/dashboard/learning-library/mastery", "chat"),
-        ("/api/chat", "chat"),
-        ("/api/question", "chat"),
-        ("/api/question-notebook", "chat"),
-        ("/api/sessions", "chat"),
-        # Task cards are private to the learner's current content workspace.
-        ("/api/task-board", "chat"),
-        ("/api/calendar", "chat"),
-        # Mastery Path progress/topics are the learner's own per-user data;
-        # the router already scopes every record to the current account, so
-        # all methods (including progress PATCH/POST) belong to "chat".
-        ("/api/mastery-paths", "chat"),
-        # Narration of the learner's own saved video lessons (a chat result).
-        ("/api/video-lessons", "chat"),
-    ):
-        if normalized == root or normalized.startswith(f"{root}/"):
-            return surface
-    # Match the resolved route template, not just the URL prefix: this keeps
-    # admin diagnostics and engine configuration GETs out of the learner shell.
-    if (
-        method.upper() == "GET"
-        and (normalized == "/api/knowledge-bases" or normalized.startswith("/api/knowledge-bases/"))
-        and route_path in _LEARNER_KB_READ_ROUTES
-    ):
-        return "reading"
-    # Learner-safe settings/workspace writes, matched on the resolved route
-    # template like the KB reads above: the same URL prefixes also host
-    # admin-grade operations (catalog apply, data migration), so a plain
-    # prefix match would open too much.
-    if route_path and (method.upper(), route_path) in _LEARNER_SETTINGS_WRITE_ROUTES:
-        return "chat"
-    # The chat home and composer use individual routes on the dashboard and
-    # voice routers. Their other routes have separate access requirements.
-    if route_path and (method.upper(), route_path) in _LEARNER_CHAT_ROUTES:
-        return "chat"
-    # Choosing the model for a chat turn is part of chat. The handler is
-    # already grant-filtered. Match this exact path only: a prefix of
-    # /api/settings would also open catalog writes on the same router (#1222).
-    if method.upper() == "GET" and normalized == "/api/settings/llm-options":
-        return "chat"
-    return ""
-
-
 def _resolved_route_path(request: Request) -> str | None:
     """Keep include-time prefixes across FastAPI's flat and lazy routers."""
     # Lazy router inclusion retains the original route in scope["route"].
@@ -815,49 +683,16 @@ async def require_learning_surface(
     _: TokenPayload | None = Depends(require_auth),
 ) -> None:
     """Second-stage default-deny guard for configured learning accounts."""
-    from deeptutor.multi_user.learning_access import (
-        assert_learning_surface,
-        learning_surface_allowed,
+    from deeptutor.api.learner_routes import learner_grant
+    from deeptutor.multi_user.learning_access import assert_learning_surface
+
+    grant = learner_grant(
+        request.method, _resolved_route_path(request), kind=request.path_params.get("kind")
     )
-
-    route_path = _resolved_route_path(request)
-    # The caller's redacted workspace list is needed even for reading-only accounts.
-    # Registration changes still require chat access and the route's own checks.
-    if request.method == "GET" and route_path == "/api/settings/workspace/registrations":
+    if grant is None:
         return
-    # Personal presentation does not grant a learning surface. Any authenticated
-    # learner may read typography and customize these pages, including reading-only accounts.
-    if (request.method, route_path) in _PERSONAL_PAGE_ROUTES:
-        return
-    # The workspace shell reads belong to no learning surface, so they are
-    # admitted for every learning account the same way. Matched on the resolved
-    # route template like the personal pages above: exact equality only, so no
-    # prefix (or unresolved route) can widen it.
-    if (request.method, route_path) in _LEARNER_SHELL_READ_ROUTES:
-        return
-    # The landing page combines independent learning surfaces (#1987). Admit
-    # any granted surface; the handler filters its readers with the same policy.
-    if (
-        request.method == "GET"
-        and request.url.path == "/api/dashboard/learning-index"
-        and route_path == "/api/dashboard/learning-index"
-        and any(learning_surface_allowed(surface) for surface in ("books", "chat", "reading"))
-    ):
-        return
-
-    # This aggregate filters each source by the current policy itself. Exact
-    # GET only: it must never open the rest of the dashboard to learners.
-    if request.method == "GET" and request.url.path == "/api/dashboard/learning-index":
-        return
-
     try:
-        assert_learning_surface(
-            _learning_surface_for_path(
-                request.url.path,
-                request.method,
-                route_path=route_path,
-            )
-        )
+        assert_learning_surface(grant)
     except PermissionError as exc:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
 

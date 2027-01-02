@@ -26,6 +26,16 @@
         <p class="tagline" id="tagline"></p>
       </section>
 
+      <section class="connection" id="connection" hidden>
+        <button type="button" id="local" class="primary"></button>
+        <form id="remote-form">
+          <label for="server" id="server-label"></label>
+          <input id="server" type="url" required autocomplete="off" spellcheck="false"
+                 placeholder="https://tutor.example.org" aria-describedby="invalid-server">
+          <p id="invalid-server" role="alert" hidden></p>
+          <button id="connect" class="ghost" type="submit"></button>
+        </form>
+      </section>
       <section class="loading" id="loading" aria-live="polite">
         <div
           class="track"
@@ -50,6 +60,7 @@
         <pre id="problem-detail"></pre>
         <div class="actions">
           <button type="button" id="retry" class="primary"></button>
+          <button type="button" id="choose" class="ghost"></button>
           <button type="button" id="logs" class="ghost"></button>
         </div>
       </section>

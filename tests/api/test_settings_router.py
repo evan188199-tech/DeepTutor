@@ -483,6 +483,11 @@ async def test_chat_attachment_settings_roundtrip(
         max_chars_per_doc=400_000,
         max_chars_total=300_000,
     )
+    with pytest.raises(settings_router.HTTPException) as excinfo:
+        await settings_router.update_chat_attachment_settings(payload)
+    assert excinfo.value.status_code == 400
+    assert await settings_router.get_chat_attachment_settings() == initial
+    payload.max_chars_total = payload.max_chars_per_doc
     response = await settings_router.update_chat_attachment_settings(payload)
 
     assert response["settings"]["max_file_mb"] == 100
@@ -2269,6 +2274,38 @@ async def test_voice_math_speak_persists_without_freezing_defaults(
     loaded = settings_router.load_ui_settings()
     assert loaded["voice_math_speak"] is False
     assert loaded["voice_autoplay"] is False
+
+
+@pytest.mark.asyncio
+async def test_mastery_question_bank_sync_defaults_and_persists_independently(
+    monkeypatch, tmp_path
+):
+    settings_file = tmp_path / "interface.json"
+    settings_file.write_text('{"language": "zh"}', encoding="utf-8")
+    monkeypatch.setattr(settings_router, "_settings_file", lambda: settings_file)
+    monkeypatch.setattr(interface_settings, "_interface_settings_file", lambda: settings_file)
+    assert (await settings_router.get_mastery_settings()).mastery_question_bank_sync is True
+    disabled = await settings_router.update_mastery_settings(
+        settings_router.MasteryQuestionBankSettings(mastery_question_bank_sync=False)
+    )
+    assert disabled.mastery_question_bank_sync is False
+    await settings_router.update_ui_settings(settings_router.UISettingsUpdate(theme="dark"))
+    await settings_router.update_mastery_settings(settings_router.MasteryQuestionBankSettings())
+    assert not interface_settings.get_mastery_question_bank_sync()
+    assert json.loads(settings_file.read_text(encoding="utf-8")) == {
+        "language": "zh",
+        "mastery_question_bank_sync": False,
+        "theme": "dark",
+    }
+    assert "mastery_question_bank_sync" not in await settings_router.get_ui_settings()
+
+
+@pytest.mark.parametrize("value", [None, 0, "false", {}])
+def test_mastery_question_bank_sync_rejects_non_boolean_values(value):
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        settings_router.MasteryQuestionBankSettings(mastery_question_bank_sync=value)
 
 
 @pytest.mark.asyncio

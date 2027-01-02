@@ -23,6 +23,7 @@ vi.mock("@/lib/practice-api", async importOriginal => ({
   getMasteryPracticeQueue: vi.fn(),
   getPracticeQuestion: vi.fn(),
   checkPracticeAnswer: vi.fn(),
+  getPracticeFeedback: vi.fn(),
   savePracticeReview: vi.fn(),
   previewPracticeImport: vi.fn(),
   commitPracticeImport: vi.fn(),
@@ -119,6 +120,28 @@ it.each([
   } finally {
     open.mockRestore();
   }
+});
+
+it("uses the bank check and review for inferred legacy multi-select opened from Practice", async () => {
+  vi.mocked(api.getPracticeQuestion).mockResolvedValueOnce({
+    ...practiceQuestion,
+    entry: {
+      ...practiceQuestion.entry,
+      question_type: "choice",
+      options: { A: "Pacific", B: "A,C", C: "Atlantic" },
+      correct_answer: "A、C",
+    },
+  });
+  render(<PracticeSession ids={[8]} onClose={vi.fn()} inferLegacyMultiChoice />);
+  fireEvent.click(await screen.findByRole("checkbox", { name: "A Pacific" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "C Atlantic" }));
+  fireEvent.click(screen.getByRole("button", { name: "Check and reveal answer" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Mastered · Next question" }));
+  expect(await screen.findByText("Practice complete")).toBeInTheDocument();
+  expect(api.checkPracticeAnswer).toHaveBeenCalledWith(8, "A,C", undefined, true);
+  expect(api.savePracticeReview).toHaveBeenCalledWith(
+    8, expect.objectContaining({ answer: "A,C", rating: "good" }), undefined, true,
+  );
 });
 
 it("hides reference answers, waits for the server, and only counts saved reviews", async () => {
@@ -428,3 +451,60 @@ it.each([
     ).toBeInTheDocument();
   },
 );
+
+it.each([false, true])("offers optional feedback without recording a rating (offline %s)", async offline => {
+  vi.mocked(api.getPracticeQuestion).mockResolvedValue({
+    ...practiceQuestion,
+    entry: {
+      ...practiceQuestion.entry,
+      question: "Explain the gradient",
+      question_type: "short_answer",
+      source: "mastery_path",
+      assessment_type: "quiz",
+      mastery_path_id: "course",
+      correct_answer: "Protons move outward",
+      options: {},
+    },
+  })
+  vi.mocked(api.checkPracticeAnswer).mockResolvedValue({ correct: null })
+  if (offline) vi.mocked(api.getPracticeFeedback).mockRejectedValue(new Error("private"))
+  else vi.mocked(api.getPracticeFeedback).mockResolvedValue({
+    result: "partial", feedback: "Good start", missing: "Give the direction",
+  })
+  render(<PracticeSession questions={[{id:8,content_workspace_id:"source"}]} onClose={vi.fn()} />)
+  fireEvent.change(await screen.findByRole("textbox"), {target:{value:"Protons move"}})
+  fireEvent.click(screen.getByRole("button",{name:"Check and reveal answer"}))
+  const ask = await screen.findByRole("button",{name:"Ask for feedback"})
+  expect(api.getPracticeFeedback).not.toHaveBeenCalled()
+  fireEvent.click(ask)
+  if (offline) {
+    await screen.findByText(/Feedback unavailable/)
+    expect(screen.queryByText("private")).toBeNull()
+  } else {
+    await screen.findByText("Good start")
+    await screen.findByText("Give the direction")
+    await screen.findByText("Partially correct")
+  }
+  expect(api.getPracticeFeedback).toHaveBeenCalledTimes(1)
+  expect(api.getPracticeFeedback).toHaveBeenCalledWith(8,2,"Protons move","source",expect.any(AbortSignal))
+  expect(api.savePracticeReview).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole("button",{name:/^Hard /}))
+  await waitFor(()=> expect(api.savePracticeReview).toHaveBeenCalledTimes(1))
+  expect(api.savePracticeReview).toHaveBeenCalledWith(8,expect.objectContaining({rating:"hard",answer:"Protons move"}),"source")
+})
+
+it("binds restoration of exported grades to an explicit import preview", async () => {
+  vi.mocked(api.previewPracticeImport).mockResolvedValue({
+    token: "backup", total: 1, valid: 1, errors: [], samples: [],
+  });
+  render(<PracticeImport onClose={vi.fn()} onImported={vi.fn()} initialTarget="bank" />);
+  const target = screen.getByRole("combobox");
+  expect(target).toHaveValue("bank");
+  fireEvent.change(target, { target: { value: "restore" } });
+  fireEvent.change(screen.getByLabelText(/Choose a question file/), {
+    target: { files: [new File(["[]"], "backup.json")] },
+  });
+  await waitFor(() => expect(api.previewPracticeImport).toHaveBeenCalledWith(expect.any(File), "restore"));
+  fireEvent.change(target, { target: { value: "bank" } });
+  expect(screen.queryByText("backup.json")).not.toBeInTheDocument();
+});

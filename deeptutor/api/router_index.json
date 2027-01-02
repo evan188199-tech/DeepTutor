@@ -13,7 +13,7 @@
       "sha256": "ccf9d4db44b19a2899e38bf6452f47fc115910c75053c167c3db36ef767ae29e"
     },
     "auth.py": {
-      "sha256": "8324fd5fc6acbd17d1643f18b7048cee42ab593e2be90f8a88a5e163bbdeb703"
+      "sha256": "b03dc9f7c076d55a69c4c41b6452d02969c8fd2000ee9fbb0150efb0e2d6ff7e"
     },
     "book.py": {
       "sha256": "c36b9f352f37a23c4d6f04c8381479ac98e18eca87cd9f4a3d9e7f9b030019ea"
@@ -34,7 +34,7 @@
       "sha256": "221cd3ca4501066a826401bcd79a6b82c55cc3f413d36958bf9ccc1d4a673be6"
     },
     "dashboard.py": {
-      "sha256": "2a8af42596b98dbfcca6a8d2005ca1f36948c7b86520b317d401d81aaf5de64f"
+      "sha256": "b26f14f4e1b3fe9a72c77e94c575ed3cae9ade5f1dad0b606b74e6e3462f09bb"
     },
     "feedback.py": {
       "sha256": "cfaaefb0c6a96595e26bccdfb4f051b23e394275c25d7e94167ac9a8b50304c6"
@@ -49,7 +49,7 @@
       "sha256": "0b391d5fe945b6404f43c00f136314bd9c3473bc349dbe385e023ff0155cd034"
     },
     "knowledge.py": {
-      "sha256": "a716fd947330983bd9da542c2d738d1f65186baeb50c53072fd5ae0cc509641b"
+      "sha256": "6a279c90ca6d2a3e9da5047d674c3d4a98cc3709a6807cc77b41ef53d175c796"
     },
     "learning_journal.py": {
       "sha256": "a0f128465812e7e16852757167f8e804fa8c782bd0b5618d0dd91c027bea165f"
@@ -58,7 +58,7 @@
       "sha256": "0bfd755f683d67da9599096b6340068c01bc41a1ab60c252f8045a940e0e4b13"
     },
     "mastery_path.py": {
-      "sha256": "90dba3ff0e002cf3637a525ad8b67c6097486cb271ffc254026586a9b75ed99c"
+      "sha256": "f3a93f5e3da8bcb4e9267ab3ff65ae8434c1dd5a5400e44048de595fa6acbf80"
     },
     "mcp_settings.py": {
       "sha256": "4787a534650f000b20f15ba7749506c4579901f3ceff1f9a0a680033406d569e"
@@ -91,7 +91,7 @@
       "sha256": "1b149c069737f01116f35a450be1d5aa79fe0e76bd98fa64b68c8967f3b5dad8"
     },
     "practice.py": {
-      "sha256": "52352438934eb965427ae4d35de4a6d9551695629a0b02402567694ed538ca0e"
+      "sha256": "22a05f6a99a35575a88b10673db83607105e0040f2f9a80dbe0e68d1d218519a"
     },
     "question.py": {
       "sha256": "005ade831d653dff55fb5a73f8867041c4312b86f1a9ee3c8674a55d92146a82"
@@ -115,7 +115,7 @@
       "sha256": "103d54962a92cd7acff20f6a8cffed7696514e2da845574470def8ec3c5f1b82"
     },
     "settings.py": {
-      "sha256": "b169b0d24b414f5c3428f23d58ddf22109852b6bf49f4d9b259be4c36df26abc"
+      "sha256": "9a23ba60ecdab51ad512105d67414c6908390e79a9ead6b391527c287e09309f"
     },
     "skills.py": {
       "sha256": "e77c9a0b48f83db2f0003ca45b4651ddb5a4a24f70f5d7aadefa828ea99559eb"
@@ -151,10 +151,10 @@
       "sha256": "42c7c27d0ae707d23827ac4c11bc93d2545036917656cc121730e49f190ce3b0"
     },
     "voice.py": {
-      "sha256": "b87b85b43c76702b13b74f7546e804275c785f118db43a6a6c5c500183dc6a0d"
+      "sha256": "04ae551fee28a993aba24cbb7ae6f33ea0a24debca55913e9fd7f0163bee1b50"
     },
     "workspace.py": {
-      "sha256": "4259fd78669dd9226f45c2728153a5e538ec44038edda972ba33dd52a6bed911"
+      "sha256": "2f4f88dc2af658e60c6fe642b6197bb206a2734e892c74360fd37bf591f7c791"
     },
     "workspace_files.py": {
       "sha256": "c321d05f0630c4b0da146df6ee73714ad634e51b705beef19d7c0346bb565736"
@@ -1530,6 +1530,14 @@
         ]
       },
       {
+        "path": "/topics/{path_id}/study-point",
+        "name": "update_study_point",
+        "kind": "http",
+        "methods": [
+          "PUT"
+        ]
+      },
+      {
         "path": "/topics/{path_id}/prerequisite-check",
         "name": "update_prerequisite_check",
         "kind": "http",
@@ -1540,6 +1548,14 @@
       {
         "path": "/topics/{path_id}/sources",
         "name": "edit_topic_sources",
+        "kind": "http",
+        "methods": [
+          "PUT"
+        ]
+      },
+      {
+        "path": "/topics/{path_id}/archive",
+        "name": "archive_topic",
         "kind": "http",
         "methods": [
           "PUT"
@@ -4038,6 +4054,14 @@
         ]
       },
       {
+        "path": "/questions/{entry_id}/feedback",
+        "name": "practice_feedback",
+        "kind": "http",
+        "methods": [
+          "POST"
+        ]
+      },
+      {
         "path": "/questions/{entry_id}/review",
         "name": "review",
         "kind": "http",
@@ -4671,6 +4695,22 @@
         "kind": "http",
         "methods": [
           "GET"
+        ]
+      },
+      {
+        "path": "/mastery",
+        "name": "get_mastery_settings",
+        "kind": "http",
+        "methods": [
+          "GET"
+        ]
+      },
+      {
+        "path": "/mastery",
+        "name": "update_mastery_settings",
+        "kind": "http",
+        "methods": [
+          "PUT"
         ]
       },
       {
