@@ -66,7 +66,16 @@ def _judge(monkeypatch, calls, *, result="correct", confidence=0.95):
     from deeptutor.learning import semantic_assessment as semantic
 
     async def request(config, instruction, payload, sources=None, native_images=None, **options):
-        calls.append({"instruction": instruction, "payload": payload, "images": native_images})
+        import json
+
+        calls.append(
+            {
+                "instruction": instruction,
+                "payload": payload,
+                "images": native_images,
+                "answers": json.loads(options["trailing"])["answers"],
+            }
+        )
         return {
             "verdicts": [
                 {
@@ -136,7 +145,8 @@ async def test_photo_reaches_the_judge_labelled_as_the_learner_answer(
     assert images[1]["image_url"]["url"] == (
         "data:image/png;base64," + base64.b64encode(PHOTO).decode()
     )
-    assert calls[0]["payload"][0]["answer_image_count"] == 1
+    assert "answer_image_count" not in calls[0]["payload"][0]
+    assert calls[0]["answers"][0]["answer_image_count"] == 1
     instruction = calls[0]["instruction"]
     assert "learner answer images are part of that learner answer" in instruction
     # One policy: the typed line and legible photo content are graded together.
