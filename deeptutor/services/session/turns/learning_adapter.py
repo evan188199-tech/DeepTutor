@@ -33,6 +33,21 @@ class LearningTurnAdapter:
 
         async def cancel_turn(self, turn_id: str) -> bool: ...
 
+    async def _prewarm_path(
+        self, path_id: str, llm_config: Any, language: str, active: str
+    ) -> None:
+        """Prepare upcoming lessons; the next turn does it itself if this fails."""
+        from deeptutor.learning.lesson_prewarm import prewarm_lessons
+        from deeptutor.learning.storage import LearningStore
+        from deeptutor.services.workspace.activity import workspace_writer
+
+        try:
+            await workspace_writer(prewarm_lessons)(
+                LearningStore(), path_id, llm_config, language=language, active=active
+            )
+        except Exception as exc:
+            logger.info("Lesson prewarm skipped (%s)", type(exc).__name__)
+
     async def _is_awaiting_user_reply(self, turn_id: str) -> bool:
         async with self._lock:
             execution = self._executions.get(turn_id)
@@ -210,6 +225,7 @@ class LearningTurnAdapter:
                 _mastery_path_id=path_id,
                 _session_id=execution.session_id,
                 _turn_id=execution.turn_id,
+                _mastery_session_mode=execution.payload.get("mastery_session_mode"),
                 question_id=question_id,
                 **({"answers": answers} if answers is not None else {"answer": text}),
             )
@@ -435,16 +451,20 @@ class LearningTurnAdapter:
         from deeptutor.learning.storage import LearningStore, PathLeaseConflictError
 
         learning_store = LearningStore()
-        await asyncio.to_thread(
-            learning_store.bind_session,
-            path_id,
-            session_id,
-            owns_path=owns_path,
-        )
-        lease = await asyncio.to_thread(learning_store.get_path_lease, path_id)
-        if lease is not None and lease.turn_id != turn_id and lease.session_id != "__path_api__":
-            await self._release_superseded_lease(path_id, lease)
         try:
+            await asyncio.to_thread(
+                learning_store.bind_session,
+                path_id,
+                session_id,
+                owns_path=owns_path,
+            )
+            lease = await asyncio.to_thread(learning_store.get_path_lease, path_id)
+            if (
+                lease is not None
+                and lease.turn_id != turn_id
+                and lease.session_id != "__path_api__"
+            ):
+                await self._release_superseded_lease(path_id, lease)
             await asyncio.to_thread(
                 learning_store.acquire_path_lease,
                 path_id,

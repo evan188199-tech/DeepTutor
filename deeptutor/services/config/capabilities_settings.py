@@ -28,6 +28,10 @@ from typing import Any
 
 import yaml
 
+from deeptutor.services.config.context_settings import (
+    MAX_EFFECTIVE_CONTEXT_WINDOW,
+    coerce_positive_int,
+)
 from deeptutor.services.config.loader import (
     DEFAULT_CHAT_PARAMS,
     PROJECT_ROOT,
@@ -110,7 +114,7 @@ _MATH_VERIFY_DEFAULTS: dict[str, Any] = {
     "enabled": False,
     "capabilities": ["chat", "deep_solve", "mastery_path", "ask_questions"],
     "show_undecidable": False,
-    "max_formulas_per_message": 50,
+    "max_formulas_per_message": 8,
     "per_formula_timeout_s": 2.0,
 }
 
@@ -151,14 +155,14 @@ def _coerce_math_verify_block(raw: dict[str, Any]) -> dict[str, Any]:
             raw.get("max_formulas_per_message"),
             _MATH_VERIFY_DEFAULTS["max_formulas_per_message"],
             lo=1,
-            hi=200,
+            hi=16,
         )
     if "per_formula_timeout_s" in raw:
         out["per_formula_timeout_s"] = _coerce_float(
             raw.get("per_formula_timeout_s"),
             _MATH_VERIFY_DEFAULTS["per_formula_timeout_s"],
             lo=0.5,
-            hi=10.0,
+            hi=3.0,
         )
     return out
 
@@ -265,6 +269,10 @@ _CHAT_LEGACY_KEYS: tuple[str, ...] = (
 )
 
 
+class InvalidContextWindow(ValueError):
+    """The agent window must be an integral token count."""
+
+
 def _build_chat_block(agents_cfg: dict[str, Any]) -> dict[str, Any]:
     """Read agents.yaml.capabilities.chat into the UI schema with defaults."""
     chat_cfg: dict[str, Any] = _get_at(agents_cfg, ("capabilities", "chat"))
@@ -274,6 +282,11 @@ def _build_chat_block(agents_cfg: dict[str, Any]) -> dict[str, Any]:
     merged: dict[str, Any] = copy.deepcopy(DEFAULT_CHAT_PARAMS)
     _deep_merge(merged, chat_cfg)
     return {
+        "context_window": min(
+            coerce_positive_int(merged.get("context_window"))
+            or DEFAULT_CHAT_PARAMS["context_window"],
+            MAX_EFFECTIVE_CONTEXT_WINDOW,
+        ),
         "temperature": _coerce_float(merged.get("temperature"), DEFAULT_CHAT_PARAMS["temperature"]),
         "max_rounds": _coerce_int(
             merged.get("max_rounds"), DEFAULT_CHAT_PARAMS["max_rounds"], lo=1, hi=50
@@ -411,6 +424,13 @@ def _apply_chat_into_agents_yaml(agents_cfg: dict[str, Any], block: dict[str, An
     new_chat.pop("answer_now", None)
     for legacy_key in _CHAT_LEGACY_KEYS:
         new_chat.pop(legacy_key, None)
+    if "context_window" in block:
+        window = block["context_window"]
+        if type(window) is not int or not 0 < window <= MAX_EFFECTIVE_CONTEXT_WINDOW:
+            raise InvalidContextWindow(
+                f"chat.context_window must be an integer from 1 to {MAX_EFFECTIVE_CONTEXT_WINDOW}"
+            )
+        new_chat["context_window"] = window
     if "temperature" in block:
         new_chat["temperature"] = _coerce_float(
             block.get("temperature"), DEFAULT_CHAT_PARAMS["temperature"]

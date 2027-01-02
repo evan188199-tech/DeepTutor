@@ -27,6 +27,15 @@ deeptutor start
 ```
 
 
+### 学习账户权限
+
+学习账户默认可以使用聊天和阅读，监护人可以调整授权。共享书籍单独授权。
+只允许阅读的账户仍能修改个人显示偏好、查看自己的工作区列表。
+学习入口的授权不包含其他用户的数据或服务器管理权限。
+
+服务端按请求方法和匹配到的路由逐项检查。例如，学习者可以浏览已授权的知识库，
+但不能更改索引配置。新增操作在审阅前默认拒绝。
+
 ## admin 能看到什么
 
 - **完整的设置页面**，在 `/settings` —— 管理可复用的 vendor Connections，以及 LLM、Task Models、embedding、search、TTS、STT、图像与视频服务的 profiles。Task Models 负责会话标题、Home 起始建议、阅读辅助以及 Math Animator/Video Lesson 修复；留空时继承 LLM。
@@ -47,7 +56,7 @@ deeptutor start
 
 ## 工作区布局
 
-所有数据都在 `data/` 下 —— 挂载和备份只需要这一棵树：
+DeepTutor 将账号、授权信息和默认工作区存放在 `data/` 下。
 
 ```text
 data/
@@ -59,7 +68,7 @@ data/
 │   ├── guardians.json           # Guardian ↔ learner 授权关系
 │   ├── grants/<uid>.json        # 每个用户的资源授权（admin 管理）
 │   ├── audit/usage.jsonl        # 审计追踪
-│   └── user-secrets/<owner>/    # 按归属账号存放的凭据（Codex OAuth 令牌）
+│   └── user-secrets/<owner>/    # 按归属账号存放的凭据（Codex OAuth 令牌、反馈用的 GitHub 关联信息）
 ├── cli-apps/                    # 已安装的 CLI 应用（沙箱内只读）
 ├── users/<uid>/
 │   ├── user/
@@ -70,6 +79,10 @@ data/
 │   └── knowledge_bases/...
 └── partners/<id>/               # Partner 工作区
 ```
+
+每个自建工作区的聊天记录和学习进度都保存在该工作区的 `.deeptutor/data/` 下。请在各账号的**设置 → 工作区**中查看哪些文件夹位于 `data/` 之外。`deeptutor workspace show` 只显示命令行当前使用的工作区。
+
+使用 Docker Compose 时，请检查挂载到 `/workspace` 的宿主机目录。`DEEPTUTOR_WORKSPACE_HOST` 默认为 `./data/user/workspace`。如果该目录位于 `./data` 之外，请单独备份。
 
 从 v1.5 之前的布局（与 `data/` 平级的 `multi-user/` 目录）升级的部署会在首次启动时自动迁移：`multi-user/_system` 移到 `data/system`，每个 `multi-user/<uid>` 移到 `data/users/<uid>`。
 
@@ -96,7 +109,7 @@ data/
 - ✅ 在 `auth.json` 里设 `cookie_secure: true`，让 session cookie 必须走 HTTPS
 - ✅ 把 DeepTutor 放在反向代理后面（Caddy、nginx、Traefik），用 TLS termination，指向前端端口（前端会在内部把 `/api/*` 转发给后端 —— 除非后端和前端分开跑，否则不需要配置 API base）
 - ✅ auth 开启且 Web/API 跨 origin 时，把 `cors_origins` 设成精确前端 origin
-- ✅ 定期备份 `data/` —— 账号、授权和所有工作区都在这一棵树下
+- ✅ 定期完整备份 `data/` 和每个外部工作区，包括工作区内的隐藏目录 `.deeptutor/`。复制文件前，先停止 DeepTutor 和所有 Partner 进程
 - ✅ Docker：保留 `docker-compose.yml` 里的 `./data:/app/data` 卷。runner 不再挂载 `data/user/workspace` 和 `data/users`，改为只读挂载 `/workspace` 加可写的 `/workspace/outputs`，`DEEPTUTOR_RUNNER_ALLOWED_WORKDIRS=/workspace/outputs` 拒绝其他 workdir。`data/system`、`data/users` 与 admin 的 `data/user/settings` 都不再可见
 - ✅ Docker：三个 Compose 文件都设了 `DEEPTUTOR_WORKSPACE_ROOT=/workspace`，所有账号（含 admin）共用这一个内容工作区，而非各自的 `data/users/<uid>/user/workspace`
 

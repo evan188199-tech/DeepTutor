@@ -25,7 +25,11 @@ import { ReadingActionsProvider } from "@/components/reading/ReadingActionsProvi
 import { focusReadingComposer, READER_ASK_EVENT } from "@/components/reading/reading-actions-context";
 import { useChatStateAdapter } from "@/features/chat/ChatStateAdapter";
 import type { ReaderHeading } from "@/lib/reading-outline";
-import { setReadingViewport } from "@/lib/reading-turn-state";
+import {
+  normalizeReadingRegion,
+  setReadingViewport,
+  type ReadingRegion,
+} from "@/lib/reading-turn-state";
 import { workspaceActionNeedsConfiguration } from "@/lib/workspace-mode";
 import {
   PAGE_QUIZ_CAPABILITY,
@@ -121,6 +125,8 @@ const AddMaterialsDialog = dynamic(
 
 interface ReaderAskDetail {
   quote?: string;
+  /** A marked page area, asked about instead of a passage (#2741). */
+  region?: ReadingRegion;
   locator?: number;
   unit?: string;
   /** Send this about the passage now, instead of waiting for a question. */
@@ -179,6 +185,13 @@ export function ReadingWorkspacePage() {
   const [selection, setSelection] = useState<{
     quote: string;
     locator: number;
+  } | null>(null);
+  // A marked page area waiting in the composer. A passage and an area are
+  // alternatives: picking one drops the other.
+  // Tagged with its material: switching documents drops it by derivation.
+  const [regionState, setRegionState] = useState<{
+    materialId: string;
+    region: ReadingRegion;
   } | null>(null);
   const prefillInputRef = useRef<((text: string) => void) | null>(null);
   const [isDesktopWide, setIsDesktopWide] = useState(false);
@@ -269,7 +282,29 @@ export function ReadingWorkspacePage() {
     [exitFocus, setPreferredCompanionOpen],
   );
 
-  const [documentJump, setDocumentJump] = useState<JumpRequest | null>(null);
+  const readerSessionId = sessionIdParam ?? state.sessionId ?? null;
+  const readerMaterialId = material?.material_id;
+  const activeDocumentId = activeTab?.material.material_id;
+  const documentJumpNonce = useRef(0);
+  const [documentJump, setDocumentJump] = useState<(JumpRequest & {
+    materialId: string;
+    activeDocumentId: string | undefined;
+    sessionId: string | null;
+  }) | null>(null);
+  const jumpToDocument = useCallback((locator: number, quote?: string) => {
+    if (!readerMaterialId) return;
+    setDocumentJump({
+      locator, quote, nonce: ++documentJumpNonce.current,
+      materialId: readerMaterialId, activeDocumentId, sessionId: readerSessionId,
+    });
+  }, [readerMaterialId, activeDocumentId, readerSessionId]);
+  if (documentJump && (
+    documentJump.materialId !== readerMaterialId ||
+    documentJump.activeDocumentId !== activeDocumentId ||
+    documentJump.sessionId !== readerSessionId
+  )) {
+    setDocumentJump(null);
+  }
   const [pageHeadings, setPageHeadings] = useState<ReaderHeading[]>([]);
   const [activeHeadingId, setActiveHeadingId] = useState<string | null>(null);
   const [headingJump, setHeadingJump] = useState<{
@@ -318,10 +353,49 @@ export function ReadingWorkspacePage() {
   useEffect(() => {
     const onAsk = (event: Event) => {
       const detail = (event as CustomEvent<ReaderAskDetail>).detail;
+      const prompt = String(detail?.prompt ?? "").trim();
+      const askedRegion = normalizeReadingRegion(detail?.region);
+      if (askedRegion) {
+        toggleCompanion(true);
+        setSelection(null);
+        if (
+          prompt &&
+          !state.isStreaming &&
+          !workspaceActionNeedsConfiguration(state.activeCapability)
+        ) {
+          setReadingViewport({
+            locator: askedRegion.locator,
+            selection: "",
+            region: askedRegion,
+          });
+          sendMessage(prompt, undefined, undefined, undefined, linkedSessionIds);
+          setRegionState(null);
+          window.setTimeout(() => setReadingViewport({ region: null }), 0);
+          return;
+        }
+        const askedMaterialId = activeTab?.material.material_id;
+        setRegionState(
+          askedMaterialId
+            ? { materialId: askedMaterialId, region: askedRegion }
+            : null,
+        );
+        setReadingViewport({
+          locator: askedRegion.locator,
+          selection: "",
+          region: askedRegion,
+        });
+        if (prompt) {
+          window.requestAnimationFrame(() => prefillInputRef.current?.(prompt));
+          return;
+        }
+        window.requestAnimationFrame(focusReadingComposer);
+        return;
+      }
       const quote = String(detail?.quote ?? "").trim();
       if (!quote) return;
       const locator = Number(detail.locator || activeLocator);
-      const prompt = String(detail?.prompt ?? "").trim();
+      setRegionState(null);
+      setReadingViewport({ region: null });
       toggleCompanion(true);
       // Explain / translate / guide: a message in this conversation, sent
       // now, with the passage attached the same way a typed question gets it.
@@ -354,6 +428,7 @@ export function ReadingWorkspacePage() {
     return () => window.removeEventListener(READER_ASK_EVENT, onAsk);
   }, [
     activeLocator,
+    activeTab?.material.material_id,
     linkedSessionIds,
     sendMessage,
     state.activeCapability,
@@ -398,7 +473,9 @@ export function ReadingWorkspacePage() {
     return (
       <div className="flex h-full flex-col items-center justify-center bg-[var(--background)] px-6 text-center dark:bg-[var(--background)]">
         <CircleAlert size={25} className="text-[var(--primary)]" />
-        <p className="mt-3 text-[13px] font-medium">{error}</p>
+        <p className="mt-3 text-[13px] font-medium">
+          {t("This collection could not be opened.")}
+        </p>
         <Link
           href={scopedUrl(READING_HOME)}
           className="mt-5 rounded-xl bg-[var(--primary)] px-4 py-2 text-[11px] font-semibold text-[var(--primary-foreground)]"
@@ -530,13 +607,7 @@ export function ReadingWorkspacePage() {
           activeLocator={activeLocator}
           bookmarks={bookmarks}
           onRemoveBookmark={(bookmarkId) => void removeBookmark(bookmarkId)}
-          onOpenAnnotation={(locator, quote) =>
-            setDocumentJump((current) => ({
-              locator,
-              quote,
-              nonce: (current?.nonce ?? 0) + 1,
-            }))
-          }
+          onOpenAnnotation={jumpToDocument}
           annotationCount={annotations.length}
           unitCount={material?.unit_count ?? 0}
           open={navigatorOpen}
@@ -544,14 +615,11 @@ export function ReadingWorkspacePage() {
           onNavigate={(locator, quote) => {
             setActiveLocator(locator);
             reportViewport({ locator });
-            setDocumentJump((current) => ({
-              locator,
-              quote,
-              nonce: (current?.nonce ?? 0) + 1,
-            }));
+            jumpToDocument(locator, quote);
             if (quote) {
               setSelection({ quote, locator });
-              setReadingViewport({ locator, selection: quote });
+              setRegionState(null);
+              setReadingViewport({ locator, selection: quote, region: null });
             }
           }}
         />
@@ -599,7 +667,7 @@ export function ReadingWorkspacePage() {
           ) : (
             <div className="h-full [&>div]:border-r-0">
               <ReaderPane
-                sessionId={state.sessionId ?? sessionIdParam}
+                sessionId={readerSessionId}
                 externalJump={documentJump}
                 onHeadingsChange={setPageHeadings}
                 onActiveHeadingChange={setActiveHeadingId}
@@ -642,7 +710,20 @@ export function ReadingWorkspacePage() {
             linkedSessionIds={linkedSessionIds}
             activeLocator={activeLocator}
             selection={selection}
-            onClearSelection={() => setSelection(null)}
+            region={
+              regionState &&
+              regionState.materialId === activeTab?.material.material_id
+                ? regionState.region
+                : null
+            }
+            onClearSelection={() => {
+              setSelection(null);
+              setRegionState(null);
+            }}
+            onClearRegion={() => {
+              setRegionState(null);
+              setReadingViewport({ region: null });
+            }}
             onOpenLinker={openLinker}
             prefillInputRef={prefillInputRef}
             head={

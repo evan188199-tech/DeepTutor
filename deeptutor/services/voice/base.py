@@ -8,6 +8,7 @@ from collections.abc import AsyncGenerator
 from dataclasses import dataclass
 import logging
 import re
+from typing import TYPE_CHECKING
 
 import httpx
 
@@ -18,6 +19,9 @@ from deeptutor.services.voice.config import (
     TTSConfig,
 )
 from deeptutor.services.voice.speech_text import verbalize_latex_for_speech
+
+if TYPE_CHECKING:
+    from deeptutor.services.llm.service_usage import ServiceMeasurement
 
 logger = logging.getLogger(__name__)
 
@@ -66,6 +70,10 @@ class BaseTTSAdapter(ABC):
         """Stream mono PCM16LE samples at PLAYBACK_SAMPLE_RATE when supported."""
         return None
 
+    def stream_mp3(self, text: str, config: TTSConfig) -> AsyncGenerator[bytes, None] | None:
+        """Stream MP3 bytes for native media playback when supported."""
+        return None
+
     @abstractmethod
     async def synthesize(self, text: str, config: TTSConfig) -> tuple[bytes, str]:
         """Synthesize ``text`` to audio.
@@ -76,21 +84,49 @@ class BaseTTSAdapter(ABC):
         """
 
 
+def speech_meter(service: str, config: TTSConfig | STTConfig) -> ServiceMeasurement:
+    """Start counting one speech request in the account's usage ledger."""
+    from deeptutor.services.config.provider_runtime import STT_PROVIDERS, TTS_PROVIDERS
+    from deeptutor.services.llm.service_usage import ServiceMeasurement
+
+    table = STT_PROVIDERS if service == "stt" else TTS_PROVIDERS
+    return ServiceMeasurement(
+        service,
+        provider=config.provider_name,
+        model=config.model,
+        spec=table.get(config.provider_name),
+        base_url=config.base_url,
+    )
+
+
 async def synthesize_with_timeout(
     adapter: BaseTTSAdapter, text: str, config: TTSConfig
 ) -> tuple[bytes, str]:
-    """One deadline covers synthesis, streams and audio downloads in every entry point."""
+    """One deadline covers synthesis, streams and audio downloads in every entry point.
+
+    Each request is counted in the account's usage ledger, however it ends.
+    """
+    from deeptutor.services.llm.service_usage import CHARACTERS
+
+    meter = speech_meter("tts", config)
     try:
         async with asyncio.timeout(config.request_timeout):
-            return await adapter.synthesize(text, config)
+            audio = await adapter.synthesize(text, config)
     except (TimeoutError, httpx.TimeoutException) as exc:
+        meter.finish(status="failed")
         raise VoiceProviderTimeout() from exc
     except VoiceProviderError as exc:
+        meter.finish(status="failed")
         # Existing adapters wrap transport errors. Preserve a timeout's identity
         # so the API can explain how to change the limit without echoing upstream data.
         if isinstance(exc.__cause__, (TimeoutError, httpx.TimeoutException)):
             raise VoiceProviderTimeout() from exc
         raise
+    except BaseException:
+        meter.finish(status="failed")
+        raise
+    meter.finish(units={CHARACTERS: len(text)})
+    return audio
 
 
 @dataclass(frozen=True, slots=True)
@@ -179,11 +215,15 @@ def join_audio_path(base_url: str, suffix: str) -> str:
     base = (base_url or "").strip()
     if not base:
         raise VoiceProviderError("No endpoint URL configured for this provider.")
-    head, sep, query = base.partition("?")
+    split_at = min(
+        (index for index in (base.find("?"), base.find("#")) if index >= 0),
+        default=len(base),
+    )
+    head, tail = base[:split_at], base[split_at:]
     if "/audio/" in head or head.rstrip("/").endswith("/" + suffix.strip("/")):
         return base
     joined = f"{head.rstrip('/')}/{suffix.lstrip('/')}"
-    return f"{joined}?{query}" if sep else joined
+    return f"{joined}{tail}"
 
 
 # Content blocks that should never be spoken aloud, stripped before synthesis.
@@ -224,7 +264,7 @@ def _unwrap_emphasis_for_speech(text: str) -> str:
 
 
 def strip_markdown_for_speech(
-    text: str, *, max_chars: int = 0, math_speak: bool = True, language: str | None = None
+    text: str, *, math_speak: bool = True, language: str | None = None
 ) -> str:
     """Reduce Markdown to plain prose suitable for TTS.
 
@@ -259,13 +299,7 @@ def strip_markdown_for_speech(
     if math_speak:
         out = _unwrap_emphasis_for_speech(out)
     out = _WHITESPACE.sub(" ", out)
-    out = _BLANK_LINES.sub("\n\n", out).strip()
-    if max_chars and len(out) > max_chars:
-        # Cut on a sentence/space boundary near the cap so speech ends cleanly.
-        window = out[:max_chars]
-        cut = max(window.rfind("."), window.rfind("\n"), window.rfind(" "))
-        out = window[: cut + 1].strip() if cut > max_chars // 2 else window.strip()
-    return out
+    return _BLANK_LINES.sub("\n\n", out).strip()
 
 
 __all__ = [
@@ -277,6 +311,7 @@ __all__ = [
     "BaseTTSAdapter",
     "BaseSTTAdapter",
     "build_auth_headers",
+    "speech_meter",
     "join_audio_path",
     "normalize_stt_content_type",
     "strip_markdown_for_speech",

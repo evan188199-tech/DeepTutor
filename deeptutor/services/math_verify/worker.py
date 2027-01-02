@@ -44,6 +44,16 @@ def _handle_request(req: dict[str, Any]) -> dict[str, Any]:
 
 
 def main() -> int:
+    # In addition to the parent's per-call timeout, bound the address
+    # space of isolated Linux workers. The host process remains unchanged.
+    if sys.platform == "linux":
+        import resource
+
+        soft, hard = resource.getrlimit(resource.RLIMIT_AS)
+        ceiling = 768 * 1024 * 1024
+        if soft == resource.RLIM_INFINITY or soft > ceiling:
+            resource.setrlimit(resource.RLIMIT_AS, (ceiling, hard))
+
     # Redirect stray library prints / ANTLR diagnostics to stderr so stdout
     # carries strictly newline-delimited JSON protocol frames.
     proto_out = sys.stdout

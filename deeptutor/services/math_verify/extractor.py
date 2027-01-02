@@ -727,7 +727,7 @@ def extract_verifiable_formulas(
         )
         if skipped_def or not claims:
             continue
-        if len(results) >= cap:
+        if len(inner) > 1024 or len(claims) > 8 or len(results) >= cap:
             overflow += len(claims)
             continue
         results.append(

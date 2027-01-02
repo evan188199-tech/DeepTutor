@@ -27,6 +27,10 @@
   <a href="https://ucn26x8r4a7l.feishu.cn/wiki/DmEJwWEowimznCkcdeycLGhunCg?from=from_copylink"><img alt="WeChat" title="WeChat" src="assets/figs/badges/social-wechat.png" height="32"></a>
 </p>
 
+<p align="center">
+  <a href="https://deeptutor.studio"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/figs/badges/studio-banner-dark.svg"><img alt="We are also actively testing our first product. Try it out at deeptutor.studio" src="assets/figs/badges/studio-banner-light.svg" height="42"></picture></a>
+</p>
+
 ---
 
 <p align="center">
@@ -58,6 +62,7 @@ DeepTutor is an **agent-native learning workspace** where tutoring, research, an
 
 <p align="center">
 <a href="https://modelgo.ai/?utm_source=deeptutor&amp;utm_medium=sponsorship&amp;utm_content=readme&amp;campaign_id=deeptutor&amp;ad_group_id=readme"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/figs/partners/card-modelgo-dark.png"><img src="assets/figs/partners/card-modelgo-light.png" alt="Sponsor: ModelGo, unified AI API access to Claude, GPT, Gemini, and DeepSeek" width="100%"></picture></a><br>
+<a href="https://modelflare.dev/sign-up?utm_source=github&amp;utm_campaign=deeptutor"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/figs/partners/card-modelflare-dark.png"><img src="assets/figs/partners/card-modelflare-light.png" alt="Sponsor: Modelflare, 200+ low-cost text, image, and video models" width="100%"></picture></a><br>
 <a href="https://modelscope.cn/"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/figs/partners/card-modelscope-dark.png"><img src="assets/figs/partners/card-modelscope-light.png" alt="Partner: ModelScope" width="50%"></picture></a><a href="https://www.siliconflow.cn/"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/figs/partners/card-siliconflow-dark.png"><img src="assets/figs/partners/card-siliconflow-light.png" alt="Partner: SiliconFlow" width="50%"></picture></a>
 </p>
 
@@ -69,11 +74,13 @@ DeepTutor is an **agent-native learning workspace** where tutoring, research, an
 
 ### 📦 Releases
 
-- **2026-12-12** [v1.7.7](https://github.com/HKUDS/DeepTutor/releases/tag/v1.7.7) — Queue follow-ups, preview cited PDFs, and import Markdown or PDF text into notebooks.
-- **2026-12-10** [v1.7.6](https://github.com/HKUDS/DeepTutor/releases/tag/v1.7.6) — View knowledge-base figures in chat, edit Mastery Path sources, contribute EduHub skills by pull request, and use new speech, media, search, and parsing providers.
+- **2026-12-29** [v1.8.0](https://github.com/HKUDS/DeepTutor/releases/tag/v1.8.0) — Focused layout with top tabs, rebuilt Quick setup & Model configuration, more image/video/voice/search providers, context limits & compaction, interactive HTML pages & EduHub in chat, MCP & Zotero KBs, Question Bank & Mastery upgrades, Spanish & Russian UI, and Windows tray support.
 
 <details>
 <summary><b>Past releases (more than 1 week ago)</b></summary>
+
+- **2026-12-12** [v1.7.7](https://github.com/HKUDS/DeepTutor/releases/tag/v1.7.7) — Queue follow-ups, preview cited PDFs, and import Markdown or PDF text into notebooks.
+- **2026-12-10** [v1.7.6](https://github.com/HKUDS/DeepTutor/releases/tag/v1.7.6) — View knowledge-base figures in chat, edit Mastery Path sources, contribute EduHub skills by pull request, and use new speech, media, search, and parsing providers.
 
 - **2026-12-03** [v1.7.5](https://github.com/HKUDS/DeepTutor/releases/tag/v1.7.5) — Linux x64 desktop builds, ModelGo & LiteLLM providers, quick model setup, provider failover, floating Settings card, Traditional Chinese UI, workspace file manager, and reliability upgrades.
 - **2026-11-20** [v1.7.4](https://github.com/HKUDS/DeepTutor/releases/tag/v1.7.4) — Desktop security update for macOS and Windows. Install the new app to trust the replacement runtime signing key.
@@ -171,6 +178,7 @@ DeepTutor is an **agent-native learning workspace** where tutoring, research, an
 
 ### 📰 News
 
+- **2026-12-29** 🎂 **One year of DeepTutor**, and we're just getting started.
 - **2026-05-22** 🌐 Official docs site live at [**deeptutor.info**](https://deeptutor.info/) — guides, references, and capability tours in one place.
 - **2026-04-10** 📄 Our paper is live on arXiv — read the [preprint](https://arxiv.org/abs/2604.26962) for the design and ideas behind DeepTutor.
 - **2025-12-29** 🎓 DeepTutor is officially released!
@@ -210,7 +218,7 @@ docker run --rm --name deeptutor \
 
 Open [http://127.0.0.1:3782](http://127.0.0.1:3782). For Codex sign-in inside a local container, use the [temporary OAuth bridge](docs-for-dev/CONTAINERIZATION.md#temporary-local-codex-oauth-bridge).
 
-[Docker guide](https://deeptutor.info/docs/get-started/docker/)
+[Docker guide](https://deeptutor.info/docs/self-hosting/docker/)
 
 </details>
 
@@ -282,7 +290,7 @@ Everything is covered in the [documentation](https://deeptutor.info/docs/).
 | [**Get started**](https://deeptutor.info/docs/get-started/) | Install, choose models and providers |
 | [**Learning workspace**](https://deeptutor.info/docs/learning-workspace/) | Chat, Mastery Path, Books, Reading, Knowledge, Memory |
 | [**Partners**](https://deeptutor.info/docs/channels/) | Persistent companions in your IM apps |
-| [**Customize**](https://deeptutor.info/docs/customize/) | Personas, Skills, MCP, CLI Apps, My Agents, RAG |
+| [**Customize**](https://deeptutor.info/docs/customize/) | Personas, HTML pages, Skills, MCP, CLI Apps, Subagents, RAG |
 | [**Multimodal studio**](https://deeptutor.info/docs/multimodal-studio/) | Visualizations, math animations, video lessons |
 | [**Self-hosting**](https://deeptutor.info/docs/self-hosting/) | Configuration, multi-user, troubleshooting |
 | [**Developers**](https://deeptutor.info/docs/developers/architecture/) | Architecture, CLI, Python SDK, HTTP API, contributing |
@@ -294,9 +302,9 @@ DeepTutor skills use the open **Agent-Skills** format — a folder with a `SKILL
 <details>
 <summary><b>EduHub — DeepTutor's skill ecosystem</b></summary>
 
-[**EduHub**](https://deeptutor.info/eduhub/) is the community hub DeepTutor launched for sharing teaching-oriented agent skills — Socratic tutors, flashcard builders, essay feedback, exam blueprints, concept explainers, and more. It is built into DeepTutor, so there's nothing to configure: a bare slug or an `eduhub:` prefix resolves to it.
+[**EduHub**](https://deeptutor.info/eduhub/) is the community hub DeepTutor launched for sharing teaching-oriented agent skills and interactive HTML lessons — Socratic tutors, flashcard builders, essay feedback, exam blueprints, concept explainers, and simulations. It is built into DeepTutor, so there's nothing to configure: chat can search and present EduHub resources directly as inline cards, and a bare slug or `eduhub:` prefix resolves to it.
 
-**Find and install** — in the browser, open **Personalization → Skills → Import from EduHub** to browse the catalog and download a skill straight into your library. From the terminal:
+**Find and install** — in the browser, open **Account Menu → Apps and extensions → Skills → Import from EduHub** to browse the catalog and download a skill straight into your library. From the terminal:
 
 ```bash
 deeptutor skill search "socratic tutor"               # search EduHub (the default hub)
@@ -358,28 +366,19 @@ Check the [roadmap](https://github.com/HKUDS/DeepTutor/issues/498), then hand on
 **Contribute code** — fix a bug, build a feature, or add an integration ([read the skill](.github/skills/code-contributor/SKILL.md))
 
 ```text
-I want to contribute code to the DeepTutor open-source project. First read this
-contribution guide in full:
+I want to contribute code to the DeepTutor open-source project. First read this contribution guide in full:
 https://raw.githubusercontent.com/HKUDS/DeepTutor/dev/.github/skills/code-contributor/SKILL.md
 
-Then, following the guide, discuss the change with me: what problem it solves, whether a
-related issue or PR exists, how big it should be, and how we will verify it. Start
-coding only after we agree, and check the PR against every rule in the guide before
-submitting it. Ask me before pushing a branch or opening a pull request.
+Then, following the guide, discuss the change with me: what problem it solves, whether a related issue or PR exists, how big it should be, and how we will verify it. Start coding only after we agree, and check the PR against every rule in the guide before submitting it. Ask me before pushing a branch or opening a pull request.
 ```
 
-**Contribute docs, Cookbook, or EduHub skills** — improve a page, write a guide, or publish your study method ([read the skill](.github/skills/content-contributor/SKILL.md))
+**Contribute docs, Cookbook, EduHub & Projects** — improve the docs, write a Cookbook guide, share an EduHub skill, or recommend a [project](projects/README.md) ([read the skill](.github/skills/content-contributor/SKILL.md))
 
 ```text
-I want to contribute docs, a Cookbook guide or an EduHub skill to DeepTutor. First read
-this contribution guide in full:
+I want to contribute content to DeepTutor. Please read this guide first:
 https://raw.githubusercontent.com/HKUDS/DeepTutor/dev/.github/skills/content-contributor/SKILL.md
 
-Then, following the guide, discuss the contribution with me: which area it belongs to,
-who it is for, and whether similar content exists, and show me an outline to confirm.
-After I confirm, write the files in the language I use (one language is enough), run the
-checks, and check the PR against every rule in the guide before submitting it. Ask me
-before pushing a branch or opening a pull request.
+Use my idea or materials to decide where the contribution fits. If I haven’t described it yet, ask what I’d like to share. Check for duplicates and show me a draft. Once I confirm, write the files, run the checks and prepare a PR. Ask me before pushing a branch or opening a pull request.
 ```
 
 ### 📮 Contact

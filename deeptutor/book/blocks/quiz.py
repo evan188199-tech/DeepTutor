@@ -31,6 +31,11 @@ class QuizGenerator(BlockGenerator):
         extra_context = "; ".join(filter(None, [chapter_summary, *objectives]))
         if extra_context:
             topic = f"{topic}\n\n[Chapter context: {extra_context}]"
+        # A page can hold several quizzes, one per concept. Without the focus
+        # each of them would quiz the whole chapter again.
+        focus = str(params.get("focus") or "").strip()
+        if focus:
+            topic = f"{topic}\n\n[Quiz focus: {focus}]"
         question_types = [question_type] if question_type else []
 
         # Straight to QuestionPipeline. AgentCoordinator is a documented legacy
@@ -45,15 +50,14 @@ class QuizGenerator(BlockGenerator):
 
             from ..event_hub import get_book_bus
 
-            # Mirrors the facade's `_active_kb_name`: no KB when RAG is off.
-            effective_kb = ctx.primary_kb if (ctx.rag_enabled and ctx.primary_kb) else None
-            pipeline = QuestionPipeline(language=ctx.language, kb_name=effective_kb)
+            knowledge_bases = list(ctx.knowledge_bases) if ctx.rag_enabled else []
+            pipeline = QuestionPipeline(language=ctx.language)
             result = await pipeline.run(
                 context=UnifiedContext(
                     session_id=f"book-{ctx.book_id}",
                     user_message=topic,
                     active_capability="deep_question",
-                    knowledge_bases=[effective_kb] if effective_kb else [],
+                    knowledge_bases=knowledge_bases,
                     language=ctx.language,
                 ),
                 user_message=topic,
@@ -78,6 +82,7 @@ class QuizGenerator(BlockGenerator):
                 "completed": summary.get("completed", 0),
                 "failed": summary.get("failed", 0),
                 "kb": ctx.primary_kb,
+                "knowledge_bases": knowledge_bases,
             },
         )
 
@@ -98,7 +103,9 @@ class QuizGenerator(BlockGenerator):
                     continue
             else:
                 meta = item.get("metadata") if isinstance(item.get("metadata"), dict) else {}
-                if meta.get("error"):
+                # ``issues`` survives the repair attempt: still-invalid items
+                # must not become gradable book questions either.
+                if meta.get("error") or meta.get("issues"):
                     continue
             qa = item.get("qa_pair") or {}
             if not isinstance(qa, dict):

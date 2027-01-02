@@ -66,6 +66,18 @@
     </td>
     <td valign="middle">ModelGo to platforma API AI zapewniająca ujednolicony dostęp do głównych modeli, w tym Claude, GPT, Gemini i DeepSeek (40% zniżki na v4.1 Flash). <a href="https://modelgo.ai/?utm_source=deeptutor&amp;utm_medium=sponsorship&amp;utm_content=readme&amp;campaign_id=deeptutor&amp;ad_group_id=readme">Zarejestruj się</a> i otrzymaj bonus do $25 przy doładowaniu.</td>
   </tr>
+  <tr>
+    <td width="240" align="center" valign="middle">
+      <a href="https://modelflare.dev/sign-up?utm_source=github&amp;utm_campaign=deeptutor">
+        <picture>
+          <source media="(prefers-color-scheme: dark)" srcset="../../assets/figs/partners/modelflare-dark.svg">
+          <source media="(prefers-color-scheme: light)" srcset="../../assets/figs/partners/modelflare.svg">
+          <img src="../../assets/figs/partners/modelflare.svg" alt="Modelflare" height="38">
+        </picture>
+      </a>
+    </td>
+    <td valign="middle">Modelflare oferuje ponad 200 tanich modeli tekstu, obrazu i wideo, gwarancję do 85% trafień w pamięć podręczną dla GPT oraz zwrot bez podania przyczyny w ciągu 24 godzin. <a href="https://modelflare.dev/sign-up?utm_source=github&amp;utm_campaign=deeptutor">Zarejestruj się</a> i odbierz $0.25; jednorazowe doładowanie $20 daje stawki GPT 0.015×, a $50 stawki Claude 0.1×.</td>
+  </tr>
 </table>
 
 #### Partnerzy
@@ -95,6 +107,7 @@
 <details>
 <summary><b>📰 Aktualności</b></summary>
 
+- **2026-12-29** 🚀 **DeepTutor v1.8.0 jest już dostępny!** Nowy układ skupienia z paskiem kart, przebudowana szybka konfiguracja i ustawienia modeli, limity kontekstu i kompresja sesji, interaktywne strony HTML oraz EduHub w czacie, bazy wiedzy MCP i Zotero, ulepszenia Banku pytań i Ścieżki mistrzostwa, interfejs po hiszpańsku i rosyjsku oraz zasobnik systemowy w Windows.
 - **2026-05-22** 🌐 Oficjalna strona dokumentacji jest dostępna na [**deeptutor.info**](https://deeptutor.info/) — przewodniki, materiały referencyjne i prezentacje możliwości w jednym miejscu.
 - **2026-04-10** 📄 Nasz artykuł jest już dostępny na arXiv — przeczytaj [preprint](https://arxiv.org/abs/2604.26962), aby poznać projekt i pomysły stojące za DeepTutor.
 - **2025-12-29** 🎓 DeepTutor został oficjalnie wydany!
@@ -116,7 +129,7 @@ DeepTutor to natywne dla agentów środowisko nauki, które łączy korepetycje,
 
 ## 🚀 Pierwsze kroki
 
-Wybierz ścieżkę instalacji odpowiadającą temu, jak chcesz korzystać z DeepTutor. Instalacje w terminalu współdzielą jeden katalog środowiska uruchomieniowego: prywatne ustawienia znajdują się w `data/user/settings/` pod katalogiem uruchomienia albo pod `DEEPTUTOR_HOME` / `deeptutor start --home`, jeśli ustawiono je jawnie. Po uruchomieniu aplikacji skonfiguruj dostawcę i model w **Settings → Providers** oraz **Language models**.
+Wybierz ścieżkę instalacji odpowiadającą temu, jak chcesz korzystać z DeepTutor. Instalacje w terminalu współdzielą jeden katalog środowiska uruchomieniowego: prywatne ustawienia znajdują się w `data/user/settings/` pod katalogiem uruchomienia albo pod `DEEPTUTOR_HOME` / `deeptutor start --home`, jeśli ustawiono je jawnie. Po uruchomieniu aplikacji skonfiguruj dostawcę i model w **Settings → Quick setup** oraz **Model configuration** (lub **Language models**).
 
 ### Pozwól agentowi skonfigurować środowisko za ciebie
 
@@ -741,9 +754,9 @@ Umiejętności DeepTutor używają otwartego formatu **Agent-Skills** — folder
 <details>
 <summary><b>EduHub — Ekosystem umiejętności DeepTutor</b></summary>
 
-[**EduHub**](https://deeptutor.info/eduhub/) to hub społecznościowy uruchomiony przez DeepTutor do dzielenia się umiejętnościami agentów zorientowanymi na nauczanie — tutorzy sokratejscy, kreatory fiszek, informacje zwrotne do esejów, plany egzaminów, objaśnienia pojęć i wiele innych. Jest wbudowany w DeepTutor, więc nie wymaga konfiguracji: sam slug lub prefiks `eduhub:` wskazuje właśnie na niego.
+[**EduHub**](https://deeptutor.info/eduhub/) to hub społecznościowy uruchomiony przez DeepTutor do dzielenia się umiejętnościami agentów zorientowanymi na nauczanie oraz interaktywnymi lekcjami HTML — tutorzy sokratejscy, kreatory fiszek, informacje zwrotne do esejów, plany egzaminów, objaśnienia pojęć i symulacje. Jest wbudowany w DeepTutor, więc nie wymaga konfiguracji: czat może bezpośrednio wyszukiwać i wyświetlać zasoby EduHub jako karty, a sam slug lub prefiks `eduhub:` wskazuje właśnie na niego.
 
-**Znajdź i zainstaluj** — w przeglądarce otwórz **Personalizacja → Skills → Import from EduHub**, aby przeglądać katalog i pobrać umiejętność bezpośrednio do swojej biblioteki. Z terminala:
+**Znajdź i zainstaluj** — w przeglądarce otwórz **Menu konta → Aplikacje i rozszerzenia → Skills → Import from EduHub**, aby przeglądać katalog i pobrać umiejętność bezpośrednio do swojej biblioteki. Z terminala:
 
 ```bash
 deeptutor skill search "socratic tutor"               # search EduHub (the default hub)
@@ -806,20 +819,26 @@ Mamy nadzieję, że DeepTutor będzie mógł rozwijać się niezależnie, swobod
 
 <table>
   <tr>
-    <td align="center"><a href="https://github.com/pancacake"><img src="https://avatars.githubusercontent.com/u/150592536?v=4&s=80" width="80" height="80" alt="Bingxi Zhao"><br><strong>Bingxi Zhao</strong></a></td>
-    <td align="center"><a href="https://github.com/TyrionH-is-coding"><img src="https://avatars.githubusercontent.com/u/275607548?v=4&s=80" width="80" height="80" alt="Xingyu Hou"><br><strong>Xingyu Hou</strong></a></td>
-    <td align="center"><a href="https://github.com/zzhtx258"><img src="https://avatars.githubusercontent.com/u/175302980?v=4&s=80" width="80" height="80" alt="Jiahao Zhang"><br><strong>Jiahao Zhang</strong></a></td>
-    <td align="center"><a href="https://github.com/ZQR1101"><img src="https://avatars.githubusercontent.com/u/278034003?v=4&s=80" width="80" height="80" alt="ZQR1101"><br><strong>ZQR1101</strong></a></td>
-    <td align="center"><a href="https://github.com/zszz3"><img src="https://avatars.githubusercontent.com/u/91608029?v=4&s=80" width="80" height="80" alt="zszz3"><br><strong>zszz3</strong></a></td>
-    <td align="center"><a href="https://github.com/AleFlyX"><img src="https://avatars.githubusercontent.com/u/167876494?v=4&s=80" width="80" height="80" alt="AleFlyX"><br><strong>AleFlyX</strong></a></td>
+    <td align="center"><a href="https://github.com/ZQR1101"><img src="https://avatars.githubusercontent.com/u/278034003?v=4&s=80" width="80" height="80" alt="ZQR1101"><br><strong>ZQR1101</strong></a><br><sub>Maintainer</sub></td>
+    <td align="center"><a href="https://github.com/zszz3"><img src="https://avatars.githubusercontent.com/u/91608029?v=4&s=80" width="80" height="80" alt="zszz3"><br><strong>zszz3</strong></a><br><sub>Maintainer</sub></td>
+    <td align="center"><a href="https://github.com/AleFlyX"><img src="https://avatars.githubusercontent.com/u/167876494?v=4&s=80" width="80" height="80" alt="AleFlyX"><br><strong>AleFlyX</strong></a><br><sub>Maintainer</sub></td>
+    <td align="center"><a href="https://github.com/Qiuner"><img src="https://avatars.githubusercontent.com/u/149919158?v=4&s=80" width="80" height="80" alt="Qiuner"><br><strong>Qiuner</strong></a><br><sub>Maintainer</sub></td>
+    <td align="center"><a href="https://github.com/OrdoAbChao7"><img src="https://avatars.githubusercontent.com/u/58732249?v=4&s=80" width="80" height="80" alt="OrdoAbChao7"><br><strong>OrdoAbChao7</strong></a><br><sub>Maintainer</sub></td>
+    <td align="center"><a href="https://github.com/JinhangHE126"><img src="https://avatars.githubusercontent.com/u/92627816?v=4&s=80" width="80" height="80" alt="JinhangHE126"><br><strong>JinhangHE126</strong></a><br><sub>Maintainer</sub></td>
   </tr>
   <tr>
-    <td align="center"><a href="https://github.com/Qiuner"><img src="https://avatars.githubusercontent.com/u/149919158?v=4&s=80" width="80" height="80" alt="Qiuner"><br><strong>Qiuner</strong></a></td>
-    <td align="center"><a href="https://github.com/OrdoAbChao7"><img src="https://avatars.githubusercontent.com/u/58732249?v=4&s=80" width="80" height="80" alt="OrdoAbChao7"><br><strong>OrdoAbChao7</strong></a></td>
-    <td align="center"><a href="https://github.com/JinhangHE126"><img src="https://avatars.githubusercontent.com/u/92627816?v=4&s=80" width="80" height="80" alt="JinhangHE126"><br><strong>JinhangHE126</strong></a></td>
-    <td align="center"><a href="https://github.com/panghufattiger996-maker"><img src="https://avatars.githubusercontent.com/u/273328597?v=4&s=80" width="80" height="80" alt="panghufattiger996-maker"><br><strong>panghufattiger996-maker</strong></a></td>
-    <td align="center"><a href="https://github.com/LIziak112"><img src="https://avatars.githubusercontent.com/u/129184753?v=4&s=80" width="80" height="80" alt="LIziak112"><br><strong>LIziak112</strong></a></td>
-    <td align="center"><a href="https://github.com/Frant1cc"><img src="https://avatars.githubusercontent.com/u/159453313?v=4&s=80" width="80" height="80" alt="Frant1cc"><br><strong>Frant1cc</strong></a></td>
+    <td align="center"><a href="https://github.com/TyrionH-is-coding"><img src="https://avatars.githubusercontent.com/u/275607548?v=4&s=80" width="80" height="80" alt="Xingyu Hou"><br><strong>Xingyu Hou</strong></a><br><sub>Community Ops</sub></td>
+    <td align="center"><a href="https://github.com/panghufattiger996-maker"><img src="https://avatars.githubusercontent.com/u/273328597?v=4&s=80" width="80" height="80" alt="panghufattiger996-maker"><br><strong>panghufattiger996-maker</strong></a><br><sub>Contributor</sub></td>
+    <td align="center"><a href="https://github.com/LIziak112"><img src="https://avatars.githubusercontent.com/u/129184753?v=4&s=80" width="80" height="80" alt="LIziak112"><br><strong>LIziak112</strong></a><br><sub>Contributor</sub></td>
+    <td align="center"><a href="https://github.com/Frant1cc"><img src="https://avatars.githubusercontent.com/u/159453313?v=4&s=80" width="80" height="80" alt="Frant1cc"><br><strong>Frant1cc</strong></a><br><sub>Contributor</sub></td>
+    <td align="center"><a href="https://github.com/evan188199-tech"><img src="https://avatars.githubusercontent.com/u/238371241?v=4&s=80" width="80" height="80" alt="evan188199-tech"><br><strong>evan188199-tech</strong></a><br><sub>Contributor</sub></td>
+    <td align="center"><a href="https://github.com/Antonio-Faure"><img src="https://avatars.githubusercontent.com/u/209759495?v=4&s=80" width="80" height="80" alt="Antonio-Faure"><br><strong>Antonio-Faure</strong></a><br><sub>Contributor</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><a href="https://github.com/rudycelekli"><img src="https://avatars.githubusercontent.com/u/47457359?v=4&s=80" width="80" height="80" alt="rudycelekli"><br><strong>rudycelekli</strong></a><br><sub>Contributor</sub></td>
+    <td align="center"><a href="https://github.com/stefanielizeth73-art"><img src="https://avatars.githubusercontent.com/u/240744009?v=4&s=80" width="80" height="80" alt="stefanielizeth73-art"><br><strong>stefanielizeth73-art</strong></a><br><sub>Contributor</sub></td>
+    <td align="center"><a href="https://github.com/lytanjie"><img src="https://avatars.githubusercontent.com/u/18165762?v=4&s=80" width="80" height="80" alt="lytanjie"><br><strong>lytanjie</strong></a><br><sub>Contributor</sub></td>
+    <td align="center"><a href="https://github.com/MohammadHijjawi97"><img src="https://avatars.githubusercontent.com/u/51020382?v=4&s=80" width="80" height="80" alt="MohammadHijjawi97"><br><strong>MohammadHijjawi97</strong></a><br><sub>Contributor</sub></td>
   </tr>
 </table>
 

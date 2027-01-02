@@ -17,6 +17,7 @@ from deeptutor.services.config.provider_runtime import (
 
 from .adapters import ADAPTER_BACKENDS, BaseEmbeddingAdapter, EmbeddingRequest
 from .config import EmbeddingConfig, get_embedding_config
+from .limits import request_limits, split_batches
 from .validation import validate_embedding_batch
 
 
@@ -88,6 +89,35 @@ class EmbeddingClient:
                 now = monotonic()
             EmbeddingClient._last_request_monotonic = now
 
+    async def _embed_batch(self, request: EmbeddingRequest, items: int) -> Any:
+        """One request to the provider, counted in the account's usage ledger."""
+        from deeptutor.services.llm.service_usage import (
+            ITEMS,
+            TOKENS,
+            ServiceMeasurement,
+            reported_tokens,
+        )
+
+        binding = (self.config.binding or "").strip().lower()
+        meter = ServiceMeasurement(
+            "embedding",
+            provider=binding,
+            model=self.config.model,
+            spec=EMBEDDING_PROVIDERS.get(binding),
+            base_url=self.config.base_url,
+        )
+        try:
+            await self._wait_for_request_slot()
+            response = await self.adapter.embed(request)
+        except BaseException:
+            meter.finish(status="failed")
+            raise
+        # Tokens only when the provider reports them; the texts always.
+        meter.finish(
+            units={ITEMS: items, TOKENS: reported_tokens(getattr(response, "usage", None))}
+        )
+        return response
+
     def __init__(self, config: Optional[EmbeddingConfig] = None):
         self.config = config or get_embedding_config()
         self.logger = logging.getLogger(__name__)
@@ -111,6 +141,7 @@ class EmbeddingClient:
                 "send_dimensions": self.config.send_dimensions,
                 "request_timeout": self.config.request_timeout,
                 "extra_headers": self.config.extra_headers or {},
+                "binding": self.config.binding,
             }
         )
         self.logger.info(
@@ -134,24 +165,17 @@ class EmbeddingClient:
         # silently invalidate the indexes built from it.
         role = input_type if getattr(self.adapter, "SUPPORTS_INPUT_TYPE", False) else None
 
-        # Clamp configured batch size against the provider's per-request item
-        # cap. SiliconFlow Qwen3 family caps at 32; DashScope at 20; others
-        # have generous defaults. Without this clamp, indexing a doc with many
-        # chunks fails on the second batch even when "Test connection" passes.
-        spec = EMBEDDING_PROVIDERS.get(self.config.binding)
-        provider_max = spec.max_batch_items if spec else 256
-        batch_size = max(1, min(self.config.batch_size, provider_max))
-        if batch_size < self.config.batch_size:
-            self.logger.info(
-                f"Clamped batch_size {self.config.batch_size} -> {batch_size} "
-                f"(provider '{self.config.binding}' max={provider_max})"
-            )
+        # The configured batch size only goes as far as the vendor's own limits.
+        # Without them, indexing a document with many chunks fails even though
+        # "Test connection" passed.
+        limits = request_limits(self.config.binding, self.config.model)
+        batches = split_batches(texts, limits, self.config.batch_size)
         all_embeddings: List[List[float]] = []
         expected_dim: int | None = None
 
-        total_batches = (len(texts) + batch_size - 1) // batch_size
-        for i, start in enumerate(range(0, len(texts), batch_size)):
-            batch = texts[start : start + batch_size]
+        total_batches = len(batches)
+        for i, (start, end) in enumerate(batches):
+            batch = texts[start:end]
             request = EmbeddingRequest(
                 texts=batch,
                 model=self.config.model,
@@ -159,8 +183,7 @@ class EmbeddingClient:
                 input_type=role,
             )
             try:
-                await self._wait_for_request_slot()
-                response = await self.adapter.embed(request)
+                response = await self._embed_batch(request, len(batch))
             except Exception as exc:
                 # Capture batch context so the task log stream / KB diagnostics
                 # show actionable info instead of a bare exception string.
@@ -216,9 +239,14 @@ class EmbeddingClient:
 
         self.logger.debug(
             f"Generated {len(all_embeddings)} embeddings using "
-            f"{self.config.binding} (batch_size={batch_size})"
+            f"{self.config.binding} (requests={total_batches})"
         )
         return all_embeddings
+
+    @property
+    def supported_image_mime_types(self) -> frozenset[str] | None:
+        """Return the adapter's image allowlist, if it declares one."""
+        return getattr(self.adapter, "SUPPORTED_IMAGE_MIME_TYPES", None)
 
     def supports_multimodal_contents(self) -> bool:
         """Return whether the configured adapter/model accepts multimodal contents."""
@@ -251,15 +279,14 @@ class EmbeddingClient:
                 "Configured embedding provider/model does not support multimodal contents."
             )
 
-        spec = EMBEDDING_PROVIDERS.get(self.config.binding)
-        provider_max = spec.max_batch_items if spec else 256
-        batch_size = max(1, min(self.config.batch_size, provider_max))
+        limits = request_limits(self.config.binding, self.config.model)
+        batches = split_batches(contents, limits, self.config.batch_size)
         all_embeddings: List[List[float]] = []
-        total_batches = (len(contents) + batch_size - 1) // batch_size
+        total_batches = len(batches)
         expected_dim: int | None = None
 
-        for i, start in enumerate(range(0, len(contents), batch_size)):
-            batch = contents[start : start + batch_size]
+        for i, (start, end) in enumerate(batches):
+            batch = contents[start:end]
             request = EmbeddingRequest(
                 texts=[],
                 model=self.config.model,
@@ -267,8 +294,7 @@ class EmbeddingClient:
                 contents=batch,
                 enable_fusion=False,
             )
-            await self._wait_for_request_slot()
-            response = await self.adapter.embed(request)
+            response = await self._embed_batch(request, len(batch))
             validated = validate_embedding_batch(
                 response.embeddings,
                 expected_count=len(batch),

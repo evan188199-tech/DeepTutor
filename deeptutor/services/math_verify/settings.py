@@ -20,7 +20,7 @@ DEFAULT_CAPABILITIES: tuple[str, ...] = (
     "ask_questions",
 )
 DEFAULT_SHOW_UNDECIDABLE = False
-DEFAULT_MAX_FORMULAS_PER_MESSAGE = 50
+DEFAULT_MAX_FORMULAS_PER_MESSAGE = 8
 DEFAULT_PER_FORMULA_TIMEOUT_S = 2.0
 
 ALLOWED_MATH_VERIFY_CAPABILITIES: frozenset[str] = frozenset(
@@ -120,13 +120,13 @@ def parse_math_verify_settings(raw_block: dict[str, Any] | None) -> MathVerifySe
             cfg.get("max_formulas_per_message"),
             DEFAULT_MAX_FORMULAS_PER_MESSAGE,
             lo=1,
-            hi=200,
+            hi=16,
         ),
         per_formula_timeout_s=_coerce_float(
             cfg.get("per_formula_timeout_s"),
             DEFAULT_PER_FORMULA_TIMEOUT_S,
             lo=0.5,
-            hi=10.0,
+            hi=3.0,
         ),
     )
 

@@ -27,6 +27,17 @@
       "sha256": "98993b111d1cb75edd0b1ce3a1e8bd3f85dcf5548072ffb959ac97ffe69ade59",
       "source": "@lobehub/icons-static-svg 1.95.1 (MIT)"
     },
+    "deeptutor.png": {
+      "url": "https://deeptutor.studio/",
+      "sha256": "829f2a100963899732031b1193efa9770f3475031454c97286591c5bf54e2043",
+      "source": "Official DeepTutor mark, resized from public/brand/color-logo.png"
+    },
+    "modelflare.svg": {
+      "url": "https://modelflare.dev/favicon.svg",
+      "sha256": "f8a6c2486cb1fa49c21d9e74346325d0944898e248d2a8cc1c92c22620edfc2e",
+      "source": "Official website asset",
+      "note": "Background-blur wrappers removed; brand artwork unchanged."
+    },
     "modelgo.svg": {
       "url": "https://modelgo.ai/",
       "sha256": "fa3debe106d589ff24d6da9f8b86e0a9fc4e5edea1ef927bd358538e9ba5466d",
@@ -99,6 +110,11 @@
       "sha256": "bc108afac8491e981082ecbb84c1edc8a743c9da5d011bf50ccac677007b892e",
       "source": "Official website asset"
     },
+    "bowmark.ico": {
+      "url": "https://bowmark.ai/favicon.ico",
+      "sha256": "019444e066c70da2a607dc4ef9da8394f57e9e35642f04fb9260708dba21b21a",
+      "source": "Official website asset"
+    },
     "cheaperinference.svg": {
       "url": "https://www.cheaperinference.com/icon.svg?7b25e69112bc955e",
       "sha256": "4c0bf6572d9077fd66fe338b80c18e4d227adb6a44bc176bf5eb5ea1271bf9d0",
@@ -107,6 +123,11 @@
     "onomeo.svg": {
       "url": "https://onomeo.com/icon.svg",
       "sha256": "656d46b8e33103edfc859afc19ca6dbed78683eb506e5714a00eaa4a3a251f65",
+      "source": "Official website asset"
+    },
+    "fluence.svg": {
+      "url": "https://inference.fluence.cloud/icon.svg",
+      "sha256": "a5038098d14a9dbe1b8738703ed06fd4641418ab4872ebb0c101cf1aa3672a1d",
       "source": "Official website asset"
     },
     "runcrate.png": {
@@ -123,6 +144,11 @@
       "url": "https://cloudgpu.app/apple-icon.png?c033c6c14af57cef",
       "sha256": "8051137fee486b2a36a7f6744cf86fb48ac17520d5ee8dd712c659feb8adb912",
       "source": "Official website asset"
+    },
+    "sidehop.svg": {
+      "url": "https://sidehop.com/",
+      "sha256": "546ef19ea140a5e04bb8c6b3ebc195863b93683793d979598f75d6165c7b23ea",
+      "source": "Official Sidehop brand kit mark (metadata stripped)"
     },
     "standardcompute.svg": {
       "url": "https://standardcompute.com/logo.svg",
@@ -173,9 +199,19 @@
       "sha256": "5cfb0ffa3231313c2968b5e3fedfcce8e2e96c61bde4572384c3889a77a80350",
       "source": "@lobehub/icons-static-svg 1.95.1 (MIT)"
     },
+    "olostep.png": {
+      "url": "https://www.olostep.com/images/webclip.png",
+      "sha256": "baf37adf4b093eec5b0aee6e90e901f5de9d6a7216ece67e69ca4baeca4915bb",
+      "source": "Official website asset"
+    },
     "specstream.ico": {
       "url": "https://specstream.ai/favicon.ico",
       "sha256": "c2b68886b5e696508b40203a6779bb01d0709d225b4bfbe933714f2d6bd00578",
+      "source": "Official website asset"
+    },
+    "tinyfish.png": {
+      "url": "https://www.tinyfish.ai/favicon-for-app/icon1.png",
+      "sha256": "8be481f16a3c84f43571caa753381fc74a81a898fbe4d310470b341662f05fd9",
       "source": "Official website asset"
     },
     "webrouter.png": {
@@ -187,6 +223,46 @@
       "url": "https://www.searchapi.io/favicon.svg",
       "sha256": "5ef13fedc55abb407621cb0219a563ab400735b8ba6228b52d0629990d922ca0",
       "source": "Official website favicon; verified 2026-11-14"
+    },
+    "deepgram.svg": {
+      "url": "https://unpkg.com/simple-icons@16.42.0/icons/deepgram.svg",
+      "sha256": "1ca35951598146a3ed69dc5791a3574c9a837e1e8685285858c1f38b51f59190",
+      "source": "Simple Icons 16.42.0 (CC0-1.0)",
+      "note": "Final newline added for pre-commit. SHA-256 covers the bundled file."
+    },
+    "kagi.svg": {
+      "url": "https://unpkg.com/@lobehub/icons-static-svg@1.107.0/icons/kagi.svg",
+      "sha256": "6ad25db7a19a0a0e451f40fb01f159ab87f6de329e799ed5f39ee7d4397c9e05",
+      "source": "@lobehub/icons-static-svg 1.107.0 (MIT)",
+      "note": "Final newline added for pre-commit. SHA-256 covers the bundled file."
+    },
+    "linkup.svg": {
+      "url": "https://www.linkup.so/_next/static/immutable/media/logo-mark.0ik9azgcc90iz.svg",
+      "sha256": "49088ad12dce50e3582da8f3cb2f7ddf47000f5af4e841a54784a8a96d8d0328",
+      "source": "Official website asset"
+    },
+    "litellm.svg": {
+      "url": "https://docs.litellm.ai/img/brand/litellm-favicon.svg",
+      "sha256": "7aee79a7971dafdbff269a3bbbf1b28cbb0621ff365e3b8a51fee03430a5cc6f",
+      "source": "Official website asset",
+      "note": "Final newline added for pre-commit. SHA-256 covers the bundled file."
+    },
+    "opencode.svg": {
+      "url": "https://unpkg.com/@lobehub/icons-static-svg@1.107.0/icons/opencode.svg",
+      "sha256": "f3a0c0250a98228067b8a6d2e82a4a098473835b9631d30b48853f3e7aaf3551",
+      "source": "@lobehub/icons-static-svg 1.107.0 (MIT)",
+      "note": "Final newline added for pre-commit. SHA-256 covers the bundled file."
+    },
+    "xai.svg": {
+      "url": "https://unpkg.com/@lobehub/icons-static-svg@1.107.0/icons/xai.svg",
+      "sha256": "0410d14cf99a22d55d34712e9db5e4d0b8b156baa31e7d8c561848847e542edc",
+      "source": "@lobehub/icons-static-svg 1.107.0 (MIT)",
+      "note": "Final newline added for pre-commit. SHA-256 covers the bundled file."
+    },
+    "loopling.png": {
+      "url": "https://loopling.ai/favicon.png",
+      "sha256": "391e754007ce8a63beed1e6b51b94d52b40c5e60da02864b259baf37b4a3e649",
+      "source": "Official website asset"
     }
   },
   "chinese_names": {

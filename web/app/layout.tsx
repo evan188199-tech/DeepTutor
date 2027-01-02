@@ -4,6 +4,7 @@ import localFont from "next/font/local";
 import "./globals.css";
 import "@/features/ui-layout/classic/classic.css";
 import "@/features/ui-layout/modern/modern.css";
+import "@/features/ui-layout/focus/focus.css";
 import ThemeScript from "@/components/ThemeScript";
 import ToastViewport from "@/components/common/ToastViewport";
 import MotionProvider from "@/components/common/MotionProvider";
@@ -29,6 +30,17 @@ const fontSerif = Lora({
   // Only the few editorial surfaces use it; preloading it on every route
   // charged ~37 KB to the knowledge and settings pages that never render it.
   preload: false,
+});
+
+// The greeting's Latin face, as on EduHub; its Chinese partner is
+// fonts/noto-serif-sc, which the chat page loads by unicode range.
+const fontGreeting = localFont({
+  src: "./fonts/fraunces-latin-normal.woff2",
+  weight: "100 900",
+  display: "swap",
+  variable: "--font-fraunces",
+  preload: false,
+  adjustFontFallback: false,
 });
 
 // Hangul subset of Pretendard Variable 1.3.9 (SIL OFL 1.1; "Pretendard" is a
@@ -79,7 +91,7 @@ export default function RootLayout({
       lang="en"
       suppressHydrationWarning
       data-scroll-behavior="smooth"
-      className={`${fontSans.variable} ${fontSerif.variable} ${fontHangul.variable}`}
+      className={`${fontSans.variable} ${fontSerif.variable} ${fontHangul.variable} ${fontGreeting.variable}`}
     >
       <head>
         <ThemeScript />

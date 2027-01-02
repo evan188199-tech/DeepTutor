@@ -52,8 +52,7 @@ def is_math_verify_available() -> bool:
         if not module_enabled(MODULE_NAME):
             return False
     except (KeyError, ValueError):
-        # Before manifest is registered or in isolated unit tests
-        pass
+        return False
     return (
         importlib.util.find_spec("sympy") is not None
         and importlib.util.find_spec("latex2sympy2_extended") is not None
@@ -102,7 +101,10 @@ class MathVerifyCoordinator:
 
     @staticmethod
     def _job_key(session_id: str, message_id: int | str) -> tuple[str, str]:
-        return (str(session_id or ""), str(message_id))
+        from deeptutor.multi_user.paths import current_owner_id
+        from deeptutor.services.workspace.context import current_workspace_id
+
+        return (repr((current_owner_id(), current_workspace_id(), session_id)), str(message_id))
 
     def cancel_job(self, session_id: str, message_id: int | str) -> bool:
         """Cancel an in-flight verification job for ``(session_id, message_id)``."""
@@ -281,7 +283,7 @@ class MathVerifyCoordinator:
 
         formulas, overflow = extract_verifiable_formulas(
             content,
-            max_formulas=resolved.max_formulas_per_message,
+            max_formulas=min(16, resolved.max_formulas_per_message),
         )
         if not formulas:
             return None
@@ -306,7 +308,7 @@ class MathVerifyCoordinator:
             formulas=formulas,
             overflow=overflow,
             trigger="auto",
-            timeout_s=resolved.per_formula_timeout_s,
+            timeout_s=min(3.0, resolved.per_formula_timeout_s),
         )
         return pending_record.to_dict()
 
@@ -330,7 +332,7 @@ class MathVerifyCoordinator:
         resolved = settings if settings is not None else load_math_verify_settings()
         formulas, overflow = extract_verifiable_formulas(
             content or "",
-            max_formulas=resolved.max_formulas_per_message,
+            max_formulas=min(16, resolved.max_formulas_per_message),
         )
         if not formulas:
             await self._cancel_and_wait(session_id, message_id)
@@ -368,7 +370,7 @@ class MathVerifyCoordinator:
             formulas=formulas,
             overflow=overflow,
             trigger="manual",
-            timeout_s=resolved.per_formula_timeout_s,
+            timeout_s=min(3.0, resolved.per_formula_timeout_s),
         )
         return pending_record.to_dict()
 

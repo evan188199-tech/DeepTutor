@@ -31,10 +31,10 @@ import MarkdownImage from "@/components/common/MarkdownImage";
 import {
   getMarkdownMathPlugins,
   preloadMarkdownMath,
-  resetMarkdownMathAfterFailure,
 } from "@/components/common/markdown-math-loader";
 import type { MarkdownRendererProps } from "./markdown-renderer-types";
 import { rehypeDirAuto } from "@/lib/rehype-dir-auto";
+import { CHAT_INLINE_CODE_CLASS, rememberChatCode } from "@/lib/chat-math-clipboard";
 import { rehypeMathVerify } from "@/lib/rehype-math-verify";
 import {
   MathVerifyFormulaWrapper,
@@ -63,6 +63,11 @@ const LazyMermaid = dynamic(() => import("@/components/Mermaid"), {
   loading: () => <MermaidLoading />,
 });
 
+const LazyMusicNotation = dynamic(() => import("@/components/MusicNotation"), {
+  ssr: false,
+  loading: () => <MermaidLoading />,
+});
+
 const LazyCodeBlock = React.lazy(() => import("./RichCodeBlock"));
 
 /**
@@ -83,6 +88,8 @@ function CodeBlockFallback({
   const plain = !lang || ["text", "txt", "plain", "plaintext", "none"].includes(lang);
   return (
     <div
+      ref={node => rememberChatCode(node, raw, lang || "text")}
+      data-chat-copy-code={lang || "text"}
       className={`md-code-block overflow-hidden rounded-xl border border-[var(--border)] ${
         className || ""
       }`}
@@ -90,6 +97,7 @@ function CodeBlockFallback({
     >
       {plain ? null : (
         <div
+          data-chat-copy-decoration
           className="border-b border-[var(--border)] px-3 py-2 text-[11px] font-medium uppercase tracking-wider"
           style={{ color: "#e5e7eb", opacity: 0.8 }}
         >
@@ -265,7 +273,7 @@ export default function RichMarkdownRenderer({
             await preloadMarkdownMath();
             math = getMarkdownMathPlugins();
           } catch {
-            resetMarkdownMathAfterFailure();
+            // Leave the source readable if the math plugins are unavailable.
           }
         }
         if (math) {
@@ -541,7 +549,7 @@ export default function RichMarkdownRenderer({
     tr: ({ node, ...props }: any) => (
       <tr className="transition-colors hover:bg-[var(--muted)]/60" {...props} />
     ),
-    pre: ({ children }: any) => <div dir="ltr">{children}</div>,
+    pre: ({ children }: any) => <div dir="ltr" data-chat-copy-code-shell>{children}</div>,
     code: ({ node, className: blockClassName, children, ...props }: any) => {
       const raw = String(children).replace(/\n$/, "");
       const langMatch = /language-([A-Za-z0-9_+#.-]+)/.exec(
@@ -555,6 +563,15 @@ export default function RichMarkdownRenderer({
         return (
           <div className="learning-text-excluded" {...lineProps}>
             <LazyMermaid chart={raw} className={gap} />
+          </div>
+        );
+      }
+
+      // Sheet music: full MusicXML, or a text chord chart (`D- | G7 | C∆ | %`).
+      if ((lang === "musicxml" || lang === "chords") && enableMermaid) {
+        return (
+          <div className="learning-text-excluded" {...lineProps}>
+            <LazyMusicNotation source={raw} format={lang} className={gap} />
           </div>
         );
       }
@@ -607,7 +624,7 @@ export default function RichMarkdownRenderer({
       // theme instead of the washed-out fallback panel.
       if (isMultiline && enableCode) {
         return (
-          <div className="learning-text-excluded" {...lineProps}>
+          <div className="learning-text-excluded" data-chat-copy-code-shell {...lineProps}>
             <React.Suspense
               fallback={<CodeBlockFallback raw={raw} lang={lang || "text"} className={gap} />}
             >
@@ -646,7 +663,7 @@ export default function RichMarkdownRenderer({
       return (
         <code
           dir="ltr"
-          className="md-inline-code rounded bg-[var(--muted)] px-1.5 py-0.5 font-mono text-[0.875em] text-[var(--foreground)]"
+          className={CHAT_INLINE_CODE_CLASS}
           {...props}
         >
           {children}
