@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 import pytest
 
 from tests.api.test_workspace_router import workspace_api as workspace_api
+from tests.symlink_support import symlink_or_skip
 
 
 @pytest.fixture
@@ -134,13 +135,13 @@ def test_symlinks_never_delete_the_target(render_api, tmp_path: Path, position: 
     sentinel.write_text("keep")
     preview = client.get(item.url + "/render-storage").json()
     if position == "child":
-        (turn / "media/link").symlink_to(outside, target_is_directory=True)
+        symlink_or_skip(turn / "media/link", outside, target_is_directory=True)
     elif position == "media":
         (turn / "media").rename(turn / "original-media")
-        (turn / "media").symlink_to(outside, target_is_directory=True)
+        symlink_or_skip(turn / "media", outside, target_is_directory=True)
     else:
         (turn / "artifacts").rename(turn / "original-artifacts")
-        (turn / "artifacts").symlink_to(turn / "original-artifacts", target_is_directory=True)
+        symlink_or_skip(turn / "artifacts", turn / "original-artifacts", target_is_directory=True)
     assert client.get(item.url + "/render-storage").status_code == 404
     assert (
         client.post(
@@ -311,7 +312,7 @@ def test_chat_output_actions_reject_symlinked_paths(chat_output_api, tmp_path: P
     external = tmp_path / "outside.html"
     external.write_text("leave intact")
     output.unlink()
-    output.symlink_to(external)
+    symlink_or_skip(output, external)
     assert client.get(item.url + "/file-storage").status_code == 404
     assert external.read_text() == "leave intact"
 

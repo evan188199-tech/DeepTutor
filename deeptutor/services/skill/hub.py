@@ -587,8 +587,10 @@ class CommandProvider:
                     f"({completed.returncode}): {(completed.stderr or completed.stdout)[:300]}"
                 )
             root = self._resolve_fetched_root(dest, tmp)
-        except Exception:
+        except Exception as exc:
             shutil.rmtree(tmp, ignore_errors=True)
+            if isinstance(exc, OSError):
+                raise HubError(f"{self.name}: fetch failed: {exc}") from exc
             raise
         return FetchedSkill(
             ref=HubSkillRef(hub=self.name, slug=slug, version=version or ""),
