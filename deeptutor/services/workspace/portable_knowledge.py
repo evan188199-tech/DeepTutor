@@ -95,7 +95,7 @@ def references(value: object) -> Iterator[tuple[str, str]]:
 
 def chat_references(conn: sqlite3.Connection) -> set[str]:
     """Look at the actual exported conversations, including older citations."""
-    result = set()
+    result: set[str] = set()
     for query in (
         "SELECT preferences_json FROM sessions",
         "SELECT content,metadata_json,attachments_json,events_json FROM messages",
@@ -137,10 +137,15 @@ class KnowledgeSources:
         owner = plan.get("source_workspace_id", "")
         if not isinstance(owner, str):
             raise BundleError("Invalid source workspace identity.")
+        prefix = plan.get("owned_kb_prefix", "")
+        if prefix not in ("", "admin:kb:", "user:kb:"):
+            raise BundleError("Invalid knowledge catalog ownership.")
         aliases: dict[str, str] = {}
         for name in names:
             aliases[name] = name
             aliases[qualified_kb_id(name, owner)] = name
+            if prefix:
+                aliases[prefix + name] = name
         return cls(aliases, documents)
 
     def missing(self, value: object) -> bool:

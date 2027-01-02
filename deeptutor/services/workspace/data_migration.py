@@ -24,6 +24,7 @@ from deeptutor.__version__ import __version__
 from deeptutor.multi_user.paths import get_account_path_service
 from deeptutor.services.file_io import atomic_write_json, read_text
 from deeptutor.services.path_service import get_path_service
+from deeptutor.services.request_access import current_user_is_admin
 from deeptutor.services.workspace.activity import data_activity
 from deeptutor.services.workspace.context import workspace_context
 from deeptutor.services.workspace.models import WorkspaceError
@@ -546,9 +547,11 @@ def export_data(
     with data_activity(exclusive=True), workspace_context(source_id):
         assert_no_pending_recovery(reject_unreadable=True)
         plan = preview(source_id, "", features, portable=True)
+        # A learner's admin:kb: references are grants, never locally owned sources.
+        plan["owned_kb_prefix"] = "admin:kb:" if current_user_is_admin() else "user:kb:"
         paths = get_path_service()
         manifests = {}
-        refs = set()
+        refs: set[str] = set()
         if plan["session_ids"] and paths.get_chat_history_db().exists():
             manifests["sessions"] = _snapshot(
                 paths.get_chat_history_db(), root / "snapshot" / "sessions"
@@ -592,6 +595,7 @@ def export_data(
                         name: entry
                         for name, entry in entries.items()
                         if name in refs
+                        or plan["owned_kb_prefix"] + name in refs
                         or qualified_kb_id(name, plan["source_workspace_id"]) in refs
                     }
                     included = {path for path in included if path.partition("/")[0] in entries}
@@ -649,6 +653,7 @@ def export_data(
                     for key in (
                         "source_workspace_id",
                         "requested_features",
+                        "owned_kb_prefix",
                         "features",
                         "dependencies",
                         "sessions",

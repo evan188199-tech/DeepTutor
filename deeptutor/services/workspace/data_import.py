@@ -113,6 +113,9 @@ _COPIED_TABLES = (
     ("sessions", "1"),
     ("messages", _SESSION_FILTER),
     ("turns", _SESSION_FILTER),
+    # Keep submission receipts and withdrawal fences. Research outline
+    # confirmation uses their generation to tell a first run from a restart.
+    ("turn_submissions", _SESSION_FILTER),
     (
         "turn_events",
         "turn_id IN (SELECT id FROM archive.turns "
@@ -319,6 +322,7 @@ def _inspect(
     sources = KnowledgeSources.inspect(destination / "knowledge_bases", bundle.plan)
     report["knowledge_bases"] = sorted({name for name, _ in sources.documents})
     report["source_workspace_id"] = bundle.plan.get("source_workspace_id", "")
+    report["owned_kb_prefix"] = bundle.plan.get("owned_kb_prefix", "")
     if report["knowledge_bases"]:
         report["warnings"].append(_warning("knowledge_rebuild"))
     if set(catalog(destination / "knowledge_bases")) - set(report["knowledge_bases"]):
@@ -613,6 +617,8 @@ def _rebind_ids(value: Any, workspace_id: str) -> Any:
 def _rebind_value(
     table: str, column: str, value: Any, workspace_id: str, sources: KnowledgeSources
 ) -> Any:
+    if table == "turn_submissions":
+        return workspace_id if column == "workspace_id" else value
     if not isinstance(value, str):
         return value
     if column.endswith("_json"):
@@ -683,6 +689,10 @@ def _copy_rows(
                     ],
                 )
         expected = conn.execute("SELECT count(*) FROM archive.sessions").fetchone()[0]
+        if conn.execute("""SELECT 1 FROM turn_submissions AS s
+            LEFT JOIN turns AS t ON t.id = s.turn_id AND t.session_id = s.session_id
+            WHERE s.turn_id IS NOT NULL AND t.id IS NULL LIMIT 1""").fetchone():
+            raise BundleError("A request receipt points to an unrelated or missing turn.")
         copied = conn.execute("SELECT count(*) FROM main.sessions").fetchone()[0]
         if copied != expected or conn.execute("PRAGMA main.foreign_key_check").fetchone():
             raise WorkspaceError("The imported conversations could not be verified.")

@@ -54,7 +54,7 @@ The preview lists conversations, attachments, generated files, Favorites, Master
 
 You can open local knowledge documents and citations offline after removing the drive. External folders and search indexes stay disconnected. Reconnect folders as needed and rebuild the index in Knowledge before searching. A rebuild may use a paid model. Import never starts a rebuild.
 
-If you see **Interrupted**, open the affected chats from the import result. Check existing outputs and any external activity on the old computer before retrying. Requests do not resume automatically, and the original computer keeps its own state.
+If you see **Interrupted**, open the affected chats from the import result. Check existing outputs and any external activity on the old computer before retrying. Requests do not resume automatically, and the original computer keeps its own state. The research outline retains previous attempts. Restarting requires confirmation and is blocked if the previous run may still be active on the original computer.
 
 Import requires SQLite on both sides. Missing attachments or knowledge sources, unfinished replies in older exports, newer data formats and PocketBase block import. To remove a partially created workspace after an interruption, use **Recover migration** under **Recent operations**.
 

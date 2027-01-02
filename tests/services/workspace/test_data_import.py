@@ -968,3 +968,103 @@ def test_chat_export_finds_historical_citations_without_packing_unrelated_source
         assert (
             get_path_service().get_knowledge_bases_root() / "Other" / "raw" / "other.txt"
         ).read_bytes() == b"other"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("completed", [False, True])
+async def test_transfer_preserves_research_confirmation_and_blocks_unverified_restart(
+    tmp_path, source, importer, completed
+):
+    from deeptutor.services.session.protocol import (
+        HIDDEN_SUBMISSION_PREFIX,
+        ResearchAttempt,
+        ResearchOutlineRejected,
+    )
+
+    sid = source["session_id"]
+    old = source["workspace_id"]
+    digest = f"{HIDDEN_SUBMISSION_PREFIX}digest"
+    with user_context(_user(tmp_path, "alice")):
+        with workspace_context(old):
+            store = get_sqlite_session_store()
+            outline = await store.add_message(
+                sid,
+                "assistant",
+                "Outline",
+                capability="deep_research",
+                events=[
+                    {
+                        "type": "result",
+                        "metadata": {
+                            "outline_preview": True,
+                            "topic": "Physics",
+                            "sub_topics": [{"title": "Motion", "overview": "Speed"}],
+                        },
+                    }
+                ],
+            )
+            await store.reserve_submission("first", digest, sid)
+            turn = await store.begin_turn(
+                sid,
+                "deep_research",
+                submission_id="first",
+                research_attempt=ResearchAttempt(outline),
+            )
+            if completed:
+                await store.update_turn_status(turn["id"], "completed")
+            await store.retire_submission(sid, "withdrawn")
+        data = export_path(export_data(old, ["chat"])["id"]).read_bytes()
+    report = preview_import(io.BytesIO(data))
+    assert not report["blockers"]
+    wid = import_bundle(report["preview_id"], "Research")["workspace_id"]
+    with workspace_context(wid):
+        store = get_sqlite_session_store()
+        assert (await store.submission_status(sid, "withdrawn"))["state"] == "retired"
+        attempts = await store.outline_attempts(sid, outline)
+        assert len(attempts) == 1 and attempts[0]["submission_id"] == "first"
+        assert (
+            attempts[0]["turn"]["id"] == turn["id"] and attempts[0]["execution_ended"] is completed
+        )
+        messages = (await store.get_session_with_messages(sid))["messages"]
+        assert next(m for m in messages if m["id"] == outline)["events"][0]["metadata"][
+            "outline_preview"
+        ]
+        await store.reserve_submission("second", digest, sid)
+        with pytest.raises(ResearchOutlineRejected):
+            await store.begin_turn(
+                sid,
+                "deep_research",
+                submission_id="second",
+                research_attempt=ResearchAttempt(outline),
+            )
+        confirmed = ResearchAttempt(outline, "first")
+        if completed:
+            restarted = await store.begin_turn(
+                sid, "deep_research", submission_id="second", research_attempt=confirmed
+            )
+            assert restarted["id"] != turn["id"]
+        else:
+            with pytest.raises(ResearchOutlineRejected, match="may still be running"):
+                await store.begin_turn(
+                    sid, "deep_research", submission_id="second", research_attempt=confirmed
+                )
+
+
+def test_export_rebinds_only_owned_legacy_catalog_references(tmp_path, source, importer):
+    with user_context(_user(tmp_path, "alice")):
+        with workspace_context(""):
+            _seed_portable_kb("Legacy", b"mine")
+
+            async def create():
+                store = get_sqlite_session_store()
+                session = await store.create_session("Legacy")
+                await store.update_session_preferences(
+                    session["id"], {"knowledge_bases": ["admin:kb:Legacy"]}
+                )
+
+            asyncio.run(create())
+        data = export_path(export_data("", ["chat"])["id"]).read_bytes()
+    foreign = _rebuild(data, manifest=lambda doc: doc["plan"].update(owned_kb_prefix="user:kb:"))
+    assert "knowledge_base" in _codes(preview_import(io.BytesIO(foreign)))
+    report = preview_import(io.BytesIO(data))
+    assert not report["blockers"] and report["knowledge_bases"] == ["Legacy"]

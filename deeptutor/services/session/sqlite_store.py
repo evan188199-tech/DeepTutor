@@ -1640,9 +1640,13 @@ class SQLiteSessionStore:
 
         Recovery writes ``worker_lost`` after a lease lapses. That proves the
         worker went silent, not that it stopped: it may be paused, cut off, or
-        on another host.
+        on another host. Stopping a turn in an exported copy likewise says
+        nothing about the worker on the original computer.
         """
-        return turn["status"] in TERMINAL_TURN_STATUSES and turn["failure_code"] != "worker_lost"
+        return turn["status"] in TERMINAL_TURN_STATUSES and turn["failure_code"] not in {
+            "worker_lost",
+            "migration_interrupted",
+        }
 
     def _latest_outline_attempt(
         self, conn: sqlite3.Connection, session_id: str, outline_message_id: int
