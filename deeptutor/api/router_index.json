@@ -25,7 +25,7 @@
       "sha256": "6c28ce2cf5ed8d4bb0a08ff3889e3ef1a70fa94d7c20ae12b33f0120065d87bd"
     },
     "capabilities_settings.py": {
-      "sha256": "f1f414bcb1ffa9ee1f939a21d2660e9af4b07c39376b1f6d854066fef70f988e"
+      "sha256": "347354c9a17b3c1260ce93ef2ca2f19508d96dde73ef7a43470d5372de8c1ae7"
     },
     "co_writer.py": {
       "sha256": "ee8346ffbb42514e1ec995b85083b16fb4aaab8c361843ce5fe7c2d29b4f5c3d"
@@ -49,7 +49,7 @@
       "sha256": "0b391d5fe945b6404f43c00f136314bd9c3473bc349dbe385e023ff0155cd034"
     },
     "knowledge.py": {
-      "sha256": "2646080c39c5ff4a2e7051272a4df4e4134b03563c9f281819695476ea07cc3a"
+      "sha256": "5ecb7439202e0e67e61c8b2d1979650829b662228d672941a85ceb518de608ac"
     },
     "learning_journal.py": {
       "sha256": "a0f128465812e7e16852757167f8e804fa8c782bd0b5618d0dd91c027bea165f"
@@ -64,7 +64,7 @@
       "sha256": "4787a534650f000b20f15ba7749506c4579901f3ceff1f9a0a680033406d569e"
     },
     "memory.py": {
-      "sha256": "31a3e5151c48b21a92c42ff3aa25543394aea4b27b638047dbb312a247fc31d6"
+      "sha256": "f552e71707124cbc47b7e8a00eea36b8f0e275a01a38938d2acbc0ae68a095ea"
     },
     "modules.py": {
       "sha256": "83770b4c55edb92293a8a3e85067906b32cb0f999546fbc8d0c61f7e77b531ae"
@@ -100,7 +100,7 @@
       "sha256": "2f19df6e5b87935d9936476b925d18cc6389c5fe8ccf096d66563cfab65c98c4"
     },
     "quiz_judge.py": {
-      "sha256": "e0c84b4c3471ab180a5934f47eaf42654d7a6fd10965857f0755854ccb76279f"
+      "sha256": "680f2a3ee706a198677ad9ecb2c385cd6ab2368182fecb6cf86107c5c0786f85"
     },
     "reading.py": {
       "sha256": "dcd4dd25d0e6be97609f780e2bcabdfe89adcc5581dccae94501337d7e632704"
@@ -130,7 +130,7 @@
       "sha256": "7857f5c8a6fd8282dd4a76ee367be96cf7cc4056439f950ee15dca6d651c95c2"
     },
     "system.py": {
-      "sha256": "69ec6ad577bb4fea44bbf186489c388c157aa2aa5e028fefed65c9ca052b135c"
+      "sha256": "b92d604adc3b395c589c55ab04a54aaee92297951f4178307e6bf5a939061ec6"
     },
     "task_board.py": {
       "sha256": "66ad0b23888cf0f835b81680a59576e86ae3d52ad5fdaba20ed379f0d4d016b1"
@@ -154,7 +154,7 @@
       "sha256": "04ae551fee28a993aba24cbb7ae6f33ea0a24debca55913e9fd7f0163bee1b50"
     },
     "workspace.py": {
-      "sha256": "2f4f88dc2af658e60c6fe642b6197bb206a2734e892c74360fd37bf591f7c791"
+      "sha256": "20b302fc30a727fb64892a2b8e8bccc6f7c81986e336d917b0ff857146248b7d"
     },
     "workspace_files.py": {
       "sha256": "c321d05f0630c4b0da146df6ee73714ad634e51b705beef19d7c0346bb565736"
