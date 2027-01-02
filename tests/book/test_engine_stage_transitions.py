@@ -229,7 +229,9 @@ def wired_engine(monkeypatch: pytest.MonkeyPatch) -> tuple[BookEngine, FakeStora
     async def fake_explore(self, *, book_id, proposal, inputs, stream=None):  # noqa: ANN001
         return _exploration(book_id)
 
-    async def fake_synthesize(self, *, book_id, proposal, exploration, on_round=None):  # noqa: ANN001
+    async def fake_synthesize(
+        self, *, book_id, proposal, exploration, user_intent="", on_round=None
+    ):  # noqa: ANN001
         if on_round is not None:
             await on_round(
                 "critique#1",

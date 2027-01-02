@@ -660,3 +660,13 @@ def test_clip_and_slug_helpers_are_tolerant_of_garbage() -> None:
     assert _slug("Hello, World!") == "hello_world"
     assert _slug("  A  B  ") == "a_b"
     assert len(_slug("x" * 100)) == 48
+
+
+@pytest.mark.asyncio
+async def test_explicit_proposal_titles_apply_without_source_retrieval(monkeypatch):
+    _replay(monkeypatch, [json.dumps(_draft_payload())])
+    proposal = _proposal().model_copy(update={"source_chapter_titles": "Vectors\n\nMatrices"})
+    spine = await SpineSynthesizer(max_rounds=1).synthesize(
+        book_id="outline", proposal=proposal, exploration=None
+    )
+    assert [c.title for c in spine.chapters] == ["Vectors", "Matrices"]
