@@ -16,6 +16,7 @@ from pathlib import Path
 
 import pytest
 
+from deeptutor.multi_user.paths import get_owner_secrets_dir
 from deeptutor.services import personal_providers as pp
 
 
@@ -55,7 +56,7 @@ def test_policy_round_trips_through_system_settings(policy_on) -> None:
 
 def test_disabled_policy_blocks_writes_and_reads(mu_isolated_root, as_user) -> None:
     with as_user("u_alice"):
-        service = pp.get_personal_provider_service()
+        service = pp.get_personal_provider_service(get_owner_secrets_dir())
         with pytest.raises(pp.PersonalProviderError) as exc:
             _save(service)
         assert exc.value.http_status == 403
@@ -67,19 +68,19 @@ def test_disabled_policy_blocks_writes_and_reads(mu_isolated_root, as_user) -> N
 
 def test_disabled_policy_preserves_an_existing_secret(policy_on, as_user, monkeypatch) -> None:
     with as_user("u_alice"):
-        _save(pp.get_personal_provider_service())
+        _save(pp.get_personal_provider_service(get_owner_secrets_dir()))
         secret_path = _only_secret_file(policy_on)
         assert secret_path.exists()
     monkeypatch.setattr(pp, "personal_providers_enabled", lambda: False)
     with as_user("u_alice"):
         with pytest.raises(pp.PersonalProviderError):
-            pp.get_personal_provider_service().delete("openai")
+            pp.get_personal_provider_service(get_owner_secrets_dir()).delete("openai")
     assert secret_path.exists(), "disabling the policy must not delete a stored key"
 
 
 def test_save_stores_key_only_in_owner_secrets(policy_on, as_user) -> None:
     with as_user("u_alice"):
-        row = _save(pp.get_personal_provider_service())
+        row = _save(pp.get_personal_provider_service(get_owner_secrets_dir()))
     assert row["has_key"] is True
     assert "api_key" not in row
 
@@ -99,7 +100,7 @@ def test_save_stores_key_only_in_owner_secrets(policy_on, as_user) -> None:
 
 def test_public_view_never_leaks_the_key(policy_on, as_user) -> None:
     with as_user("u_alice"):
-        service = pp.get_personal_provider_service()
+        service = pp.get_personal_provider_service(get_owner_secrets_dir())
         _save(service)
         rows = service.list_public()
     assert len(rows) == 1
@@ -111,16 +112,16 @@ def test_public_view_never_leaks_the_key(policy_on, as_user) -> None:
 
 def test_one_account_cannot_see_anothers_key(policy_on, as_user) -> None:
     with as_user("u_alice"):
-        _save(pp.get_personal_provider_service())
+        _save(pp.get_personal_provider_service(get_owner_secrets_dir()))
     with as_user("u_bob"):
-        assert pp.get_personal_provider_service().list_public() == []
+        assert pp.get_personal_provider_service(get_owner_secrets_dir()).list_public() == []
     bob_secrets = policy_on / "data" / "system" / "user-secrets" / "u_bob"
     assert not bob_secrets.exists() or not list(bob_secrets.rglob("*.v1.json"))
 
 
 def test_delete_removes_only_the_named_provider(policy_on, as_user) -> None:
     with as_user("u_alice"):
-        service = pp.get_personal_provider_service()
+        service = pp.get_personal_provider_service(get_owner_secrets_dir())
         _save(service, "openai")
         _save(service, "azure", label="Azure")
         result = service.delete("openai")
@@ -144,14 +145,14 @@ def test_delete_removes_only_the_named_provider(policy_on, as_user) -> None:
 def test_save_rejects_inward_or_invalid_base_url(policy_on, as_user, base_url) -> None:
     with as_user("u_alice"):
         with pytest.raises(pp.PersonalProviderError) as exc:
-            _save(pp.get_personal_provider_service(), base_url=base_url)
+            _save(pp.get_personal_provider_service(get_owner_secrets_dir()), base_url=base_url)
         assert exc.value.code in {"base_url_not_allowed"}
     assert _only_secret_file(policy_on) is None
 
 
 def test_save_rejects_unknown_binding_and_bad_id(policy_on, as_user) -> None:
     with as_user("u_alice"):
-        service = pp.get_personal_provider_service()
+        service = pp.get_personal_provider_service(get_owner_secrets_dir())
         with pytest.raises(pp.PersonalProviderError) as binding_exc:
             _save(service, binding="not_a_provider")
         assert binding_exc.value.code == "unsupported_binding"
@@ -170,7 +171,7 @@ def test_secret_file_is_owner_private(policy_on, as_user) -> None:
     import stat
 
     with as_user("u_alice"):
-        _save(pp.get_personal_provider_service())
+        _save(pp.get_personal_provider_service(get_owner_secrets_dir()))
     secret_path = _only_secret_file(policy_on)
     mode = stat.S_IMODE(secret_path.stat().st_mode)
     assert mode & (stat.S_IRWXG | stat.S_IRWXO) == 0, "secret file must not be group/world readable"

@@ -258,17 +258,8 @@ _SERVICE_INSTANCES: dict[str, PersonalProviderService] = {}
 _SERVICE_LOCK = threading.Lock()
 
 
-def get_personal_provider_service() -> PersonalProviderService:
-    """The service for the account owning the current scope.
-
-    Owner resolution is shared with the credential store via
-    :func:`get_owner_secrets_dir`, so a partner turn lands on the directory of
-    the human who owns it and a credential can never be keyed to one account
-    while written under another.
-    """
-    from deeptutor.multi_user.paths import get_owner_secrets_dir
-
-    secrets_root = get_owner_secrets_dir()
+def get_personal_provider_service(secrets_root: Path) -> PersonalProviderService:
+    """Cache stores by the owner directory resolved at the request boundary."""
     key = str(secrets_root)
     with _SERVICE_LOCK:
         service = _SERVICE_INSTANCES.get(key)
