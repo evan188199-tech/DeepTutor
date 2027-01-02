@@ -27,6 +27,15 @@ deeptutor start
 ```
 
 
+### 学习账户权限
+
+学习账户默认可以使用聊天和阅读，监护人可以调整授权。共享书籍单独授权。
+只允许阅读的账户仍能修改个人显示偏好、查看自己的工作区列表。
+学习入口的授权不包含其他用户的数据或服务器管理权限。
+
+服务端按请求方法和匹配到的路由逐项检查。例如，学习者可以浏览已授权的知识库，
+但不能更改索引配置。新增操作在审阅前默认拒绝。
+
 ## admin 能看到什么
 
 - **完整的设置页面**，在 `/settings` —— 管理可复用的 vendor Connections，以及 LLM、Task Models、embedding、search、TTS、STT、图像与视频服务的 profiles。Task Models 负责会话标题、Home 起始建议、阅读辅助以及 Math Animator/Video Lesson 修复；留空时继承 LLM。
@@ -59,7 +68,7 @@ data/
 │   ├── guardians.json           # Guardian ↔ learner 授权关系
 │   ├── grants/<uid>.json        # 每个用户的资源授权（admin 管理）
 │   ├── audit/usage.jsonl        # 审计追踪
-│   └── user-secrets/<owner>/    # 按归属账号存放的凭据（Codex OAuth 令牌）
+│   └── user-secrets/<owner>/    # 按归属账号存放的凭据（Codex OAuth 令牌、反馈用的 GitHub 关联信息）
 ├── cli-apps/                    # 已安装的 CLI 应用（沙箱内只读）
 ├── users/<uid>/
 │   ├── user/

@@ -271,3 +271,10 @@ def test_architect_prompt_describes_the_interleaved_page(language) -> None:
 
     assert "5-20" in system_prompt
     assert "200-2500" in system_prompt
+
+
+@pytest.mark.asyncio
+async def test_long_sections_share_one_page_budget(monkeypatch):
+    item = {"type": "section", "params": {"target_words": 2500}}
+    lengths = _section_words(await _plan(monkeypatch, [item] * 20))
+    assert min(lengths) >= 150 and sum(lengths) <= 3600

@@ -357,6 +357,15 @@ def _size_sections(plan: list[tuple[BlockType, dict[str, Any]]]) -> None:
     )
     for params in sections:
         params["target_words"] = _requested_section_words(params.get("target_words")) or share
+    total = sum(p["target_words"] for p in sections)
+    if total > _DEFAULT_PAGE_WORDS:
+        # Preserve section proportions above the minimum within the page budget.
+        floor = len(sections) * _MIN_SECTION_WORDS
+        for p in sections:
+            extra = p["target_words"] - _MIN_SECTION_WORDS
+            p["target_words"] = _MIN_SECTION_WORDS + extra * (_DEFAULT_PAGE_WORDS - floor) // (
+                total - floor
+            )
 
 
 def _architect_prompts(language: str) -> tuple[str, str]:
