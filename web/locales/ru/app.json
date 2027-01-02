@@ -7695,5 +7695,19 @@
   "Remove marked area": "Удалить выделенную область",
   "Area on page {{page}}": "Область на странице {{page}}",
   "Insert result {{result}}": "Вставить результат {{result}}",
-  "Copy result {{result}}": "Копировать результат {{result}}"
+  "Copy result {{result}}": "Копировать результат {{result}}",
+  "All colours": "Все цвета",
+  "Annotated original when available, otherwise the marks": "Оригинал с пометками, если доступен, иначе пометки",
+  "Change colour": "Изменить цвет",
+  "Could not copy to the clipboard.": "Не удалось скопировать в буфер обмена.",
+  "Document order": "Порядок документа",
+  "Download annotated PDF": "Скачать PDF с пометками",
+  "Download as Markdown": "Скачать в формате Markdown",
+  "Filter by colour": "Фильтр по цвету",
+  "No matching annotations": "Нет подходящих аннотаций",
+  "Search annotations…": "Поиск аннотаций…",
+  "Select annotations": "Выбрать аннотации",
+  "Some annotations could not be removed.": "Не удалось удалить некоторые аннотации.",
+  "This annotation was removed. Copy your draft before closing.": "Аннотация удалена. Скопируйте черновик перед закрытием.",
+  "Try a different word, or clear the search.": "Попробуйте другое слово или очистите поиск."
 }
