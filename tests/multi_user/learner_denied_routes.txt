@@ -137,6 +137,7 @@ POST /api/knowledge-bases/{kb_name}/zotero-source
 DELETE /api/knowledge-bases/{kb_name}/zotero-source/{source_id}
 GET /api/knowledge-bases/{kb_name}/zotero-sources
 GET /api/learning-journal
+POST /api/mastery-paths/topics/reference-preview
 GET /api/memory/backup
 GET /api/memory/doc/{layer}/{key}
 PUT /api/memory/doc/{layer}/{key}

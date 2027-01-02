@@ -58,7 +58,7 @@
       "sha256": "0bfd755f683d67da9599096b6340068c01bc41a1ab60c252f8045a940e0e4b13"
     },
     "mastery_path.py": {
-      "sha256": "02c28179c14ab79ec7a828a37cc1824bacca627212ac7cd77c12531afa89b4dc"
+      "sha256": "f39eb294027ac71d821a43dc21cf1b4d08719b4d417e18bb89f63bd283769555"
     },
     "mcp_settings.py": {
       "sha256": "4787a534650f000b20f15ba7749506c4579901f3ceff1f9a0a680033406d569e"
@@ -1500,6 +1500,14 @@
       {
         "path": "/topics/draft",
         "name": "generate_topic_route",
+        "kind": "http",
+        "methods": [
+          "POST"
+        ]
+      },
+      {
+        "path": "/topics/reference-preview",
+        "name": "preview_prior_learning",
         "kind": "http",
         "methods": [
           "POST"
