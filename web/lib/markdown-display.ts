@@ -1,5 +1,6 @@
 "use client";
 
+import { normalizeNoteHref } from "./note-href";
 import { mapMarkdownProse } from "./markdown-fences";
 import { MATH_SPAN_REGEX } from "./math-spans";
 
@@ -209,6 +210,10 @@ export function markdownUrlTransform(
     SAFE_RASTER_DATA_IMAGE_REGEX.test(value)
   ) {
     return value;
+  }
+
+  if (key === "href") {
+    value = normalizeNoteHref(value);
   }
 
   const colon = value.indexOf(":");

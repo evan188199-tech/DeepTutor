@@ -60,7 +60,6 @@ import {
   useReadingActions,
   type ReadingActionCard,
 } from "@/components/reading/reading-actions-context";
-import { ReadingActionCards } from "./ReadingActionCards";
 import { ReadingComposer } from "./ReadingComposer";
 import { useModelMenuEscape } from "./useModelMenuEscape";
 import { CompanionWelcome } from "./WorkspaceChrome";
@@ -68,6 +67,11 @@ import {
   useWorkspaceMenuSection,
   type WorkspaceMenuItem,
 } from "@/components/reading/workspace-menu-context";
+
+const ReadingActionCards = dynamic(
+  () => import("./ReadingActionCards").then((module) => module.ReadingActionCards),
+  { ssr: false },
+);
 
 const ChatMessageList = dynamic(
   () =>
@@ -469,11 +473,13 @@ export function ReadingCompanion({
         ) : hasCards ? null : (
           <CompanionWelcome hasMaterial={Boolean(material)} />
         )}
-        <ReadingActionCards
-          selection={selection}
-          sessionId={state.sessionId}
-          onFollowUp={followUpCard}
-        />
+        {hasCards && (
+          <ReadingActionCards
+            selection={selection}
+            sessionId={state.sessionId}
+            onFollowUp={followUpCard}
+          />
+        )}
         <div ref={messagesEndRef} className="h-px" />
       </div>
 
