@@ -6,6 +6,8 @@ import { useTranslation } from 'react-i18next'
 import type { ApiFormat, ProviderOption, ServiceName } from '@/lib/model-catalog-types'
 import { defaultBaseUrl, type ConnectionValues } from '@/lib/provider-catalog'
 import { findQuickPreset, keyPageUrl, regionOfUrl, regionUrl } from '@/lib/quick-setup-presets'
+import { CHATGPT_PLAN_PROVIDER } from '@/lib/chatgpt-plan'
+import { ChatGPTPlanCard } from './ChatGPTPlanCard'
 import { CodeBuddyAuthCard } from './CodeBuddyAuthCard'
 import { CodexOAuthCard } from './CodexOAuthCard'
 import { GitHubCopilotAuthCard } from './GitHubCopilotAuthCard'
@@ -100,7 +102,8 @@ function KeyField({
 }
 
 /** The account card of a vendor that signs in instead of taking a key. */
-export function ProviderSignIn({ provider }: { provider: string }) {
+export function ProviderSignIn({ provider, children }: { provider: string; children?: ReactNode }) {
+  if (provider === CHATGPT_PLAN_PROVIDER) return <ChatGPTPlanCard>{children}</ChatGPTPlanCard>
   if (provider === 'openai_codex') return <CodexOAuthCard />
   if (provider === 'github_copilot') return <GitHubCopilotAuthCard />
   if (provider === 'codebuddy') return <CodeBuddyAuthCard />

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, WebContentsView, Menu, Tray, ipcMain, shell, dialog, session, nativeImage, nativeTheme, screen } from 'electron';
+import { app, BrowserWindow, WebContentsView, Menu, Tray, ipcMain, shell, dialog, session, nativeImage, nativeTheme, screen, safeStorage } from 'electron';
 import { fork } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync, watch } from 'node:fs';
@@ -15,6 +15,8 @@ import { createContentZoom } from './content-zoom.mjs';
 import { minWindowSize, restoreWindowBounds } from './window-bounds.mjs';
 import { createWindowTray } from './window-tray.mjs';
 import { killTree, withinTime } from './processes.mjs';
+import { planRequestDecision } from './chatgpt-plan-request.mjs';
+import { prepareChatGPTPlanVault } from './chatgpt-plan-vault.mjs';
 
 app.setName('Open DeepTutor');
 if (WINDOWS) app.setAppUserModelId('org.deeptutor.open-desktop');
@@ -58,6 +60,11 @@ let window;
 let view;
 let contentVisible = false;
 let worker;
+let planSessionToken;
+let planVaultReady = false;
+let planFrontendURL;
+let planRuntimeAuthenticated = false;
+let planRuntimeURL;
 let state = { phase: 'starting', step: 'opening' };
 const PRIMARY_LANGUAGES = [
   { code: 'zh', label: '简体中文' },
@@ -219,6 +226,11 @@ function publish() {
 
 function status(next) {
   state = { ...state, ...next };
+  if (['error', 'stopping', 'stopped'].includes(next.phase)) {
+    planSessionToken = undefined;
+    planRuntimeAuthenticated = false;
+    planRuntimeURL = undefined;
+  }
   if (next.phase && next.phase !== 'ready') hideContent();
   publish();
 }
@@ -626,6 +638,7 @@ function hideContent() {
   clearTimeout(chromeSyncTimer);
   chromeSyncGeneration += 1;
   contentVisible = false;
+  planFrontendURL = undefined;
   const current = view;
   view = undefined;
   if (!current) return;
@@ -693,6 +706,8 @@ async function openContent(ready, installed) {
     partition: ready.remote ? remotePartition(origin) : 'persist:deeptutor',
   } });
   view = nextView;
+  // The web page can request plan status before the splash hands off to it.
+  planFrontendURL = planRuntimeURL === ready.url ? ready.url : undefined;
   nextView.setBackgroundColor(currentChromeBackground());
   nextView.setVisible(false);
   const content = nextView.webContents;
@@ -754,7 +769,7 @@ async function openContent(ready, installed) {
     layout();
     nextView.setVisible(true);
     contentVisible = true;
-    status(ready);
+    status({ ...ready, planAuthenticated: planRuntimeAuthenticated });
     content.focus();
     if (WINDOWS) {
       buildMenu();
@@ -773,6 +788,10 @@ function trustedShell(event) {
 async function stopWorker() {
   const previous = worker;
   worker = undefined;
+  planRuntimeAuthenticated = false;
+  planRuntimeURL = undefined;
+  planSessionToken = undefined;
+  planFrontendURL = undefined;
   if (!previous || previous.exitCode !== null) return;
   await new Promise(resolve => {
     // Windows cannot signal the worker, so a stuck worker is ended with its services.
@@ -784,8 +803,33 @@ async function stopWorker() {
   });
 }
 
+async function chatGPTPlanKey() {
+  // No platform fallback may write a vault key in plaintext.
+  if ((process.platform !== 'darwin' && !WINDOWS) || !safeStorage.isEncryptionAvailable()) return undefined;
+  const keyFile = path.join(userRoot, 'chatgpt-plan-key.enc');
+  try {
+    return safeStorage.decryptString(await readFile(keyFile));
+  } catch (error) {
+    if (error.code !== 'ENOENT') return undefined;
+    const key = randomBytes(32).toString('base64url') + '=';
+    await mkdir(userRoot, { recursive: true, mode: 0o700 });
+    await writeFile(keyFile, safeStorage.encryptString(key), { mode: 0o600, flag: 'wx' });
+    return key;
+  }
+}
+
 async function launchRuntime(installed) {
   const config = bundleConfig(installed.destination, runtimeHome, installed.manifest.runtimeId);
+  // Never prevent regular Desktop startup if the OS key store is locked.
+  // Older cores cannot safely read the versioned revocation queue. Keep the
+  // vault available for the next compatible core without enabling OAuth there.
+  const isolatedVault = installed.manifest.chatGPTPlanVaultVersion === 2
+    && installed.manifest.chatGPTPlanReadyVersion === 1;
+  const planKey = process.env.DEEPTUTOR_CHATGPT_PLAN_ENABLED === '1' && isolatedVault && planVaultReady ? await chatGPTPlanKey().catch(() => undefined) : undefined;
+  planRuntimeAuthenticated = false;
+  planRuntimeURL = undefined;
+  planFrontendURL = undefined;
+  planSessionToken = planKey ? randomBytes(32).toString('base64url') : undefined;
   const child = fork(path.join(sourceDirectory, 'supervisor.mjs'), [], {
     execPath: config.nodePath, stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
     env: {
@@ -800,19 +844,34 @@ async function launchRuntime(installed) {
     child.on('message', next => {
       if (worker !== child || quitting) return;
       if (next.phase === 'ready') {
-        if (!ready) { ready = true; resolve(next); }
+        const recovered = ready && !planRuntimeAuthenticated && next.planAuthenticated === true;
+        planRuntimeAuthenticated = next.planAuthenticated === true;
+        if (!ready) {
+          planRuntimeURL = planRuntimeAuthenticated ? next.url : undefined;
+          ready = true;
+          resolve(next);
+        }
+        planFrontendURL = view && planRuntimeURL === next.url ? next.url : undefined;
+        if (recovered && planFrontendURL && !view.webContents.isDestroyed()) {
+          void view.webContents.executeJavaScript(
+            "window.dispatchEvent(new Event('deeptutor:runtime-recovered'))"
+          ).catch(console.error);
+        }
         return;
       }
       status(next);
       if (next.phase === 'error' && !ready) reject(new Error(next.message));
     });
-    child.once('error', reject);
+    child.once('error', error => {
+      if (worker === child && !quitting) status({ phase: 'error', step: null, message: error.message });
+      if (!ready) reject(error);
+    });
     child.once('exit', code => {
       if (worker !== child || quitting) return;
       status({ phase: 'error', step: null, message: t('workerExited', { code }) });
       if (!ready) reject(new Error(state.message));
     });
-    child.send({ type: 'start', config, logPath, cachePath: path.join(userRoot, 'cache', installed.manifest.runtimeId) });
+    child.send({ type: 'start', config, logPath, planKey, planSessionToken, cachePath: path.join(userRoot, 'cache', installed.manifest.runtimeId) });
   });
 }
 
@@ -873,6 +932,13 @@ async function boot() {
   try {
     status({ phase: 'starting', step: 'starting' });
     await stopWorker();
+    planVaultReady = false;
+    try {
+      await prepareChatGPTPlanVault(userRoot);
+      planVaultReady = true;
+    } catch {
+      console.warn('[desktop] ChatGPT Plan vault unavailable. Continuing without Plan.');
+    }
     await recoverInterruptedUpgrade();
     const { manifestFile, previous, installed, replaceUntrusted } = await startupManifest();
     try { active = await installBundle(manifestFile, userRoot, publicKey, step => status({ step })); }
@@ -1246,6 +1312,15 @@ else {
     }
   });
   const coreSession = session.fromPartition('persist:deeptutor');
+  coreSession.webRequest.onBeforeSendHeaders((details, callback) => {
+    const contents = view?.webContents;
+    callback(planRequestDecision(details, {
+      sessionToken: planSessionToken,
+      frontendURL: planFrontendURL,
+      contentsId: contents?.id,
+      mainFrame: contents?.mainFrame,
+    }, planRuntimeAuthenticated));
+  });
   // The web UI reads this marker to name the client, e.g. "Open DeepTutor for MacOS with Apple Silicon".
   coreSession.setUserAgent(`${coreSession.getUserAgent()} ${agentMarker(app.getVersion())}`);
   // Clipboard writes belong to the app's own page. A popup or any other page in

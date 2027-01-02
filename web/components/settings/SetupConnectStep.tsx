@@ -2,6 +2,7 @@
 
 import { useState, type FormEvent } from 'react'
 import { ArrowRight, Loader2 } from 'lucide-react'
+import { CHATGPT_PLAN_PROVIDER } from '@/lib/chatgpt-plan'
 import { useTranslation } from 'react-i18next'
 import ProviderIcon from '@/components/common/ProviderIcon'
 import { useSettings } from '@/features/settings/store/SettingsStore'
@@ -20,7 +21,7 @@ import type { ProviderProbeInput } from '@/lib/provider-probe'
 import type { ProviderSource } from '@/lib/provider-registry'
 import { findQuickPreset, vendorForKey } from '@/lib/quick-setup-presets'
 import { randomUuid } from '@/lib/random-uuid'
-import { ConnectionFields } from './ConnectionFields'
+import { ConnectionFields, ProviderSignIn } from './ConnectionFields'
 import { ProviderServices } from './ProviderServices'
 import {
   CONNECTION_PROBLEMS,
@@ -134,6 +135,20 @@ export function SetupConnectStep({
     else setFailure(result)
   }
 
+  const back = (
+    <button type="button" disabled={saving} onClick={onBack} className={registryButton}>
+      {t('Back')}
+    </button>
+  )
+  // Plan registration owns its forms. Keep it outside the API key form.
+  if (option.value === CHATGPT_PLAN_PROVIDER)
+    return (
+      <div className="space-y-4">
+        <ProviderSignIn provider={option.value} />
+        {back}
+      </div>
+    )
+
   // Codex signs in through its own account entry, which appears once it is done.
   const managed = option.value === 'openai_codex'
   const others = source ? [] : saved
@@ -232,9 +247,7 @@ export function SetupConnectStep({
             )}
           </button>
         )}
-        <button type="button" disabled={saving} onClick={onBack} className={registryButton}>
-          {t('Back')}
-        </button>
+        {back}
       </div>
     </form>
   )

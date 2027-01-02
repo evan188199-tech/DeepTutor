@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { beforeEach, expect, it, vi } from 'vitest'
 import UsageSettingsSection from '@/features/settings/sections/UsageSettingsSection'
 import UsageActivity from '@/features/settings/components/UsageActivity'
+import { CHATGPT_PLAN_PROVIDER, CHATGPT_PLAN_USAGE_URL } from '@/lib/chatgpt-plan'
 import {
   activityCalendar,
   countedServices,
@@ -11,7 +12,15 @@ import {
   type ServiceUsage,
   type UsageStatistics,
 } from '@/lib/usage-statistics'
-const mocks = vi.hoisted(() => ({ fetch: vi.fn(), push: vi.fn(), search: 'year=2024' }))
+const mocks = vi.hoisted(() => ({
+  fetch: vi.fn(),
+  push: vi.fn(),
+  search: 'year=2024',
+  providers: { llm: [] as { value: string }[] },
+}))
+vi.mock('@/features/settings/store/SettingsStore', () => ({
+  useSettings: () => ({ providers: mocks.providers }),
+}))
 vi.mock('@/lib/usage-statistics', async original => ({
   ...(await original<object>()),
   fetchUsageStatistics: mocks.fetch,
@@ -83,6 +92,7 @@ const data: UsageStatistics = {
 }
 beforeEach(() => {
   mocks.search = 'year=2024'
+  mocks.providers.llm = []
   mocks.fetch.mockReset()
   mocks.push.mockReset()
 })
@@ -182,9 +192,11 @@ it('supports day selection and keyboard movement across weeks', () => {
   expect(screen.getByRole('button', { name: /2024-03-07/ })).toHaveFocus()
 })
 it('loads yearly totals and persists navigation in the URL', async () => {
+  mocks.providers.llm = [{ value: CHATGPT_PLAN_PROVIDER }]
   mocks.fetch.mockResolvedValue(data)
   render(<UsageSettingsSection />)
   expect(await screen.findByText('glm-test')).toBeVisible()
+  expect(screen.getByRole('link', { name: 'Manage ChatGPT usage' })).toHaveAttribute('href', CHATGPT_PLAN_USAGE_URL)
   expect(screen.getAllByText('50.0%')).toHaveLength(2)
   fireEvent.click(screen.getByRole('button', { name: 'Previous year' }))
   expect(mocks.push).toHaveBeenCalledWith('/settings/usage?year=2023', { scroll: false })
@@ -193,6 +205,7 @@ it('shows errors and retries instead of presenting failure as zero usage', async
   mocks.fetch.mockRejectedValueOnce(new Error('offline')).mockResolvedValue(data)
   render(<UsageSettingsSection />)
   expect(await screen.findByRole('alert')).toHaveTextContent('Unable to load usage statistics.')
+  expect(screen.queryByRole('link', { name: 'Manage ChatGPT usage' })).toBeNull()
   expect(screen.getByRole('alert')).toHaveTextContent('offline')
   expect(screen.queryByText('No recorded model usage for this year.')).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }))

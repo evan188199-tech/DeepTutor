@@ -343,6 +343,11 @@ GET /api/settings/presets
 POST /api/settings/presets/{preset_id}/draft
 GET /api/settings/profile
 POST /api/settings/profile/diff
+GET /api/settings/providers/chatgpt-plan/models
+POST /api/settings/providers/chatgpt-plan/search-preview
+GET /api/settings/providers/chatgpt-plan/status
+POST /api/settings/providers/chatgpt-plan/web-search
+POST /api/settings/providers/chatgpt-plan/{action}
 POST /api/settings/providers/codebuddy/auth/cancel
 POST /api/settings/providers/codebuddy/auth/logout
 POST /api/settings/providers/codebuddy/auth/start

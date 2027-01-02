@@ -22,6 +22,11 @@
       "sha256": "bf96c5c287da443c310570db48a270121af57d559f849227aea27cc61b86f244",
       "source": "@lobehub/icons-static-svg 1.95.1 (MIT)"
     },
+    "chatgpt-button-white-21.svg": {
+      "url": "https://raw.githubusercontent.com/openai/sign-in-with-chatgpt-devkit/0a36fefeb913055c8c7a1a29b63d82b96b2e841a/assets/brand/chatgpt-button-white-21.svg",
+      "sha256": "568ce2e8701934856aaafc0ed1c3d0300f6c2ff384d0ae743dd1dea08570e12c",
+      "source": "OpenAI Sign in with ChatGPT DevKit (brand asset)"
+    },
     "firecrawl-color.svg": {
       "url": "https://unpkg.com/@lobehub/icons-static-svg@1.95.1/icons/firecrawl-color.svg",
       "sha256": "98993b111d1cb75edd0b1ce3a1e8bd3f85dcf5548072ffb959ac97ffe69ade59",
