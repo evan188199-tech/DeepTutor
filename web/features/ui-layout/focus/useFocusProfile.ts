@@ -62,12 +62,15 @@ export async function saveProfile(profile: LocalProfile): Promise<boolean> {
  */
 export async function syncProfile(): Promise<void> {
   try {
+    const initial = readLocal()
     const response = await apiFetch(apiUrl(PROFILE_URL))
     if (!response.ok) return
     const { profile: saved } = (await response.json()) as {
       profile: Pick<LocalProfile, 'name' | 'bio'> | null
     }
-    const local = decode(readLocal())
+    // A save during the fetch wins over the earlier server snapshot.
+    if (readLocal() !== initial) return
+    const local = decode(initial)
     if (!saved) {
       if (local.name || local.bio) await putProfile(local)
     } else if (saved.name !== local.name || saved.bio !== local.bio) {
