@@ -23,6 +23,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass
 import json
+import os
 from typing import Any
 
 from deeptutor.modules.catalog import module_enabled
@@ -58,6 +59,7 @@ _CONDITIONAL_MOUNT_FLAGS: dict[str, str] = {
     "task_board": "has_task_board",
     "propose_skill_install": "has_skill_attachment",
     "read_memory": "has_memory",
+    "claude_mem": "has_claude_mem",
     "list_favorites": "has_notebooks",
     "save_favorite": "has_notebooks",
     "question_bank": "has_question_bank",
@@ -194,6 +196,7 @@ class ToolMountFlags:
     #: The conversation holds an attachment a skill could be installed from.
     has_skill_attachment: bool = False
     has_memory: bool = False
+    has_claude_mem: bool = False
     has_notebooks: bool = False
     has_question_bank: bool = False
     has_skills: bool = False
@@ -397,6 +400,29 @@ def _ordered_unique(names: Iterable[str]) -> list[str]:
     return result
 
 
+def claude_mem_enabled() -> bool:
+    """Whether the user explicitly opted into the Claude-Mem tool."""
+    for env_name in ("DEEPTUTOR_CLAUDE_MEM_ENABLED", "CLAUDE_MEM_ENABLED"):
+        raw = os.environ.get(env_name, "").strip().lower()
+        if raw in {"1", "true", "yes", "on"}:
+            from deeptutor.services.config import get_runtime_settings_service
+            from deeptutor.services.workspace.context import current_workspace_id
+
+            if (
+                not os.getenv("CLAUDE_MEM_PROJECT", "").strip()
+                or current_workspace_id()
+                or os.getenv("POCKETBASE_URL")
+            ):
+                return False
+            service = get_runtime_settings_service()
+            return not any(
+                service.load_auth(include_process_overrides=v)["enabled"] for v in (False, True)
+            )
+        if raw in {"0", "false", "no", "off"}:
+            return False
+    return False
+
+
 def user_has_memory() -> bool:
     """Whether the active user has any L3 memory content.
 
@@ -511,6 +537,7 @@ __all__ = [
     "ToolMountFlags",
     "WORKSPACE_BASELINE_TOOLS",
     "admin_enabled_optional_tools",
+    "claude_mem_enabled",
     "compose_enabled_tools",
     "default_optional_tools",
     "partner_can_record_questions",
