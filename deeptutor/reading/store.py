@@ -1473,9 +1473,10 @@ class ReadingStore:
         Read-modify-write under the material lock, so two rapid highlights from
         the same reader cannot clobber each other.
         """
-        # Reject a nonexistent material before creating its persistent lock
-        # file; validation repeats under the lock to guard a concurrent revision.
-        self.manifest(material_id)
+        # A staged deletion temporarily removes the manifest. If this material
+        # already has a lock, wait for commit or rollback before checking it.
+        if not (self.root / _LOCK_DIR / f"{self._content_id(material_id)}.lock").exists():
+            self.manifest(material_id)
         with self._locked(material_id):
             return self._save_annotation_locked(material_id, annotation)
 
