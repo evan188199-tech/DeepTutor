@@ -1164,6 +1164,18 @@ Generated from `deeptutor/modules/manifests/*.json` and `deeptutor/api/router_in
 | `PUT` | `/api/multi-user/users/{user_id}/book-permission` |
 | `POST` | `/api/multi-user/admin/skills/install` |
 | `GET` | `/api/multi-user/users` |
+| `GET` | `/api/multi-user/groups` |
+| `POST` | `/api/multi-user/groups` |
+| `GET` | `/api/multi-user/groups/{group_id}` |
+| `PUT` | `/api/multi-user/groups/{group_id}/members` |
+| `PUT` | `/api/multi-user/groups/{group_id}/members/{username}/password` |
+| `GET` | `/api/multi-user/groups/{group_id}/report` |
+| `DELETE` | `/api/multi-user/groups/{group_id}` |
+| `POST` | `/api/multi-user/groups/{group_id}/members` |
+| `DELETE` | `/api/multi-user/groups/{group_id}/members/{username}` |
+| `PUT` | `/api/multi-user/groups/{group_id}/members/{username}/grants` |
+| `GET` | `/api/multi-user/groups/{group_id}/grantable` |
+| `GET` | `/api/multi-user/groups/{group_id}/members/{username}/grants` |
 
 #### `plugins:router` — `/api/plugins` · public
 

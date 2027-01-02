@@ -13,7 +13,7 @@
       "sha256": "ccf9d4db44b19a2899e38bf6452f47fc115910c75053c167c3db36ef767ae29e"
     },
     "auth.py": {
-      "sha256": "b03dc9f7c076d55a69c4c41b6452d02969c8fd2000ee9fbb0150efb0e2d6ff7e"
+      "sha256": "4e4fcc98b841eab15ddad3ddb29bf27235a5869e85050d88decffa81a437a8f2"
     },
     "book.py": {
       "sha256": "c36b9f352f37a23c4d6f04c8381479ac98e18eca87cd9f4a3d9e7f9b030019ea"
@@ -73,7 +73,7 @@
       "sha256": "83770b4c55edb92293a8a3e85067906b32cb0f999546fbc8d0c61f7e77b531ae"
     },
     "multi_user.py": {
-      "sha256": "5ed4b35fe41df61e9265399340b4fd41a4d13c758f08e17ff2f721b4aae36983"
+      "sha256": "f6af73898be52189ef8ccc206d187295e152777a2e8e10cdb82f01dcdca8464d"
     },
     "notebook.py": {
       "sha256": "ecfcfcea554f48da3be220d4031d46b4d257ba3bffd384fc236ce241eacd1848"
@@ -580,6 +580,102 @@
       {
         "path": "/users",
         "name": "multi_user_list_users",
+        "kind": "http",
+        "methods": [
+          "GET"
+        ]
+      },
+      {
+        "path": "/groups",
+        "name": "list_groups_endpoint",
+        "kind": "http",
+        "methods": [
+          "GET"
+        ]
+      },
+      {
+        "path": "/groups",
+        "name": "create_group_endpoint",
+        "kind": "http",
+        "methods": [
+          "POST"
+        ]
+      },
+      {
+        "path": "/groups/{group_id}",
+        "name": "get_group_endpoint",
+        "kind": "http",
+        "methods": [
+          "GET"
+        ]
+      },
+      {
+        "path": "/groups/{group_id}/members",
+        "name": "put_group_members",
+        "kind": "http",
+        "methods": [
+          "PUT"
+        ]
+      },
+      {
+        "path": "/groups/{group_id}/members/{username}/password",
+        "name": "reset_group_member_password",
+        "kind": "http",
+        "methods": [
+          "PUT"
+        ]
+      },
+      {
+        "path": "/groups/{group_id}/report",
+        "name": "group_report",
+        "kind": "http",
+        "methods": [
+          "GET"
+        ]
+      },
+      {
+        "path": "/groups/{group_id}",
+        "name": "delete_group_endpoint",
+        "kind": "http",
+        "methods": [
+          "DELETE"
+        ]
+      },
+      {
+        "path": "/groups/{group_id}/members",
+        "name": "create_group_member",
+        "kind": "http",
+        "methods": [
+          "POST"
+        ]
+      },
+      {
+        "path": "/groups/{group_id}/members/{username}",
+        "name": "remove_group_member",
+        "kind": "http",
+        "methods": [
+          "DELETE"
+        ]
+      },
+      {
+        "path": "/groups/{group_id}/members/{username}/grants",
+        "name": "put_group_member_grants",
+        "kind": "http",
+        "methods": [
+          "PUT"
+        ]
+      },
+      {
+        "path": "/groups/{group_id}/grantable",
+        "name": "group_grantable_resources",
+        "kind": "http",
+        "methods": [
+          "GET"
+        ]
+      },
+      {
+        "path": "/groups/{group_id}/members/{username}/grants",
+        "name": "get_group_member_grants",
         "kind": "http",
         "methods": [
           "GET"
