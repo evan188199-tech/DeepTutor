@@ -22,6 +22,7 @@ from deeptutor.multi_user.learning_access import current_learning_policy
 from deeptutor.multi_user.partner_access import visible_partners
 from deeptutor.multi_user.paths import user_context
 from deeptutor.services.auth import TokenPayload
+from deeptutor.services.settings.chat_consult import WorkspaceChatDefaults
 from deeptutor.services.workspace import (
     WorkspaceError,
     WorkspaceItem,
@@ -96,6 +97,7 @@ class WorkspacePathPayload(BaseModel):
 
 
 class CreateWorkspacePayload(BaseModel):
+    chat_defaults: WorkspaceChatDefaults | None = None
     instructions: str | None = Field(default=None, max_length=MAX_WORKSPACE_INSTRUCTIONS_CHARS)
     resources: WorkspaceResources | None = None
     name: str = Field(min_length=1, max_length=100)
@@ -103,6 +105,7 @@ class CreateWorkspacePayload(BaseModel):
 
 
 class UpdateWorkspacePayload(BaseModel):
+    chat_defaults: WorkspaceChatDefaults | None = None
     instructions: str | None = Field(default=None, max_length=MAX_WORKSPACE_INSTRUCTIONS_CHARS)
     resources: WorkspaceResources | None = None
     name: str | None = Field(default=None, min_length=1, max_length=100)
@@ -114,6 +117,7 @@ class DataMigrationPayload(BaseModel):
     target_workspace_id: str = ""
     features: list[str] = Field(min_length=1)
     include_historical: bool = False
+    include_task_board: bool = False
     session_ids: list[str] | None = Field(default=None, min_length=1, max_length=1000)
 
 
@@ -195,6 +199,7 @@ async def export_workspace_data(payload: DataMigrationPayload) -> dict:
         payload.source_workspace_id,
         payload.features,
         include_historical=payload.include_historical,
+        include_task_board=payload.include_task_board,
     )
 
 
@@ -231,6 +236,16 @@ async def download_workspace_export(operation_id: str) -> FileResponse:
 class DataImportPayload(BaseModel):
     preview_id: str = Field(min_length=32, max_length=32)
     workspace_name: str = Field(min_length=1, max_length=100)
+
+
+def _restore_mastery(source, workspace, rebind):
+    try:
+        from deeptutor.learning.portable import restore_mastery
+    except ImportError as exc:
+        raise WorkspaceError(
+            "Install the learning module before importing Mastery Path data."
+        ) from exc
+    return restore_mastery(source, workspace, rebind)
 
 
 async def _limited_body(request: Request, limit: int):
@@ -293,7 +308,7 @@ async def preview_workspace_import(request: Request) -> dict:
         upload = form.get("file")
         if not isinstance(upload, UploadFile):
             raise HTTPException(status_code=400, detail="Choose a ZIP file to import.")
-        return await _data_operation(preview_import, upload.file)
+        return await _data_operation(preview_import, upload.file, restore_mastery=_restore_mastery)
     finally:
         await form.close()
 
@@ -302,7 +317,9 @@ async def preview_workspace_import(request: Request) -> dict:
 async def import_workspace_data(payload: DataImportPayload) -> dict:
     from deeptutor.services.workspace.data_import import import_bundle
 
-    return await _data_operation(import_bundle, payload.preview_id, payload.workspace_name)
+    return await _data_operation(
+        import_bundle, payload.preview_id, payload.workspace_name, restore_mastery=_restore_mastery
+    )
 
 
 @settings_router.get("/registrations")
@@ -320,6 +337,7 @@ async def list_workspaces() -> dict:
         if not capabilities["manage_resources"]:
             for row in rows:
                 row["resources"] = None
+                row.pop("chat_defaults", None)
         return {"root": "", "migration": None, "workspaces": rows, "capabilities": capabilities}
     except (WorkspaceError, OSError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=public_workspace_error(exc)) from exc
@@ -406,7 +424,9 @@ async def workspace_resource_catalog(workspace_id: str = "") -> dict:
 
 @settings_router.post("/registrations")
 async def create_workspace(payload: CreateWorkspacePayload) -> dict:
-    _require_workspace_edit(resources=payload.resources is not None)
+    _require_workspace_edit(
+        resources=payload.resources is not None or payload.chat_defaults is not None
+    )
     if payload.path is not None:
         _require_storage_access()
     try:
@@ -415,6 +435,9 @@ async def create_workspace(payload: CreateWorkspacePayload) -> dict:
             payload.path,
             resources=payload.resources.model_dump() if payload.resources else None,
             instructions=payload.instructions,
+            chat_defaults=payload.chat_defaults.model_dump(exclude_none=True)
+            if payload.chat_defaults
+            else None,
         )
     except (WorkspaceError, OSError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=public_workspace_error(exc)) from exc
@@ -425,20 +448,23 @@ def _public_edit_result(workspace: dict) -> dict:
     row = public_workspace_row(workspace)
     if not _capabilities()["manage_resources"]:
         row["resources"] = None
+        row.pop("chat_defaults", None)
     return row
 
 
 @settings_router.patch("/registrations/{workspace_id}")
 async def update_registered_workspace(workspace_id: str, payload: UpdateWorkspacePayload) -> dict:
-    _require_workspace_edit(resources=payload.resources is not None)
+    _require_workspace_edit(
+        resources=payload.resources is not None or payload.chat_defaults is not None
+    )
     try:
         from deeptutor.services.workspace.activity import data_activity
         from deeptutor.services.workspace.data_migration import assert_no_pending_recovery
 
-        # Instruction edits are atomic metadata updates. A running turn owns
+        # Instructions and chat defaults are atomic metadata updates. A running turn owns
         # its admitted snapshot, so these edits can coexist with its data lease.
         changes = payload.model_dump(exclude_unset=True)
-        with data_activity(exclusive=set(changes) != {"instructions"}):
+        with data_activity(exclusive=bool(changes.keys() - {"instructions", "chat_defaults"})):
             assert_no_pending_recovery(reject_unreadable=True)
             workspace = get_content_workspace_service().update_workspace(workspace_id, **changes)
     except (WorkspaceError, OSError, ValueError) as exc:

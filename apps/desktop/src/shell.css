@@ -467,3 +467,15 @@ button:not(.text-link):not(.titlebar-menu-btn):focus-visible { outline: 2px soli
   *, *::before, *::after { animation: none !important; transition: none !important; }
   .track-fill::after { display: none; }
 }
+
+.connection { width: min(340px, 100%); margin: 26px auto 0; text-align: center; }
+.connection button { width: 100%; min-height: 38px; }
+.connection form { margin-top: 22px; border-top: 1px solid var(--line); padding-top: 20px; }
+.connection label { display: block; text-align: start; font-size: 13px; }
+.connection input {
+  box-sizing: border-box; width: 100%; margin: 9px 0 12px; border: 1px solid var(--line);
+  background: var(--surface); color: var(--fg); border-radius: 9px; padding: 10px 12px;
+  font: inherit; font-size: 14px; user-select: text;
+}
+.connection input:focus { outline: 2px solid var(--ink); outline-offset: 2px; }
+.connection p { margin: 0 0 12px; font-size: 13px; color: var(--fg); }

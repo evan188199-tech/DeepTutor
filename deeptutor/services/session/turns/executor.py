@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 import contextlib
 from contextvars import Token
 import logging
@@ -16,6 +16,7 @@ from deeptutor.services.session.artifact_attachments import (
 )
 from deeptutor.services.session.message_branches import choose_branch
 from deeptutor.services.session.model_history import SOURCE_MESSAGE_METADATA_KEY
+from deeptutor.services.session.pocketbase_ownership_runtime import bind_pocketbase_turn_writer
 from deeptutor.services.session.provider_response_state import (
     normalize_provider_response_state,
 )
@@ -110,6 +111,8 @@ class TurnExecutor:
             self,
             execution: _TurnExecution,
             event: StreamEvent,
+            *,
+            persist_terminal: Callable[[dict[str, Any]], Awaitable[dict[str, Any]]] | None = None,
         ) -> dict[str, Any]: ...
 
         async def _grade_submitted_card_answer(
@@ -148,6 +151,19 @@ class TurnExecutor:
 
         async def _flush_buffered_events(self, execution: _TurnExecution) -> None: ...
 
+        async def _await_condensation(self, session_id: str) -> None: ...
+
+        def _start_post_turn_preparation(
+            self,
+            *,
+            session_id: str,
+            leaf_message_id: Any,
+            path_id: str,
+            llm_config: Any,
+            language: str,
+            active_objective: str = "",
+        ) -> None: ...
+
         async def _transition_execution(
             self,
             execution: _TurnExecution,
@@ -168,6 +184,7 @@ class TurnExecutor:
         ) -> None: ...
 
     @workspace_writer
+    @bind_pocketbase_turn_writer
     async def _run_turn(self, execution: _TurnExecution) -> None:
         payload = execution.payload
         session_id = execution.session_id
@@ -198,6 +215,7 @@ class TurnExecutor:
         generated_attachments: list[dict[str, Any]] = []
         seen_artifact_urls: set[str] = set()
         stream_done_sent = False
+        defer_cancel_recovery = False
         assistant_write: asyncio.Task[int | str] | None = None
         # Where the answer attaches, also when the turn is stopped halfway.
         parent: dict[str, Any] = {}
@@ -465,7 +483,10 @@ class TurnExecutor:
                 str(record.get("id") or ""): str(record.get("filename") or "PDF attachment")
                 for record in pdf_records
             }
-            from deeptutor.services.session.attachment_parsing import parse_chat_pdf_attachments
+            from deeptutor.services.session.attachment_parsing import (
+                attachment_delivery_metadata,
+                parse_chat_pdf_attachments,
+            )
 
             loop = asyncio.get_running_loop()
 
@@ -566,6 +587,10 @@ class TurnExecutor:
                 )
                 for r in attachment_records
             ]
+            is_chat_capability = (capability_name or "") in {"", "chat"}
+            delivery_metadata = attachment_delivery_metadata(
+                attachment_records, chat=is_chat_capability
+            )
             # DB persistence copy: drop base64 unconditionally now that the
             # original bytes live in the attachment store. Image attachments
             # used to keep base64 here (which bloated message rows); the URL
@@ -578,7 +603,6 @@ class TurnExecutor:
                 for r in attachment_records
             ]
 
-            is_chat_capability = (capability_name or "") in {"", "chat"}
             prior_user_messages = [] if is_chat_capability and new_root else None
             if is_chat_capability and not new_root:
                 from deeptutor.services.session.source_inventory import load_source_user_messages
@@ -661,8 +685,23 @@ class TurnExecutor:
                     )
                     new_root = False
 
+            from deeptutor.services.config.provider_runtime import resolve_llm_runtime_config
+
+            selection = payload.get("llm_selection")
+            background_selection = (
+                {key: value for key, value in selection.items() if key != "reasoning_effort"}
+                if isinstance(selection, dict)
+                else None
+            )
+            background_reasoning_effort = (
+                await asyncio.to_thread(
+                    resolve_llm_runtime_config,
+                    llm_selection=background_selection,
+                )
+            ).reasoning_effort
+
             llm_config = await asyncio.to_thread(
-                resolve_llm_config_for_selection, payload.get("llm_selection")
+                resolve_llm_config_for_selection, selection, conversation_reasoning=True
             )
             # Keep the scope token in the turn task that consumes and resets it.
             llm_scope_token = set_scoped_llm_config(llm_config)
@@ -677,6 +716,8 @@ class TurnExecutor:
                     return
                 await self._publish_live_event(execution, event)
 
+            if workspace_mode == WORKSPACE_MODE_MASTERY:
+                await self._await_condensation(session_id)
             if new_root:
                 # None means "all rows" to a store. An explicit null in the
                 # request means the opposite: the new question has no ancestors.
@@ -1049,6 +1090,7 @@ class TurnExecutor:
                     capability=capability_name,
                     attachments=persisted_attachment_records,
                     metadata={
+                        **delivery_metadata,
                         **_request_snapshot_metadata(
                             payload=payload,
                             content=raw_user_content,
@@ -1436,6 +1478,8 @@ class TurnExecutor:
             }
             if persisted_ids:
                 pending_done_event.metadata = {**pending_done_event.metadata, **persisted_ids}
+                if new_user_message_id is not None:
+                    pending_done_event.metadata.update(delivery_metadata)
             # A learning block's "Generate" ran a pipeline that cannot propose
             # edits itself; file its result on that block before DONE, so the
             # page finds the review as soon as it hears the turn ended.
@@ -1496,6 +1540,26 @@ class TurnExecutor:
             await self._publish_live_event(execution, pending_done_event)
             stream_done_sent = True
             await self._flush_buffered_events(execution)
+            if (
+                turn_status == "completed"
+                and workspace_mode == WORKSPACE_MODE_MASTERY
+                and assistant_message_id
+            ):
+                # The learner reads now; do the next turn's slow work meanwhile.
+                # Its usage belongs to no turn, so it starts without a tracker.
+                if usage_token is not None:
+                    current_usage.reset(usage_token)
+                    usage_token = None
+                from deeptutor.learning.lesson_prewarm import active_objective
+
+                self._start_post_turn_preparation(
+                    session_id=session_id,
+                    leaf_message_id=assistant_message_id,
+                    path_id=_mastery_path_id(payload.get("mastery_path_id")),
+                    llm_config=llm_config,
+                    language=str(payload.get("language", "en") or "en"),
+                    active_objective=active_objective(assistant_events),
+                )
             if not is_regenerate and turn_status == "completed":
                 # Title generation is post-turn metadata. Keep it after DONE
                 # so the composer and duration clock stop as soon as the
@@ -1503,13 +1567,29 @@ class TurnExecutor:
                 # open briefly so the later ``session_meta`` title update can
                 # still arrive.
                 try:
-                    current_usage.reset(usage_token)
-                    usage_token = None
-                    await self._maybe_generate_session_title(
-                        execution=execution,
-                        session_id=session_id,
-                        ui_language=str(payload.get("language", "en") or "en"),
+                    if usage_token is not None:
+                        current_usage.reset(usage_token)
+                        usage_token = None
+                    from copy import copy
+
+                    from deeptutor.services.llm.config import (
+                        reset_scoped_llm_config,
+                        set_scoped_llm_config,
                     )
+
+                    # Inherited title generation uses this model's background
+                    # default, not the interactive turn's effort (including Auto).
+                    background = copy(llm_config)
+                    background.reasoning_effort = background_reasoning_effort
+                    title_token = set_scoped_llm_config(background)
+                    try:
+                        await self._maybe_generate_session_title(
+                            execution=execution,
+                            session_id=session_id,
+                            ui_language=str(payload.get("language", "en") or "en"),
+                        )
+                    finally:
+                        reset_scoped_llm_config(title_token)
                 except Exception:
                     # Not debug: this step is the only thing that names a
                     # conversation, and it has no other error surface. Hiding
@@ -1546,21 +1626,31 @@ class TurnExecutor:
             )
             failure_code = "server_shutdown" if execution.shutdown_requested else ""
             retryable = execution.shutdown_requested
+            defer_cancel_recovery = execution.protected_pocketbase and not stream_done_sent
             if not stream_done_sent:
-                await self._publish_live_event(
-                    execution,
-                    StreamEvent(
-                        type=StreamEventType.ERROR,
-                        source=capability_name,
-                        content=terminal_error,
-                        metadata={
-                            "turn_terminal": True,
-                            "status": terminal_status,
-                            "error_code": failure_code,
-                            "retryable": retryable,
-                        },
-                    ),
-                )
+                try:
+                    await self._publish_live_event(
+                        execution,
+                        StreamEvent(
+                            type=StreamEventType.ERROR,
+                            source=capability_name,
+                            content=terminal_error,
+                            metadata={
+                                "turn_terminal": True,
+                                "status": terminal_status,
+                                "error_code": failure_code,
+                                "retryable": retryable,
+                            },
+                        ),
+                    )
+                except Exception:
+                    if not execution.protected_pocketbase:
+                        raise
+                    # Publishing may already have queued the error and tried to
+                    # flush the prefix. The final durable flush below decides.
+                    logger.warning(
+                        "Could not flush cancellation event for %s", turn_id, exc_info=True
+                    )
             with contextlib.suppress(Exception):
                 await self._flush_buffered_events(execution)
             # Best-effort: persist what the turn already produced (streamed
@@ -1568,8 +1658,8 @@ class TurnExecutor:
             # turn does not erase visible work — files the model created are
             # on disk either way and must stay reachable. Shielded because
             # we are already unwinding a cancellation. Every step is
-            # suppressed separately so the status update below always runs —
-            # a turn left "running" gets mislabelled as a restart orphan.
+            # suppressed separately. For protected turns the event prefix itself
+            # is a prerequisite for the terminal write below.
             partial_content = _persisted_answer()
             if assistant_write is not None:
                 with contextlib.suppress(Exception):
@@ -1610,6 +1700,43 @@ class TurnExecutor:
                         await asyncio.shield(
                             self.store.link_turn_message(turn_id, assistant_message_id)
                         )
+            if defer_cancel_recovery:
+                # Protected turns cannot accept ordinary events after the terminal
+                # CAS. Preserve the coordinator tail until recovery acknowledges it.
+                try:
+                    await self._flush_buffered_events(execution)
+                    if len(execution.persisted_events) != len(execution.events):
+                        raise RuntimeError("Cancellation event prefix was not fully persisted")
+                    cancel_protected = getattr(self.store, "cancel_protected_turn")
+
+                    async def _persist_cancel(done: dict[str, Any]) -> dict[str, Any]:
+                        return await cancel_protected(
+                            turn_id,
+                            status=terminal_status,
+                            error=terminal_error,
+                            failure_code=failure_code,
+                            retryable=retryable,
+                            done=done,
+                        )
+
+                    await self._publish_live_event(
+                        execution,
+                        StreamEvent(
+                            type=StreamEventType.DONE,
+                            source=capability_name,
+                            metadata={
+                                "status": terminal_status,
+                                "error_code": failure_code,
+                                "retryable": retryable,
+                            },
+                        ),
+                        persist_terminal=_persist_cancel,
+                    )
+                except Exception:
+                    logger.exception("Turn %s cancellation deferred for journal recovery", turn_id)
+                    raise asyncio.CancelledError from None
+                defer_cancel_recovery = False
+                raise
             transitioned = False
             with contextlib.suppress(Exception):
                 transitioned = await self._transition_execution(
@@ -1739,7 +1866,11 @@ class TurnExecutor:
                 coordination_task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await coordination_task
-            if execution.lease is not None and self.coordinator is not None:
+            if (
+                execution.lease is not None
+                and self.coordinator is not None
+                and not defer_cancel_recovery
+            ):
                 with contextlib.suppress(Exception):
                     await self.coordinator.release_turn(execution.lease)
             # Release turn-owned references here and let Python's generational

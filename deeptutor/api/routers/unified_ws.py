@@ -23,6 +23,7 @@ from deeptutor.api.contracts.turn_protocol import (
 )
 from deeptutor.services.chatgpt_plan import active_account_id
 from deeptutor.services.chatgpt_plan_context import PlanError, request_scope
+from deeptutor.services.model_selection.llm import composer_reasoning
 from deeptutor.services.session.protocol import (
     ActiveTurnConflict,
     NoLlmAccess,
@@ -212,6 +213,7 @@ async def unified_websocket(ws: WebSocket) -> None:
         await stop_subscription(key)
         subscription_tasks[key] = asyncio.create_task(_forward())
 
+    reasoning_token = composer_reasoning.set(True)
     try:
         while not closed:
             raw = await ws.receive_text()
@@ -438,6 +440,7 @@ async def unified_websocket(ws: WebSocket) -> None:
         logger.error("Unified WS error: %s", exc, exc_info=True)
         await send_error(str(exc), error_code="internal_error", retryable=True)
     finally:
+        composer_reasoning.reset(reasoning_token)
         closed = True
         for key in list(subscription_tasks):
             await stop_subscription(key)

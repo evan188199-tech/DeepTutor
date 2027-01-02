@@ -1,9 +1,19 @@
 # Open DeepTutor for MacOS and Windows
 
-A double-clickable desktop app for DeepTutor. On first launch it installs its
-bundled runtime, starts the Python and Node services on loopback, and opens
-the complete DeepTutor web UI in its window. Users need no terminal, Python,
-Node, npm, Git or source checkout.
+On a new installation, choose **Run on this computer** to install the bundled
+runtime and start the Python and Node services on loopback. Existing local
+installations continue to open locally.
+
+Choose **Connect to server** to sign in to one existing DeepTutor server.
+Enter an HTTPS origin such as `https://tutor.example.org:8443` with a trusted
+certificate. Leave out credentials, paths, queries and fragments. This mode
+skips local runtime installation and startup. The shell saves the origin and
+keeps login cookies separate for each server. It does not copy local data or
+expose local file actions to the server.
+
+Use **Change connection** in the core menu or on the retry screen to return
+to local mode. Switching away from local stops the local services. Disconnecting
+from a server leaves it running. Sign out on the server to end its saved session.
 
 This is a preview. Models and providers are configured in DeepTutor's normal
 Settings; no credentials or user data ship with the app. Optional external
@@ -239,6 +249,12 @@ is not tried again, and an older bundled core never replaces a newer one that
 was installed by hand.
 
 ## ChatGPT Plan privacy notice
+
+This preview is disabled by default. To opt in, start the bundled macOS or
+Windows application with `DEEPTUTOR_CHATGPT_PLAN_ENABLED=1` in its process
+environment. It requires single-user mode and a working OS credential store.
+To revoke an existing authorization, disconnect before turning off the preview.
+Turning the environment flag off alone does not revoke the external grant.
 
 Open DeepTutor Desktop offers an optional ChatGPT Plan connection in **Settings → Quick setup** for single-user local installations. You sign in on OpenAI's website and decide there whether to allow eligible requests to use your plan. Using the connection in DeepTutor is free. Account eligibility and usage limits are set by OpenAI.
 

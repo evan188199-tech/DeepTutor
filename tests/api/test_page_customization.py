@@ -57,20 +57,15 @@ def test_customization_rejects_invalid_or_unbounded_input(payload):
 
 
 def test_learner_can_edit_personal_pages_but_not_runtime():
-    from deeptutor.api.routers.auth import _learning_surface_for_path
+    from deeptutor.api.learner_routes import learner_grant
 
     for method, path in [
         ("GET", "/api/settings/page-customization"),
         ("PUT", "/api/settings/page-customization/chat"),
         ("PUT", "/api/settings/page-customization/learning"),
     ]:
-        assert _learning_surface_for_path(path, method=method, route_path=path) == "chat"
-    assert (
-        _learning_surface_for_path(
-            "/api/settings/catalog", method="PUT", route_path="/api/settings/catalog"
-        )
-        == ""
-    )
+        assert learner_grant(method, path) is None
+    assert learner_grant("PUT", "/api/settings/catalog") == ""
 
 
 @pytest.mark.asyncio

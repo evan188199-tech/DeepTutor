@@ -81,6 +81,8 @@ export interface SettingsCategory {
   href: string;
   /** Nested anchors (omitted for direct-section categories). */
   children?: SettingsLeaf[];
+  /** Hidden from non-admin users (the backend rejects them anyway). */
+  adminOnly?: boolean;
   /** Shown only when the backend reports an active learner policy. */
   learnerOnly?: boolean;
   /** Shown only to authenticated standard users who may act as guardians. */
@@ -98,6 +100,7 @@ export function isSettingsCategoryVisible(
   category: SettingsCategory,
   access: SettingsAccess,
 ): boolean {
+  if (category.adminOnly && access.hideAdminOnly) return false;
   if (category.learnerOnly && !access.showLearnerOnly) return false;
   if (category.guardianOnly && !access.showGuardianOnly) return false;
   return (
@@ -238,7 +241,7 @@ const CHAT_CHILDREN: SettingsLeaf[] = [
     key: "starters",
     href: "/settings#starters",
     label: "Starting points",
-    blurb: "How much history shapes the three lines under the composer.",
+    blurb: "Manage answer cards, home suggestions, and reply timeouts.",
     icon: Sparkles,
     tile: "bg-violet-500/10 text-violet-600 dark:text-violet-400",
   },
@@ -457,6 +460,7 @@ export const SETTINGS_CATEGORIES: SettingsCategory[] = [
     blurb: "Chunking, budget, dedup, and reference policies",
     icon: BrainCircuit,
     href: "/settings#memory",
+    adminOnly: true,
   },
   {
     key: "about",
@@ -527,7 +531,7 @@ const STORAGE_PATHS: Record<string, string> = {
   knowledge: "data/user/settings/document_parsing.json",
   "video-learning": "data/user/settings/video_learning.json",
   mastery: "data/user/settings/interface.json",
-  starters: "data/user/settings/interface.json",
+  starters: "data/user/settings/starters.json · interface.json",
   memory: "data/user/settings/main.yaml",
   llm: "data/user/settings/model_catalog.json",
   embedding: "data/user/settings/model_catalog.json",

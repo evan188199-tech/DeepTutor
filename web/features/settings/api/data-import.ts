@@ -22,6 +22,11 @@ export type ImportPreview = {
   attachment_count: number
   file_count: number
   bytes: number
+  knowledge_bases?: string[]
+  mastery_count?: number
+  notebook_count?: number
+  task_count?: number
+  interrupted_count?: number
   not_imported: string[]
   blockers: ImportBlocker[]
   warnings: ImportWarning[]
@@ -29,6 +34,7 @@ export type ImportPreview = {
 
 export type ImportResult = {
   operation_id: string
+  interrupted_sessions?: { id: string; title: string }[]
   workspace_id: string
   workspace_name: string
   conversation_count: number

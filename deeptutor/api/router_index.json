@@ -13,7 +13,7 @@
       "sha256": "ccf9d4db44b19a2899e38bf6452f47fc115910c75053c167c3db36ef767ae29e"
     },
     "auth.py": {
-      "sha256": "1617d5f65b29b19bb9b82a63f93afa486d9f41cd59b918c6c7c1d34f9de8fea4"
+      "sha256": "b03dc9f7c076d55a69c4c41b6452d02969c8fd2000ee9fbb0150efb0e2d6ff7e"
     },
     "book.py": {
       "sha256": "c36b9f352f37a23c4d6f04c8381479ac98e18eca87cd9f4a3d9e7f9b030019ea"
@@ -25,7 +25,7 @@
       "sha256": "6c28ce2cf5ed8d4bb0a08ff3889e3ef1a70fa94d7c20ae12b33f0120065d87bd"
     },
     "capabilities_settings.py": {
-      "sha256": "f1f414bcb1ffa9ee1f939a21d2660e9af4b07c39376b1f6d854066fef70f988e"
+      "sha256": "347354c9a17b3c1260ce93ef2ca2f19508d96dde73ef7a43470d5372de8c1ae7"
     },
     "co_writer.py": {
       "sha256": "ee8346ffbb42514e1ec995b85083b16fb4aaab8c361843ce5fe7c2d29b4f5c3d"
@@ -49,7 +49,7 @@
       "sha256": "0b391d5fe945b6404f43c00f136314bd9c3473bc349dbe385e023ff0155cd034"
     },
     "knowledge.py": {
-      "sha256": "2646080c39c5ff4a2e7051272a4df4e4134b03563c9f281819695476ea07cc3a"
+      "sha256": "5ecb7439202e0e67e61c8b2d1979650829b662228d672941a85ceb518de608ac"
     },
     "learning_journal.py": {
       "sha256": "a0f128465812e7e16852757167f8e804fa8c782bd0b5618d0dd91c027bea165f"
@@ -64,7 +64,7 @@
       "sha256": "4787a534650f000b20f15ba7749506c4579901f3ceff1f9a0a680033406d569e"
     },
     "memory.py": {
-      "sha256": "31a3e5151c48b21a92c42ff3aa25543394aea4b27b638047dbb312a247fc31d6"
+      "sha256": "f552e71707124cbc47b7e8a00eea36b8f0e275a01a38938d2acbc0ae68a095ea"
     },
     "modules.py": {
       "sha256": "83770b4c55edb92293a8a3e85067906b32cb0f999546fbc8d0c61f7e77b531ae"
@@ -100,7 +100,7 @@
       "sha256": "2f19df6e5b87935d9936476b925d18cc6389c5fe8ccf096d66563cfab65c98c4"
     },
     "quiz_judge.py": {
-      "sha256": "e0c84b4c3471ab180a5934f47eaf42654d7a6fd10965857f0755854ccb76279f"
+      "sha256": "dfaf6f394b3f9b8b1ac69a711baff62a48c651fe139042419a1cf2a18e1c124f"
     },
     "reading.py": {
       "sha256": "dcd4dd25d0e6be97609f780e2bcabdfe89adcc5581dccae94501337d7e632704"
@@ -112,10 +112,10 @@
       "sha256": "ae8f35ce320f227dad18d86882ec1ad954e18e572a652a5ab8da1ea905d5839c"
     },
     "sessions.py": {
-      "sha256": "103d54962a92cd7acff20f6a8cffed7696514e2da845574470def8ec3c5f1b82"
+      "sha256": "174a8f1e8fc971d4b7abba582a11bcba6f337e75b3bb5e531ca42477a393ac51"
     },
     "settings.py": {
-      "sha256": "b88acde56ff69ac8f03a90d2951e14bb8939692279f24ddcd7a5103525da827c"
+      "sha256": "1a5e627a7f7c3d324fa891f3cd1ecb04476e0b704c00fc6cae00887dfecc5081"
     },
     "skills.py": {
       "sha256": "e77c9a0b48f83db2f0003ca45b4651ddb5a4a24f70f5d7aadefa828ea99559eb"
@@ -130,7 +130,7 @@
       "sha256": "7857f5c8a6fd8282dd4a76ee367be96cf7cc4056439f950ee15dca6d651c95c2"
     },
     "system.py": {
-      "sha256": "69ec6ad577bb4fea44bbf186489c388c157aa2aa5e028fefed65c9ca052b135c"
+      "sha256": "b92d604adc3b395c589c55ab04a54aaee92297951f4178307e6bf5a939061ec6"
     },
     "task_board.py": {
       "sha256": "66ad0b23888cf0f835b81680a59576e86ae3d52ad5fdaba20ed379f0d4d016b1"
@@ -139,7 +139,7 @@
       "sha256": "f00daa8009ed310364715af4574275ab820e1aba9a316ca5c93a27b6a36e61a1"
     },
     "unified_ws.py": {
-      "sha256": "9a68aae255dde80c86288ee8903c3bd8edcbc0d80107c25ba321490560bb98a6"
+      "sha256": "dd2e5f34db3773932acfa6a01a42710541c72f0470f67ab44dba33ceb1a2539e"
     },
     "video_learning.py": {
       "sha256": "17b788db06433c9cc9c92efd3ba0e48114c9d0e32c97952ce09dc78ecfaf180e"
@@ -151,10 +151,10 @@
       "sha256": "42c7c27d0ae707d23827ac4c11bc93d2545036917656cc121730e49f190ce3b0"
     },
     "voice.py": {
-      "sha256": "b87b85b43c76702b13b74f7546e804275c785f118db43a6a6c5c500183dc6a0d"
+      "sha256": "04ae551fee28a993aba24cbb7ae6f33ea0a24debca55913e9fd7f0163bee1b50"
     },
     "workspace.py": {
-      "sha256": "4259fd78669dd9226f45c2728153a5e538ec44038edda972ba33dd52a6bed911"
+      "sha256": "20b302fc30a727fb64892a2b8e8bccc6f7c81986e336d917b0ff857146248b7d"
     },
     "workspace_files.py": {
       "sha256": "c321d05f0630c4b0da146df6ee73714ad634e51b705beef19d7c0346bb565736"
@@ -4279,6 +4279,30 @@
         "kind": "http",
         "methods": [
           "POST"
+        ]
+      },
+      {
+        "path": "/providers/personal",
+        "name": "list_personal_providers",
+        "kind": "http",
+        "methods": [
+          "GET"
+        ]
+      },
+      {
+        "path": "/providers/personal/{provider_id}",
+        "name": "save_personal_provider",
+        "kind": "http",
+        "methods": [
+          "PUT"
+        ]
+      },
+      {
+        "path": "/providers/personal/{provider_id}",
+        "name": "delete_personal_provider",
+        "kind": "http",
+        "methods": [
+          "DELETE"
         ]
       },
       {

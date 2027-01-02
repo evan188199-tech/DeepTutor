@@ -89,6 +89,35 @@ class EmbeddingClient:
                 now = monotonic()
             EmbeddingClient._last_request_monotonic = now
 
+    async def _embed_batch(self, request: EmbeddingRequest, items: int) -> Any:
+        """One request to the provider, counted in the account's usage ledger."""
+        from deeptutor.services.llm.service_usage import (
+            ITEMS,
+            TOKENS,
+            ServiceMeasurement,
+            reported_tokens,
+        )
+
+        binding = (self.config.binding or "").strip().lower()
+        meter = ServiceMeasurement(
+            "embedding",
+            provider=binding,
+            model=self.config.model,
+            spec=EMBEDDING_PROVIDERS.get(binding),
+            base_url=self.config.base_url,
+        )
+        try:
+            await self._wait_for_request_slot()
+            response = await self.adapter.embed(request)
+        except BaseException:
+            meter.finish(status="failed")
+            raise
+        # Tokens only when the provider reports them; the texts always.
+        meter.finish(
+            units={ITEMS: items, TOKENS: reported_tokens(getattr(response, "usage", None))}
+        )
+        return response
+
     def __init__(self, config: Optional[EmbeddingConfig] = None):
         self.config = config or get_embedding_config()
         self.logger = logging.getLogger(__name__)
@@ -154,8 +183,7 @@ class EmbeddingClient:
                 input_type=role,
             )
             try:
-                await self._wait_for_request_slot()
-                response = await self.adapter.embed(request)
+                response = await self._embed_batch(request, len(batch))
             except Exception as exc:
                 # Capture batch context so the task log stream / KB diagnostics
                 # show actionable info instead of a bare exception string.
@@ -215,6 +243,11 @@ class EmbeddingClient:
         )
         return all_embeddings
 
+    @property
+    def supported_image_mime_types(self) -> frozenset[str] | None:
+        """Return the adapter's image allowlist, if it declares one."""
+        return getattr(self.adapter, "SUPPORTED_IMAGE_MIME_TYPES", None)
+
     def supports_multimodal_contents(self) -> bool:
         """Return whether the configured adapter/model accepts multimodal contents."""
         try:
@@ -261,8 +294,7 @@ class EmbeddingClient:
                 contents=batch,
                 enable_fusion=False,
             )
-            await self._wait_for_request_slot()
-            response = await self.adapter.embed(request)
+            response = await self._embed_batch(request, len(batch))
             validated = validate_embedding_batch(
                 response.embeddings,
                 expected_count=len(batch),

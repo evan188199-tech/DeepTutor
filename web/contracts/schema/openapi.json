@@ -3159,7 +3159,7 @@
         "type": "object"
       },
       "ChatStarterSettingsUpdate": {
-        "description": "How much recent activity shapes the home screen's starting points, and\nwhether the chat composer offers a predicted next line.\n\nBounds mirror ``starter_settings.TRACE_COUNT_RANGE`` so the API rejects\nloudly what the file layer would silently clamp. ``ask_hint_enabled`` left\nout (``None``) keeps the stored value, so a client that only knows\n``trace_count`` cannot switch the hint back on by accident.",
+        "description": "Home suggestions and personal chat composer preferences.\n\nBounds mirror ``starter_settings.TRACE_COUNT_RANGE`` so the API rejects\nloudly what the file layer would silently clamp. Omitted switches retain\ntheir stored values. Only a JSON boolean can opt in to sharing answers.",
         "properties": {
           "ask_hint_enabled": {
             "anyOf": [
@@ -3171,6 +3171,17 @@
               }
             ],
             "title": "Ask Hint Enabled"
+          },
+          "auto_attach_answers": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auto Attach Answers"
           },
           "trace_count": {
             "maximum": 100.0,
@@ -3249,6 +3260,21 @@
       },
       "CodexReasoningEffortUpdate": {
         "properties": {
+          "enabled_reasoning_efforts": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 7,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enabled Reasoning Efforts"
+          },
           "model": {
             "minLength": 1,
             "title": "Model",
@@ -3864,6 +3890,33 @@
           "knowledge_base_id"
         ],
         "title": "ConnectWeKnoraRequest",
+        "type": "object"
+      },
+      "ConsultTarget": {
+        "additionalProperties": false,
+        "properties": {
+          "consult_partner_id": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Consult Partner Id"
+          },
+          "knowledge_bases": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 1,
+            "title": "Knowledge Bases",
+            "type": "array"
+          }
+        },
+        "title": "ConsultTarget",
         "type": "object"
       },
       "ContextSummaryResponse": {
@@ -4593,6 +4646,16 @@
       },
       "CreateWorkspacePayload": {
         "properties": {
+          "chat_defaults": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkspaceChatDefaults"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "instructions": {
             "anyOf": [
               {
@@ -12324,6 +12387,19 @@
             "default": null,
             "title": "Locator"
           },
+          "region": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Region"
+          },
           "selection": {
             "anyOf": [
               {
@@ -13311,6 +13387,58 @@
           "profile_id"
         ],
         "title": "ServicePreviewPayload",
+        "type": "object"
+      },
+      "ServiceUsage": {
+        "description": "Calls paid for without being model calls, per service and provider.\n\n``units`` adds up what each kind of call used: tokens and items for\nembeddings, characters for speech, images, videos. ``billing`` is how the\nprovider is paid for: ``api`` (an API key), ``subscription``, ``local`` or\n``free``.",
+        "properties": {
+          "billing": {
+            "default": "",
+            "title": "Billing",
+            "type": "string"
+          },
+          "calls": {
+            "default": 0,
+            "title": "Calls",
+            "type": "integer"
+          },
+          "duration_seconds": {
+            "default": 0,
+            "title": "Duration Seconds",
+            "type": "number"
+          },
+          "failed_calls": {
+            "default": 0,
+            "title": "Failed Calls",
+            "type": "integer"
+          },
+          "model": {
+            "default": "",
+            "title": "Model",
+            "type": "string"
+          },
+          "provider": {
+            "default": "",
+            "title": "Provider",
+            "type": "string"
+          },
+          "service": {
+            "title": "Service",
+            "type": "string"
+          },
+          "units": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "default": {},
+            "title": "Units",
+            "type": "object"
+          }
+        },
+        "required": [
+          "service"
+        ],
+        "title": "ServiceUsage",
         "type": "object"
       },
       "SessionBranchBody": {
@@ -14784,6 +14912,11 @@
             ],
             "title": "Format"
           },
+          "stream": {
+            "description": "Allow independently playable clips for read-aloud.",
+            "title": "Stream",
+            "type": "boolean"
+          },
           "text": {
             "minLength": 1,
             "title": "Text",
@@ -15030,7 +15163,8 @@
               "light",
               "dark",
               "glass",
-              "snow"
+              "snow",
+              "nocturne"
             ],
             "title": "Theme",
             "type": "string"
@@ -16193,7 +16327,8 @@
                   "light",
                   "dark",
                   "glass",
-                  "snow"
+                  "snow",
+                  "nocturne"
                 ],
                 "type": "string"
               },
@@ -17127,6 +17262,16 @@
             ],
             "title": "Archived"
           },
+          "chat_defaults": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkspaceChatDefaults"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "instructions": {
             "anyOf": [
               {
@@ -17424,11 +17569,27 @@
             "title": "Days",
             "type": "array"
           },
+          "measured_services": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Measured Services",
+            "type": "array"
+          },
           "models": {
             "items": {
               "$ref": "#/components/schemas/ModelUsage"
             },
             "title": "Models",
+            "type": "array"
+          },
+          "services": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ServiceUsage"
+            },
+            "title": "Services",
             "type": "array"
           },
           "sessions": {
@@ -18085,6 +18246,49 @@
           "event_id"
         ],
         "title": "WhiteboardPinRequest",
+        "type": "object"
+      },
+      "WorkspaceChatDefaults": {
+        "additionalProperties": false,
+        "description": "Absent fields inherit independently. Empty persona/consult explicitly opt out.",
+        "properties": {
+          "consult": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ConsultTarget"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "persona": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Persona"
+          },
+          "subagent_consult_budget": {
+            "anyOf": [
+              {
+                "maximum": 12.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subagent Consult Budget"
+          }
+        },
+        "title": "WorkspaceChatDefaults",
         "type": "object"
       },
       "WorkspaceCreateRequest": {
@@ -63018,6 +63222,22 @@
         "operationId": "get_chat_consult_api_settings_chat_consult_get",
         "parameters": [
           {
+            "in": "query",
+            "name": "workspace_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Workspace Id"
+            }
+          },
+          {
             "in": "header",
             "name": "Authorization",
             "required": false,
@@ -63223,7 +63443,7 @@
     },
     "/api/settings/chat-starters": {
       "get": {
-        "description": "How many recent activities shape the home screen's starting points, and\nwhether the chat composer offers a predicted next line.\n\nPer user and not admin-gated, unlike the attachment caps next door: these\nchange one prompt built from the caller's own memory, or skip one call, not\nany resource other people share.",
+        "description": "Return the caller's home suggestions and chat composer preferences.",
         "operationId": "get_chat_starter_settings_api_settings_chat_starters_get",
         "parameters": [
           {

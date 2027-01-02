@@ -27,6 +27,14 @@ def _fake_skill_service() -> SimpleNamespace:
 
 @pytest.fixture(autouse=True)
 def _isolate_runtime_services(monkeypatch, tmp_path):
+    from deeptutor.services.config.model_catalog import ModelCatalogService
+
+    catalog_service = ModelCatalogService(tmp_path / "runtime-models.json")
+    catalog_service.save(_model_catalog())
+    monkeypatch.setattr(
+        "deeptutor.services.config.provider_runtime.get_model_catalog_service",
+        lambda: catalog_service,
+    )
     from deeptutor.services.path_service import PathService
     from deeptutor.services.task_board import TaskBoardStore
 
@@ -463,11 +471,13 @@ async def test_turn_runtime_persists_private_provider_response_state(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("capability", ["chat", "deep_research", "deep_question", "deep_solve"])
 @pytest.mark.parametrize("locked_read", ["admission", "execution"])
 async def test_turn_runtime_persists_llm_selection_in_turn_snapshot(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path,
     locked_read,
+    capability,
 ) -> None:
     from deeptutor.services.config.model_catalog import ModelCatalogService
     from deeptutor.services.llm.config import get_llm_config
@@ -475,6 +485,13 @@ async def test_turn_runtime_persists_llm_selection_in_turn_snapshot(
     store = SQLiteSessionStore(tmp_path / "chat_history.db")
     runtime = TurnRuntimeManager(store)
     captured: dict[str, object] = {}
+    data = _model_catalog()
+    data["services"]["llm"]["profiles"][1]["models"][0]["reasoning_effort"] = "low"
+
+    async def observe_title(**_kwargs):
+        captured["title_effort"] = get_llm_config().reasoning_effort
+
+    monkeypatch.setattr(runtime, "_maybe_generate_session_title", observe_title)
 
     class FakeContextBuilder:
         def __init__(self, *_args, **_kwargs) -> None:
@@ -505,7 +522,7 @@ async def test_turn_runtime_persists_llm_selection_in_turn_snapshot(
 
     path = tmp_path / "model_catalog.json"
     catalog = ModelCatalogService(path)
-    catalog.save(_model_catalog())
+    catalog.save(data)
     reader = ModelCatalogService(path)
     read = reader.load
     loop = asyncio.get_running_loop()
@@ -551,13 +568,17 @@ async def test_turn_runtime_persists_llm_selection_in_turn_snapshot(
     monkeypatch.setattr("deeptutor.services.skill.get_skill_service", _fake_skill_service)
     monkeypatch.setattr("deeptutor.services.persona.get_persona_service", _fake_persona_service)
 
-    selection = {"profile_id": "p-alt", "model_id": "m-alt"}
+    selection = {"profile_id": "p-alt", "model_id": "m-alt", "reasoning_effort": "high"}
     session = await store.create_session()
 
     async def run_turn() -> None:
         _, turn = await runtime.start_turn(
             {
                 "content": "use the alt model",
+                "capability": capability,
+                "config": {"mode": "report", "depth": "quick"}
+                if capability == "deep_research"
+                else {},
                 "session_id": session["id"],
                 "tools": [],
                 "knowledge_bases": [],
@@ -583,6 +604,8 @@ async def test_turn_runtime_persists_llm_selection_in_turn_snapshot(
     assert detail is not None
     assert detail["preferences"]["llm_selection"] == selection
     assert detail["messages"][0]["metadata"]["request_snapshot"]["llmSelection"] == selection
+    assert captured["title_effort"] == "low"
+    assert captured["builder_llm_config"].reasoning_effort == "high"
     assert captured["builder_llm_config"].model == "anthropic/claude-sonnet-4"
     assert captured["scoped_config"] is captured["builder_llm_config"]
     assert captured["metadata"]["llm_selection"] == selection
@@ -669,7 +692,8 @@ async def test_turn_runtime_persists_reasoning_effort_override(
             )
             yield StreamEvent(type=StreamEventType.DONE, source="chat")
 
-    def fake_resolve(sel):
+    def fake_resolve(sel, *, conversation_reasoning=False):
+        assert conversation_reasoning is True
         captured["activated_selection"] = sel
         return SimpleNamespace(model="anthropic/claude-sonnet-4", provider_name="openrouter")
 
@@ -1081,7 +1105,8 @@ async def test_turn_runtime_allows_model_switching_within_same_session(
             )
             yield StreamEvent(type=StreamEventType.DONE, source="chat")
 
-    def fake_resolve(selection):
+    def fake_resolve(selection, *, conversation_reasoning=False):
+        assert conversation_reasoning is True
         activated.append(dict(selection or {}))
         is_alt = (selection or {}).get("profile_id") == "p-alt"
         return SimpleNamespace(
@@ -2233,6 +2258,68 @@ def _patch_turn_services(monkeypatch, orchestrator) -> None:
     monkeypatch.setattr("deeptutor.runtime.orchestrator.ChatOrchestrator", orchestrator)
     monkeypatch.setattr("deeptutor.services.skill.get_skill_service", _fake_skill_service)
     monkeypatch.setattr("deeptutor.services.persona.get_persona_service", _fake_persona_service)
+
+
+@pytest.mark.asyncio
+async def test_attachment_delivery_survives_turn_and_replay(monkeypatch, tmp_path) -> None:
+    import base64
+
+    from deeptutor.services.config.runtime_settings import RuntimeSettingsService
+    from deeptutor.services.storage.attachment_store import LocalDiskAttachmentStore
+
+    settings = RuntimeSettingsService(tmp_path / "settings", process_env={})
+    monkeypatch.setattr(
+        "deeptutor.services.config.runtime_settings.get_runtime_settings_service", lambda: settings
+    )
+    store = SQLiteSessionStore(tmp_path / "chat_history.db")
+    runtime = TurnRuntimeManager(store)
+    text = "hello" * 39_000
+
+    class FakeOrchestrator:
+        async def handle(self, context):
+            assert context.metadata["source_index"]["at-doc"] == text
+            yield StreamEvent(type=StreamEventType.DONE, source="chat")
+
+    _patch_turn_services(monkeypatch, FakeOrchestrator)
+    monkeypatch.setattr(
+        "deeptutor.services.storage.get_attachment_store",
+        lambda: LocalDiskAttachmentStore(root=tmp_path / "attachments"),
+    )
+    session, turn = await runtime.start_turn(
+        {
+            "type": "start_turn",
+            "content": "Summarize",
+            "capability": "chat",
+            "attachments": [
+                {
+                    "id": "doc",
+                    "type": "file",
+                    "filename": "notes.txt",
+                    "base64": base64.b64encode(text.encode()).decode(),
+                }
+            ],
+        }
+    )
+    events = [event async for event in runtime.subscribe_turn(turn["id"], after_seq=0)]
+    done = next(event for event in events if event["type"] == "done")
+    detail = await store.get_session_with_messages(session["id"])
+    user = next(m for m in detail["messages"] if m["role"] == "user")
+    assert "_delivery" not in user["attachments"][0]
+    assert done["metadata"]["status"] == "completed"
+    assert (
+        done["metadata"]["attachment_delivery"]
+        == user["metadata"]["attachment_delivery"]
+        == [
+            {
+                "filename": "notes.txt",
+                "chars": 195_000,
+                "original_chars": 195_000,
+                "preview_chars": 2000,
+                "images": 0,
+                "skipped_images": 0,
+            }
+        ]
+    )
 
 
 @pytest.mark.asyncio

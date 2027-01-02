@@ -24,10 +24,10 @@ from deeptutor.__version__ import __version__
 from deeptutor.multi_user.paths import get_account_path_service
 from deeptutor.services.file_io import atomic_write_json, read_text
 from deeptutor.services.path_service import get_path_service
+from deeptutor.services.request_access import current_user_is_admin
 from deeptutor.services.workspace.activity import data_activity
 from deeptutor.services.workspace.context import workspace_context
 from deeptutor.services.workspace.models import WorkspaceError
-from deeptutor.services.workspace.public import public_data_operation
 
 logger = logging.getLogger(__name__)
 
@@ -332,7 +332,12 @@ def _shared_source_blockers(source_id: str, selected: set[str]) -> list[str]:
 
 
 def preview(
-    source_id: str, target_id: str, features: list[str], *, session_ids: set[str] | None = None
+    source_id: str,
+    target_id: str,
+    features: list[str],
+    *,
+    session_ids: set[str] | None = None,
+    portable: bool = False,
 ) -> dict:
     if not features or any(feature not in FEATURES for feature in features):
         raise WorkspaceError("Select at least one supported feature.")
@@ -352,8 +357,10 @@ def preview(
             features,
             session_ids=session_ids,
             warnings=closure_warnings,
-            target_workspace_id=target_id,
+            target_workspace_id=None if portable else target_id,
         )
+        if portable and "parse_cache" not in features:
+            selected.discard("parse_cache")
         # Legacy capability artifacts may be keyed by turn IDs. Preserve a
         # copy of the chat/output trees while transferring only selected rows.
         if session_ids:
@@ -527,29 +534,100 @@ def _selected_artifact_files(paths, session_ids: set[str]) -> dict[str, list[str
     return result
 
 
-def export_data(source_id: str, features: list[str], *, include_historical: bool = False) -> dict:
+def export_data(
+    source_id: str,
+    features: list[str],
+    *,
+    include_historical: bool = False,
+    include_task_board: bool = False,
+) -> dict:
     operation_id = uuid.uuid4().hex
     root = _journal_root() / operation_id
     root.mkdir()
     with data_activity(exclusive=True), workspace_context(source_id):
         assert_no_pending_recovery(reject_unreadable=True)
-        plan = preview(source_id, "", features)
+        plan = preview(source_id, "", features, portable=True)
+        # A learner's admin:kb: references are grants, never locally owned sources.
+        plan["owned_kb_prefix"] = "admin:kb:" if current_user_is_admin() else "user:kb:"
         paths = get_path_service()
         manifests = {}
-        for feature in plan["features"]:
-            included = plan["artifact_files"].get(feature)
-            manifests[feature] = _snapshot(
-                _feature_path(paths, feature),
-                root / "snapshot" / feature,
-                included=set(included) if included is not None else None,
-            )
+        refs: set[str] = set()
         if plan["session_ids"] and paths.get_chat_history_db().exists():
             manifests["sessions"] = _snapshot(
                 paths.get_chat_history_db(), root / "snapshot" / "sessions"
             )
             database = root / "snapshot" / "sessions" / paths.get_chat_history_db().name
             _prune_session_snapshot(database, set(plan["session_ids"]))
+            # The source keeps its workers. The copy has no owners and cannot resume a request.
+            with closing(sqlite3.connect(database)) as conn, conn:
+                conn.execute("""UPDATE turns SET status='cancelled', owner_id='', finished_at=updated_at,
+                              failure_code='migration_interrupted', error='Interrupted by transfer. Retry manually.'
+                              WHERE status IN ('queued','running','waiting_input')""")
+                from deeptutor.services.workspace.portable_knowledge import chat_references
+
+                refs = chat_references(conn)
             manifests["sessions"][database.name] = _hash(database)
+        if refs and "knowledge_bases" not in plan["features"]:
+            plan["features"].append("knowledge_bases")
+            plan["dependencies"].append("knowledge_bases")
+        for feature in plan["features"]:
+            included = plan["artifact_files"].get(feature)
+            if feature == "knowledge_bases":
+                from deeptutor.services.workspace.portable_knowledge import (
+                    catalog,
+                    source_member,
+                    write_catalog,
+                )
+
+                kb_root = _feature_path(paths, feature)
+                included = {
+                    item.relative_to(kb_root).as_posix()
+                    for item in _files(kb_root)
+                    if source_member(item.relative_to(kb_root).as_posix())
+                }
+                entries = catalog(kb_root)
+                if "knowledge_bases" not in features and not {"book", "learning", "notebook"} & set(
+                    plan["features"]
+                ):
+                    from deeptutor.services.workspace.knowledge import qualified_kb_id
+
+                    entries = {
+                        name: entry
+                        for name, entry in entries.items()
+                        if name in refs
+                        or plan["owned_kb_prefix"] + name in refs
+                        or qualified_kb_id(name, plan["source_workspace_id"]) in refs
+                    }
+                    included = {path for path in included if path.partition("/")[0] in entries}
+                # Only this workspace's owned originals. Never follow linked directories.
+                snapshot = root / "snapshot" / feature
+                included.discard("kb_config.json")
+                files = _snapshot(kb_root, snapshot, included=included)
+                write_catalog(snapshot, entries)
+                files["kb_config.json"] = _hash(snapshot / "kb_config.json")
+                manifests[feature] = files
+                continue
+            manifests[feature] = _snapshot(
+                _feature_path(paths, feature),
+                root / "snapshot" / feature,
+                included=set(included) if included is not None else None,
+            )
+        if include_task_board:
+            from deeptutor.services.task_board import get_task_board_store, workspace_board
+
+            board = workspace_board(get_task_board_store().read(), plan["source_workspace_id"])
+            sessions = set(plan["session_ids"])
+            board.session_links = [
+                link
+                for link in board.session_links
+                if link.session_id in sessions and link.task_ids
+            ]
+            if board.cards:
+                path = root / "snapshot" / "task_board" / "board.json"
+                atomic_write_json(
+                    path, board.model_dump(mode="json", include={"cards", "session_links"})
+                )
+                manifests["task_board"] = {"board.json": _hash(path)}
         if _backend() == "pocketbase":
             atomic_write_json(
                 root / "snapshot" / "pocketbase.json", _pocketbase_snapshot(plan["session_ids"])
@@ -569,7 +647,20 @@ def export_data(source_id: str, features: list[str], *, include_historical: bool
                 "stores": {
                     store: {"schema_version": store_schema_version(store)} for store in manifests
                 },
-                "plan": public_data_operation(plan),
+                # Never put host paths and local migration diagnostics into a portable ZIP.
+                "plan": {
+                    key: plan[key]
+                    for key in (
+                        "source_workspace_id",
+                        "requested_features",
+                        "owned_kb_prefix",
+                        "features",
+                        "dependencies",
+                        "sessions",
+                        "session_ids",
+                        "artifact_files",
+                    )
+                },
                 "sha256": manifests,
             },
         )
@@ -756,6 +847,7 @@ def _pocketbase_snapshot(session_ids: list[str]) -> dict:
     from deeptutor.services.session.pocketbase_store import (
         _current_user_id,
         _find_session_record,
+        _has_resource_ownership,
         _pb,
     )
 
@@ -776,6 +868,10 @@ def _pocketbase_snapshot(session_ids: list[str]) -> dict:
             if sid in {row["id"] for row in _sqlite_sessions(get_path_service())}:
                 continue
             raise WorkspaceError("A source conversation changed during export.")
+        if _has_resource_ownership(session):
+            raise WorkspaceError(
+                "Protected PocketBase conversations cannot be moved or exported yet."
+            )
         result["sessions"].append(serialize(session))
         for table in ("messages", "turns"):
             rows = pb.collection(table).get_full_list(

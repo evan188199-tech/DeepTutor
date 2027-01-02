@@ -1,4 +1,5 @@
 import { apiFetch, apiUrl } from "@/lib/api";
+import { CHAT_STARTERS_ENDPOINT } from "@/lib/chat-starters";
 
 /**
  * Settings pages that keep state outside the model catalog.
@@ -23,7 +24,7 @@ export const EXTENSION_ENDPOINTS = {
   "document-parsing": "/api/settings/document-parsing",
   mineru: "/api/settings/mineru",
   "update-checks": "/api/system/update/settings",
-  "chat-starters": "/api/settings/chat-starters",
+  "chat-starters": CHAT_STARTERS_ENDPOINT,
   "chat-consult": "/api/settings/chat-consult",
   "chat-attachments": "/api/settings/chat-attachments",
   "chat-timeout": "/api/settings/chat-response-timeout",
@@ -100,7 +101,7 @@ export async function applyExtensionPayload(
   if (payload == null) throw new Error(`Missing settings payload: ${key}`);
   if (key === "codex-reasoning") {
     const { setCodexReasoningEffort } = await import("@/lib/codex-oauth");
-    for (const [model, effort] of Object.entries(payload as Record<string, string | null>)) {
+    for (const [model, effort] of Object.entries(payload as Record<string, Parameters<typeof setCodexReasoningEffort>[1]>)) {
       await setCodexReasoningEffort(model, effort);
     }
     return;

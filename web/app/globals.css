@@ -166,6 +166,84 @@
     --shadow-raised: 0 16px 44px rgba(0, 0, 0, 0.32);
   }
 
+  /* Nocturne — the Dark palette with a solar grade. It deliberately has no
+     light variant and no internal light/dark switch: one dark surface, tinted
+     by the sun. The grade itself is painted by <CircadianLayer />. */
+  .theme-nocturne {
+    --circadian-accent-rgb: 212 115 75;
+    --circadian-color: transparent;
+    --circadian-opacity: 0;
+    --circadian-lift: 0;
+    --circadian-dim: 0;
+  }
+
+  .theme-nocturne body {
+    background:
+      radial-gradient(1200px 900px at 50% -4%, rgb(var(--circadian-accent-rgb) / 0.055), transparent 78%),
+      radial-gradient(1000px 700px at 50% 108%, rgb(var(--circadian-accent-rgb) / 0.035), transparent 74%),
+      var(--background);
+    background-attachment: fixed;
+  }
+
+  /* Solar grade layers. Kept outside the theme tokens so the blend modes and
+     their fixed positioning cannot leak into ordinary surfaces. */
+  .circadian-layer {
+    position: fixed;
+    inset: 0;
+    z-index: 9999;
+    pointer-events: none;
+  }
+
+  .circadian-layer > * {
+    position: absolute;
+    inset: 0;
+    transition: opacity 4s linear, background-color 4s linear;
+  }
+
+  .circadian-layer .circadian-lift {
+    background: #f3e9dc;
+    opacity: var(--circadian-lift, 0);
+    mix-blend-mode: screen;
+  }
+
+  .circadian-layer .circadian-tint {
+    background-color: var(--circadian-color, transparent);
+    opacity: var(--circadian-opacity, 0);
+    mix-blend-mode: color;
+  }
+
+  .circadian-layer .circadian-dim {
+    background: #000;
+    opacity: var(--circadian-dim, 0);
+    mix-blend-mode: multiply;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .circadian-layer > * {
+      transition: none;
+    }
+  }
+
+  /* The grade is decorative. Users who ask for more contrast, or whose OS
+     forces a high-contrast palette, keep the plain Nocturne surface. */
+  @media (prefers-contrast: more) {
+    .circadian-layer {
+      display: none;
+    }
+  }
+
+  @media (forced-colors: active) {
+    .circadian-layer {
+      display: none;
+    }
+  }
+
+  @media print {
+    .circadian-layer {
+      display: none;
+    }
+  }
+
   /* Default — pure-white neutral canvas (theme id "snow" kept for stored
      preferences). No tint anywhere: flat #fff bg, plain grey surfaces and
      borders. The only chroma is the blue primary on interactive accents,
@@ -1442,6 +1520,73 @@ a[href^="#dt-locator-"]:hover {
 .dt-reader-scroll {
   scrollbar-width: thin;
 }
+/* The shared prose defaults use app typography and palette. Inside the
+   text reader, use its article's size, family and ink instead. */
+.prose.dt-reader-markdown {
+  font-size: inherit;
+  font-family: inherit;
+}
+/* The shared renderer gives headings an explicit font-sans class; in the
+   reader they follow the chosen family like the EPUB view does. */
+.prose.dt-reader-markdown :is(h1, h2, h3, h4, h5, h6) {
+  font-family: inherit;
+}
+
+.prose.dt-reader-markdown h1 {
+  font-size: 1.5em;
+  line-height: 1.3333;
+}
+.prose.dt-reader-markdown h2 {
+  font-size: 1.25em;
+  line-height: 1.4;
+}
+.prose.dt-reader-markdown h3 {
+  font-size: 1.125em;
+  line-height: 1.5556;
+}
+.prose.dt-reader-markdown h4 {
+  font-size: 1em;
+  line-height: 1.5;
+}
+.prose.dt-reader-markdown :is(h5, h6, figcaption, table, .footnotes, .md-inline-code, kbd) {
+  font-size: 0.875em;
+  line-height: 1.4286;
+}
+/* The syntax highlighter also sets a fixed font size inline on pre. */
+.prose.dt-reader-markdown .md-code-block pre {
+  font-size: inherit !important;
+}
+.prose.dt-reader-markdown .md-code-block__code {
+  font-size: 0.875em !important;
+}
+
+.prose.dt-reader-markdown
+  :is(p, strong, ol, ul, dt, dd, summary, td, th, h1, h2, h3, h4, h5, h6, figcaption, blockquote) {
+  color: inherit;
+}
+
+/* Table and inline surfaces should follow the paper, not the app chrome.
+   Leave syntax-highlighted code blocks on their own dark surface. */
+.prose.dt-reader-markdown :is(thead, .md-inline-code, kbd, details) {
+  background: color-mix(in srgb, currentColor 8%, transparent);
+}
+.prose.dt-reader-markdown :is(th, tbody, tbody > tr) {
+  background: transparent;
+}
+.prose.dt-reader-markdown tbody > tr:hover {
+  background: color-mix(in srgb, currentColor 6%, transparent);
+}
+.prose.dt-reader-markdown
+  :is(div:has(> table), table, thead, th, td, blockquote, details, kbd, hr) {
+  border-color: color-mix(in srgb, currentColor 20%, transparent);
+}
+.prose.dt-reader-markdown :is(tbody, tbody > tr) {
+  border-color: transparent;
+}
+.prose.dt-reader-markdown :is(.md-inline-code, kbd) {
+  color: inherit;
+}
+
 .dt-reader-scroll::-webkit-scrollbar {
   width: 9px;
   height: 9px;

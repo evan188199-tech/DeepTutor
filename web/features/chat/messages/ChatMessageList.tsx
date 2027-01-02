@@ -2,6 +2,7 @@
 
 import type { MasteryTopic } from "@/lib/learning-api";
 import dynamic from "next/dynamic";
+import { AttachmentDeliverySummary } from "./AttachmentDeliverySummary";
 import { rawErrorStatus, TurnErrorText } from "./TurnErrorText";
 import { useMasteryWithdrawal } from "@/hooks/useMasteryWithdrawal";
 import { UsageFooter } from "./UsageFooter";
@@ -271,6 +272,7 @@ interface ChatMessageItem extends BranchMessage, Pick<MessageItem, "hasPrunedAss
   events?: StreamEvent[];
   trace?: MessageTraceMetadata;
   attachments?: MessageAttachment[];
+  attachmentDelivery?: unknown;
   requestSnapshot?: MessageRequestSnapshot;
   /** The server never accepted this submission (#1594) — rendered as an
    *  unsent message, not an ordinary sent one. */
@@ -1824,6 +1826,20 @@ export const UserMessage = memo(function UserMessage({
                     : undefined
                 }
               />
+            ) : snap?.readingRegion ? (
+              // A marked area has no words to quote: name it, and link back.
+              <ReadingPassageQuote
+                quote={t("Area on page {{page}}", { page: snap.readingRegion.locator })}
+                href={
+                  snap.readingMaterialId
+                    ? readingPassageHref(
+                        snap.readingMaterialId,
+                        snap.readingRegion.locator,
+                        snap.readingMaterialRevision,
+                      )
+                    : undefined
+                }
+              />
             ) : null}
             {(msg.attachments ?? []).filter(isQuoteAttachment).map((a, qi) => (
               <div
@@ -1928,6 +1944,9 @@ export const UserMessage = memo(function UserMessage({
               summaryNoun={t("attachments")}
             />
           </div>
+        )}
+        {!editing && msg.attachmentDelivery != null && (
+          <AttachmentDeliverySummary delivery={msg.attachmentDelivery} />
         )}
         {/* Branch navigation is the only way back to the pre-edit branch
             after an edit forks the transcript (#1410): it stays on this

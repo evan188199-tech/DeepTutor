@@ -17,6 +17,7 @@ from deeptutor.core.assessment import AssessmentResult
 from deeptutor.core.turn_request import LLMSelection, TurnRequest
 from deeptutor.modules.catalog import module_enabled
 from deeptutor.response_languages import validate_reply_language_override
+from deeptutor.services.model_selection.llm import composer_reasoning
 from deeptutor.services.session import (
     SQLiteSessionStore,
     get_session_store,
@@ -184,6 +185,7 @@ class SubmissionReplacementResponse(BaseModel):
 @router.post("/submission-replacement", response_model=SubmissionReplacementResponse)
 async def replace_submission(body: SubmissionReplacementRequest):
     """Resolve admission atomically before an edited retry is sent."""
+    reasoning_token = composer_reasoning.set(True)
     try:
         return await _turn_application_service().replace_submission(
             body.original_submission_id, body.request, start=True
@@ -192,6 +194,8 @@ async def replace_submission(body: SubmissionReplacementRequest):
         raise HTTPException(status_code=501, detail=str(exc)) from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    finally:
+        composer_reasoning.reset(reasoning_token)
 
 
 class SessionRenameRequest(BaseModel):
@@ -446,12 +450,13 @@ async def search_sessions(
 
 
 async def _resource_candidates(store: Any, session_id: str | None = None) -> list[dict[str, Any]]:
-    if not isinstance(store, SQLiteSessionStore):
-        # Do not fall back to another store's history. PocketBase support
-        # requires separate ownership and migration work.
+    read_candidates = getattr(store, "resource_candidates", None)
+    if not callable(read_candidates):
+        # PocketBase children lack a durable owner/session binding. Reusing a
+        # text session ID can leave children whose current parent proves nothing.
         raise HTTPException(status_code=503, detail="Resource history unavailable for this backend")
     try:
-        return await store.resource_candidates(session_id)
+        return await read_candidates(session_id)
     except Exception as exc:
         logger.warning("Session resource history unavailable (%s)", type(exc).__name__)
         raise HTTPException(status_code=503, detail="Resource history unavailable") from exc
@@ -466,7 +471,10 @@ async def list_chat_resources(
 ):
     store = get_session_store()
     rows = await _resource_candidates(store)
-    return await asyncio.to_thread(resource_page, rows, kind=kind, q=q, limit=limit, offset=offset)
+    page = await asyncio.to_thread(resource_page, rows, kind=kind, q=q, limit=limit, offset=offset)
+    if getattr(store, "resource_history_coverage", None) == "verified_only":
+        page["history_coverage"] = "verified_only"
+    return page
 
 
 async def _find_chat_resource(resource_id: str) -> Resource:
@@ -557,7 +565,8 @@ async def preview_chat_resource(resource_id: str):
     if resource.preview_type == "source":
         unsupported = {"type": "unavailable", "reason": "unsupported"}
         store = get_session_store()
-        # Only SQLite history is supported in this catalog.
+        # SQLite history is workspace-local. PocketBase's protected candidate read does
+        # not prove which result its legacy transcript reader would retain or render.
         if not isinstance(store, SQLiteSessionStore):
             return unsupported
         try:
@@ -1087,6 +1096,16 @@ async def delete_session(session_id: str):
             if child not in seen:
                 seen.add(child)
                 ordered.append(child)
+
+    # Some stores reject deletion for protected records. Check the entire
+    # cascade first: refusing a protected descendant must not stop the
+    # parent's (or any sibling's) live reply. The store still rechecks when
+    # it actually deletes, rather than trusting this preflight as authorization.
+    can_delete = getattr(store, "can_delete_session", None)
+    if callable(can_delete):
+        for target in ordered:
+            if not await can_delete(target):
+                raise HTTPException(status_code=409, detail="Unable to delete conversation")
 
     list_active_turns = getattr(store, "list_active_turns", None)
     if callable(list_active_turns):

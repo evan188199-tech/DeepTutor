@@ -9471,12 +9471,7 @@ export interface paths {
     };
     /**
      * Get Chat Starter Settings
-     * @description How many recent activities shape the home screen's starting points, and
-     *     whether the chat composer offers a predicted next line.
-     *
-     *     Per user and not admin-gated, unlike the attachment caps next door: these
-     *     change one prompt built from the caller's own memory, or skip one call, not
-     *     any resource other people share.
+     * @description Return the caller's home suggestions and chat composer preferences.
      */
     readonly get: operations["get_chat_starter_settings_api_settings_chat_starters_get"];
     /** Update Chat Starter Settings */
@@ -14845,17 +14840,17 @@ export interface components {
     };
     /**
      * ChatStarterSettingsUpdate
-     * @description How much recent activity shapes the home screen's starting points, and
-     *     whether the chat composer offers a predicted next line.
+     * @description Home suggestions and personal chat composer preferences.
      *
      *     Bounds mirror ``starter_settings.TRACE_COUNT_RANGE`` so the API rejects
-     *     loudly what the file layer would silently clamp. ``ask_hint_enabled`` left
-     *     out (``None``) keeps the stored value, so a client that only knows
-     *     ``trace_count`` cannot switch the hint back on by accident.
+     *     loudly what the file layer would silently clamp. Omitted switches retain
+     *     their stored values. Only a JSON boolean can opt in to sharing answers.
      */
     readonly ChatStarterSettingsUpdate: {
       /** Ask Hint Enabled */
       readonly ask_hint_enabled?: boolean | null;
+      /** Auto Attach Answers */
+      readonly auto_attach_answers?: boolean | null;
       /** Trace Count */
       readonly trace_count: number;
     };
@@ -14900,6 +14895,8 @@ export interface components {
     };
     /** CodexReasoningEffortUpdate */
     readonly CodexReasoningEffortUpdate: {
+      /** Enabled Reasoning Efforts */
+      readonly enabled_reasoning_efforts?: readonly string[] | null;
       /** Model */
       readonly model: string;
       /** Reasoning Effort */
@@ -15156,6 +15153,13 @@ export interface components {
       readonly name: string;
       /** Server Url */
       readonly server_url: string;
+    };
+    /** ConsultTarget */
+    readonly ConsultTarget: {
+      /** Consult Partner Id */
+      readonly consult_partner_id?: string | null;
+      /** Knowledge Bases */
+      readonly knowledge_bases?: readonly string[];
     };
     /** ContextSummaryResponse */
     readonly ContextSummaryResponse: {
@@ -15467,6 +15471,8 @@ export interface components {
     };
     /** CreateWorkspacePayload */
     readonly CreateWorkspacePayload: {
+      readonly chat_defaults?:
+        components["schemas"]["WorkspaceChatDefaults"] | null;
       /** Instructions */
       readonly instructions?: string | null;
       /** Name */
@@ -18984,6 +18990,13 @@ export interface components {
        */
       readonly locator: number | null;
       /**
+       * Region
+       * @default null
+       */
+      readonly region: {
+        readonly [key: string]: unknown;
+      } | null;
+      /**
        * Selection
        * @default null
        */
@@ -19400,6 +19413,56 @@ export interface components {
        * @default
        */
       readonly text: string;
+    };
+    /**
+     * ServiceUsage
+     * @description Calls paid for without being model calls, per service and provider.
+     *
+     *     ``units`` adds up what each kind of call used: tokens and items for
+     *     embeddings, characters for speech, images, videos. ``billing`` is how the
+     *     provider is paid for: ``api`` (an API key), ``subscription``, ``local`` or
+     *     ``free``.
+     */
+    readonly ServiceUsage: {
+      /**
+       * Billing
+       * @default
+       */
+      readonly billing: string;
+      /**
+       * Calls
+       * @default 0
+       */
+      readonly calls: number;
+      /**
+       * Duration Seconds
+       * @default 0
+       */
+      readonly duration_seconds: number;
+      /**
+       * Failed Calls
+       * @default 0
+       */
+      readonly failed_calls: number;
+      /**
+       * Model
+       * @default
+       */
+      readonly model: string;
+      /**
+       * Provider
+       * @default
+       */
+      readonly provider: string;
+      /** Service */
+      readonly service: string;
+      /**
+       * Units
+       * @default {}
+       */
+      readonly units: {
+        readonly [key: string]: number;
+      };
     };
     /** SessionBranchBody */
     readonly SessionBranchBody: {
@@ -20094,7 +20157,8 @@ export interface components {
        * Theme
        * @enum {string}
        */
-      readonly theme: "system" | "light" | "dark" | "glass" | "snow";
+      readonly theme:
+        "system" | "light" | "dark" | "glass" | "snow" | "nocturne";
     };
     /**
      * TikaRemoteTest
@@ -20289,6 +20353,11 @@ export interface components {
     readonly TTSRequest: {
       /** Format */
       readonly format?: string | null;
+      /**
+       * Stream
+       * @description Allow independently playable clips for read-aloud.
+       */
+      readonly stream?: boolean;
       /** Text */
       readonly text: string;
       /** Voice */
@@ -20692,7 +20761,8 @@ export interface components {
       readonly sidebar_nav_order?:
         components["schemas"]["SidebarNavOrder"] | null;
       /** Theme */
-      readonly theme?: ("system" | "light" | "dark" | "glass" | "snow") | null;
+      readonly theme?:
+        ("system" | "light" | "dark" | "glass" | "snow" | "nocturne") | null;
     };
     /** UnitText */
     readonly UnitText: {
@@ -20937,6 +21007,8 @@ export interface components {
     readonly UpdateWorkspacePayload: {
       /** Archived */
       readonly archived?: boolean | null;
+      readonly chat_defaults?:
+        components["schemas"]["WorkspaceChatDefaults"] | null;
       /** Instructions */
       readonly instructions?: string | null;
       /** Name */
@@ -21109,8 +21181,18 @@ export interface components {
       readonly active_days: number;
       /** Days */
       readonly days: readonly components["schemas"]["DailyUsage"][];
+      /**
+       * Measured Services
+       * @default []
+       */
+      readonly measured_services: readonly string[];
       /** Models */
       readonly models: readonly components["schemas"]["ModelUsage"][];
+      /**
+       * Services
+       * @default []
+       */
+      readonly services: readonly components["schemas"]["ServiceUsage"][];
       /** Sessions */
       readonly sessions: number;
       /** Timezone */
@@ -21451,6 +21533,17 @@ export interface components {
     readonly WhiteboardPinRequest: {
       /** Event Id */
       readonly event_id: string;
+    };
+    /**
+     * WorkspaceChatDefaults
+     * @description Absent fields inherit independently. Empty persona/consult explicitly opt out.
+     */
+    readonly WorkspaceChatDefaults: {
+      readonly consult?: components["schemas"]["ConsultTarget"] | null;
+      /** Persona */
+      readonly persona?: string | null;
+      /** Subagent Consult Budget */
+      readonly subagent_consult_budget?: number | null;
     };
     /** WorkspaceCreateRequest */
     readonly WorkspaceCreateRequest: {
@@ -21838,6 +21931,7 @@ export type SchemaConnectSubagentRequest =
   components["schemas"]["ConnectSubagentRequest"];
 export type SchemaConnectWeKnoraRequest =
   components["schemas"]["ConnectWeKnoraRequest"];
+export type SchemaConsultTarget = components["schemas"]["ConsultTarget"];
 export type SchemaContextSummaryResponse =
   components["schemas"]["ContextSummaryResponse"];
 export type SchemaCreateBookRequest =
@@ -22233,6 +22327,7 @@ export type SchemaRuntimeStatus = components["schemas"]["RuntimeStatus"];
 export type SchemaServerPayload = components["schemas"]["ServerPayload"];
 export type SchemaServicePreviewPayload =
   components["schemas"]["ServicePreviewPayload"];
+export type SchemaServiceUsage = components["schemas"]["ServiceUsage"];
 export type SchemaSessionBranchBody =
   components["schemas"]["SessionBranchBody"];
 export type SchemaSessionDetail = components["schemas"]["SessionDetail"];
@@ -22405,6 +22500,8 @@ export type SchemaWebSourceSyncJobInfo =
   components["schemas"]["WebSourceSyncJobInfo"];
 export type SchemaWhiteboardPinRequest =
   components["schemas"]["WhiteboardPinRequest"];
+export type SchemaWorkspaceChatDefaults =
+  components["schemas"]["WorkspaceChatDefaults"];
 export type SchemaWorkspaceCreateRequest =
   components["schemas"]["WorkspaceCreateRequest"];
 export type SchemaWorkspaceMaterialRequest =
@@ -43603,7 +43700,9 @@ export interface operations {
   };
   readonly get_chat_consult_api_settings_chat_consult_get: {
     readonly parameters: {
-      readonly query?: never;
+      readonly query?: {
+        readonly workspace_id?: string | null;
+      };
       readonly header?: {
         readonly Authorization?: string | null;
       };

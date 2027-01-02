@@ -1640,9 +1640,13 @@ class SQLiteSessionStore:
 
         Recovery writes ``worker_lost`` after a lease lapses. That proves the
         worker went silent, not that it stopped: it may be paused, cut off, or
-        on another host.
+        on another host. Stopping a turn in an exported copy likewise says
+        nothing about the worker on the original computer.
         """
-        return turn["status"] in TERMINAL_TURN_STATUSES and turn["failure_code"] != "worker_lost"
+        return turn["status"] in TERMINAL_TURN_STATUSES and turn["failure_code"] not in {
+            "worker_lost",
+            "migration_interrupted",
+        }
 
     def _latest_outline_attempt(
         self, conn: sqlite3.Connection, session_id: str, outline_message_id: int
@@ -1797,7 +1801,9 @@ class SQLiteSessionStore:
             conn.commit()
         return True
 
-    def _get_session_sync(self, session_id: str) -> dict[str, Any] | None:
+    def _get_session_sync(
+        self, session_id: str, include_deleted: bool = True
+    ) -> dict[str, Any] | None:
         with self._connect() as conn:
             row = conn.execute(
                 """
@@ -1842,9 +1848,9 @@ class SQLiteSessionStore:
                     ) AS capability
                 FROM sessions
                 s
-                WHERE s.id = ?
+                WHERE s.id = ? AND (? OR s.deleted_at IS NULL)
                 """,
-                (session_id,),
+                (session_id, include_deleted),
             ).fetchone()
         if not row:
             return None
@@ -1853,8 +1859,10 @@ class SQLiteSessionStore:
         payload["preferences"] = _json_loads(payload.pop("preferences_json", ""), {})
         return payload
 
-    async def get_session(self, session_id: str) -> dict[str, Any] | None:
-        return await self._run(self._get_session_sync, session_id)
+    async def get_session(
+        self, session_id: str, *, include_deleted: bool = True
+    ) -> dict[str, Any] | None:
+        return await self._run(self._get_session_sync, session_id, include_deleted)
 
     async def ensure_session(
         self,

@@ -21,6 +21,7 @@ import { MinerUEngineSettings } from "@/components/settings/MinerUEngineSettings
 import Capabilities from "@/features/settings/sections/CapabilitiesSettingsSection";
 import Appearance from "@/features/settings/sections/AppearanceSettingsSection";
 import Mastery from "@/features/settings/sections/MasterySettingsSection";
+import Starters from "@/features/settings/sections/StartersSettingsSection";
 import { UiSettingsProvider } from "@/features/settings/store/UiSettingsProvider";
 import { stageRegistryAction } from "@/lib/provider-registry";
 
@@ -32,6 +33,15 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/api", () => ({
   apiUrl: (s: string) => s,
   apiFetch: (...args: unknown[]) => mocks.fetch(...args),
+}));
+vi.mock("@/features/settings/navigation/SettingsAccessProvider", () => ({
+  useSettingsAccess: () => ({
+    resolved: true,
+    hideAdminOnly: false,
+    showLearnerOnly: false,
+    showGuardianOnly: false,
+    showDataMigration: true,
+  }),
 }));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: mocks.push }),
@@ -85,6 +95,10 @@ beforeEach(() => {
     },
     "video-learning": { provider: "youtube" },
     mastery: { mastery_question_bank_sync: true },
+    "chat-starters": {
+      settings: { version: 1, trace_count: 17, ask_hint_enabled: false, auto_attach_answers: false },
+      bounds: { trace_count: [3, 100] },
+    },
   };
   mocks.fetch.mockImplementation(async (url: string, init?: RequestInit) => {
     const method = init?.method ?? "GET";
@@ -104,7 +118,9 @@ beforeEach(() => {
       return reply({ catalog: live });
     }
     const key = url === "/api/capabilities/settings" ? "capabilities" : url.split("/").pop()!;
-    if (method === "PUT") resources[key] = JSON.parse(String(init?.body));
+    if (method === "PUT" && key === "chat-starters") {
+      resources[key].settings = JSON.parse(String(init?.body));
+    } else if (method === "PUT") resources[key] = JSON.parse(String(init?.body));
     return reply(resources[key] ?? {});
   });
 });
@@ -145,6 +161,8 @@ function App({ page = "workspace" }: { page?: string }) {
           <Capabilities />
         ) : page === "appearance" ? (
           <Appearance />
+        ) : page === "starters" ? (
+          <Starters />
         ) : page === "document-parsing" ? (
           <DocumentParsing />
         ) : page === "mineru" ? (
@@ -192,6 +210,45 @@ it("saves and applies the Mastery Question Bank preference after leaving its pag
   view.rerender(<App page="mastery" />);
   await waitFor(() => expect(syncSwitch()).toBeEnabled());
   expect(syncSwitch()).not.toBeChecked();
+});
+
+it("only applies the answer-card opt-in on Apply and preserves other conversation settings", async () => {
+  const view = render(<App page="starters" />);
+  await ready();
+  const toggle = () => screen.findByRole("switch", { name: "Automatically attach filled answers" });
+  expect(await toggle()).not.toBeChecked();
+  fireEvent.click(await toggle());
+  expect(await toggle()).toBeChecked();
+  await act(() => settings.discardDraft());
+  expect(await toggle()).not.toBeChecked();
+  expect(writes("/api/settings/chat-starters")).toHaveLength(0);
+  fireEvent.click(await toggle());
+  view.rerender(<App page="workspace" />);
+  expect(resources["chat-starters"].settings.auto_attach_answers).toBe(false);
+  await act(() => settings.applyCatalog());
+  expect(resources["chat-starters"].settings).toMatchObject({
+    trace_count: 17, ask_hint_enabled: false, auto_attach_answers: true,
+  });
+  view.unmount();
+  render(<App page="starters" />);
+  await ready();
+  expect(await toggle()).toBeChecked();
+  fireEvent.click(await toggle());
+  await act(() => settings.applyCatalog());
+  expect(resources["chat-starters"].settings.auto_attach_answers).toBe(false);
+});
+
+it("merges a saved conversation draft from before the opt-in existed", async () => {
+  resources["chat-starters"].settings.auto_attach_answers = true;
+  stored = { catalog: live, extensions: { "chat-starters": { trace_count: 25 } } };
+  render(<App page="starters" />);
+  await ready();
+  await waitFor(() => expect(screen.getByDisplayValue("25")).toBeInTheDocument());
+  expect(screen.getByRole("switch", { name: "Automatically attach filled answers" })).toBeChecked();
+  await act(() => settings.applyCatalog());
+  expect(resources["chat-starters"].settings).toMatchObject({
+    trace_count: 25, ask_hint_enabled: false, auto_attach_answers: true,
+  });
 });
 
 it("keeps edits across pages, saves a real draft, and applies every page from one toolbar", async () => {

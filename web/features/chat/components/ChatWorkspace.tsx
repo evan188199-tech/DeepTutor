@@ -205,16 +205,10 @@ import {
   quoteText,
   type QuotePendingAttachment,
 } from "@/lib/quote-attachments";
-import {
-  InlineAnswersProvider,
-  inlineAnswerKey,
-  type InlineAnswer,
-} from "@/features/chat/inline-answers/context";
-import {
-  answerAttachment,
-  readAnswerAttachment,
-  type AnswerAttachmentPayload,
-} from "@/features/chat/inline-answers/answer-attachment";
+import { InlineAnswersProvider } from "@/features/chat/inline-answers/context";
+import { answerAttachment, fitsAnswerBudget } from "@/features/chat/inline-answers/answer-attachment";
+import { useInlineAnswerDrafts } from "@/features/chat/inline-answers/drafts";
+import { useAutoAttachAnswers } from "@/features/chat/inline-answers/useAutoAttachAnswers";
 import "@/features/chat/inline-answers/inline-answers.css";
 import type { SideChatResponder } from "@/lib/side-chat";
 import type { SelectionAnchor } from "@/features/chat/components/SelectionActions";
@@ -2050,50 +2044,6 @@ export default function ChatWorkspace() {
     setAttachments((prev) => prev.filter((_, i) => i !== index));
   }, []);
 
-  // Answers attached from an inline card. Sent messages win until the learner
-  // attaches a fresher answer to the next draft.
-  const inlineAnswers = useMemo(() => {
-    const attached = new Map<string, InlineAnswer>();
-    for (const message of state.messages) {
-      for (const attachment of message.attachments ?? []) {
-        const payload = readAnswerAttachment(attachment);
-        if (!payload) continue;
-        attached.set(inlineAnswerKey(payload.question_id, payload.source_message_id), {
-          ...payload,
-          messageId: message.id,
-        });
-      }
-    }
-    for (const attachment of attachments) {
-      const payload = readAnswerAttachment(attachment);
-      if (!payload) continue;
-      attached.set(inlineAnswerKey(payload.question_id, payload.source_message_id), {
-        ...payload,
-        messageId: undefined,
-      });
-    }
-    return attached;
-  }, [state.messages, attachments]);
-
-  const attachInlineAnswer = useCallback((payload: AnswerAttachmentPayload) => {
-    setAttachments((prev) => {
-      const key = inlineAnswerKey(payload.question_id, payload.source_message_id);
-      const kept = prev.filter((attachment) => {
-        const existing = readAnswerAttachment(attachment);
-        return (
-          !existing ||
-          inlineAnswerKey(existing.question_id, existing.source_message_id) !== key
-        );
-      });
-      return [...kept, answerAttachment(payload)];
-    });
-  }, []);
-
-  const inlineAnswersValue = useMemo(
-    () => ({ attached: inlineAnswers, attach: attachInlineAnswer }),
-    [inlineAnswers, attachInlineAnswer],
-  );
-
   const handlePreviewPendingAttachment = useCallback(
     (index: number) => {
       const a = attachments[index];
@@ -2472,7 +2422,9 @@ export default function ChatWorkspace() {
   // late settings response replace a manual choice or a different chat.
   const consultTouched = useRef<string | null>(null);
   const [consultWarning, setConsultWarning] = useState(false);
-  const consultKey = state.boundFromKey || state.sessionKey;
+  const consultKey = JSON.stringify([state.workspaceId, state.boundFromKey || state.sessionKey]);
+  const personaTouched = useRef<string | null>(null);
+  const [personaWarning, setPersonaWarning] = useState(false);
   const [consultLoad, setConsultLoad] = useState<{ key: string; options: ConsultOptions | null } | null>(null);
   const consultOptions = consultLoad?.key === consultKey ? consultLoad.options : null;
   const consultLoadFailed = consultLoad?.key === consultKey && !consultOptions;
@@ -2484,11 +2436,20 @@ export default function ChatWorkspace() {
   useEffect(() => {
     let cancelled = false;
     setConsultWarning(false);
-    void getChatConsult().then((options) => {
+    setPersonaWarning(false);
+    void getChatConsult(state.workspaceId ?? "").then((options) => {
       if (!cancelled) setConsultLoad({ key: consultKey, options });
     }).catch(() => { if (!cancelled) setConsultLoad({ key: consultKey, options: null }); });
     return () => { cancelled = true; };
-  }, [consultKey]);
+  }, [consultKey, state.workspaceId]);
+
+  useEffect(() => {
+    if (!newChat || consultOptions?.persona == null || personaTouched.current === consultKey) return;
+    personaTouched.current = consultKey;
+    const missing = consultOptions.persona_available === false;
+    setPersonaWarning(missing);
+    setPersonaSelection(missing ? "" : consultOptions.persona);
+  }, [newChat, consultOptions, consultKey, setPersonaSelection]);
 
   useEffect(() => {
     if (!newChat || !consultOptions || !knowledgeBasesLoaded ||
@@ -2521,6 +2482,11 @@ export default function ChatWorkspace() {
   const target =
     composerTarget?.sessionKey === state.sessionKey ? composerTarget : null;
   const retrying = target?.kind === "retry" ? target : null;
+  const autoAttachAnswers = useAutoAttachAnswers();
+  // Retrying an earlier prompt creates a sibling branch. Keep later drafts
+  // out of its payload and preview unless the learner explicitly attaches one.
+  const inlineAnswers = useInlineAnswerDrafts(state, autoAttachAnswers && !retrying, sendPreflight);
+  const pendingAnswers = inlineAnswers.pending;
   const replyQuote =
     !awaitingUserReply && target?.kind === "reply" ? target.quote : null;
   const replyAction = useCallback(
@@ -2577,7 +2543,7 @@ export default function ChatWorkspace() {
   );
 
   const prepareSend = useCallback(
-    async (content: string) => {
+    async (content: string, fromComposer: boolean) => {
       const targetKey = state.sessionKey;
       // An existing session saves its selector before the next turn starts.
       // The composer may be used immediately after changing the dropdown.
@@ -2615,8 +2581,14 @@ export default function ChatWorkspace() {
         // The question is gone. Route this reply as a new message in the same session.
         notify(t(REPLY_SENT_AS_NEW_MESSAGE));
       }
+      const answers = fromComposer && !awaitingUserReply ? pendingAnswers : [];
+      if (!fitsAnswerBudget(answers)) {
+        notify(t("Shorten your answers or send fewer answer cards at once."), { tone: "error" });
+        return false;
+      }
       if (
         (!content &&
+          !answers.length &&
           !attachments.length &&
           !selectedBookReferences.length &&
           !selectedReadingReferences.length &&
@@ -2647,6 +2619,7 @@ export default function ChatWorkspace() {
         isQuizMode &&
         quizConfig.mode === "custom" &&
         !hasQuizSource &&
+        !answers.length &&
         !attachments.length &&
         !selectedBookReferences.length &&
         !selectedNotebookRecords.length &&
@@ -2663,7 +2636,12 @@ export default function ChatWorkspace() {
         return false;
       }
 
-      let extraAttachments = attachments.map(toOutgoingAttachment);
+      // Encode only this send's snapshot. File reuse and workspace draft
+      // transfers never get ownership of an answer card.
+      let extraAttachments = [
+        ...attachments.map(toOutgoingAttachment),
+        ...answers.map(answer => toOutgoingAttachment(answerAttachment(answer))),
+      ];
       // A manually selected passage may already quote this entire answer.
       if (
         replyQuote &&
@@ -2802,6 +2780,7 @@ export default function ChatWorkspace() {
       awaitingUserReply,
       draftTaskIds, state.sessionId, resourceReuse, state.knowledgeBases, state.resourceSelection, agentRefSet, setKBs, setPersonaSelection, setResourceSelection,
       attachments,
+      pendingAnswers,
       bookReferencesPayload,
       readingReferencesPayload,
       historyReferencesPayload,
@@ -2849,15 +2828,18 @@ export default function ChatWorkspace() {
     ],
   );
 
-  const handleSend = useCallback((content: string) => {
+  const handleSend = useCallback((content: string, fromComposer = true) => {
     if (sessionLoading || sessionLoadFailed || sendInFlightRef.current) return false;
     sendInFlightRef.current = true;
     setSendPreflight(true);
-    return prepareSend(content).finally(() => {
+    return prepareSend(content, fromComposer).catch(() => {
+      notify(t("The message could not be sent. Your draft is still here."), { tone: "error" });
+      return false;
+    }).finally(() => {
       sendInFlightRef.current = false;
       setSendPreflight(false);
     });
-  }, [prepareSend, sessionLoading, sessionLoadFailed]);
+  }, [prepareSend, sessionLoading, sessionLoadFailed, t]);
 
   const handleConfirmOutline = useCallback(
     (
@@ -3425,7 +3407,7 @@ export default function ChatWorkspace() {
                       data-chat-column="true"
                       className="mx-auto w-full max-w-[960px] space-y-9 px-6"
                     >
-                      <InlineAnswersProvider value={inlineAnswersValue}>
+                      <InlineAnswersProvider value={inlineAnswers.value}>
                       <Suspense fallback={<ChatMessageListSkeleton />}>
                         <ChatMessageList
                         messages={state.messages}
@@ -3576,6 +3558,11 @@ export default function ChatWorkspace() {
                   </div>
                 </div>
               ) : null}
+              {personaWarning && newChat && (
+                <p role="alert" className="mx-auto max-w-[960px] px-6 text-sm text-[var(--destructive)]">
+                  {t("workspaceDefaults.missingPersona")}
+                </p>
+              )}
               {consultLoadFailed && newChat && (
                 <p role="alert" className="mx-auto max-w-[960px] px-6 text-sm text-[var(--destructive)]">
                   {t("Failed to load settings")}
@@ -3607,6 +3594,7 @@ export default function ChatWorkspace() {
                 hasMessages={hasMessages}
                 conversationShell={Boolean(sessionIdParam) && !emptyHome}
                 attachments={attachments}
+                answerDrafts={awaitingUserReply ? undefined : inlineAnswers}
                 attachmentError={attachmentError}
                 attachmentProcessing={attachmentProcessing}
                 activeCap={activeCap}
@@ -3668,7 +3656,11 @@ export default function ChatWorkspace() {
                 onSelectPersonaPicker={handleSelectPersonaPicker}
                 onClearPersona={handleClearPersona}
                 personaSelection={state.personaSelection}
-                onPersonaSelectionChange={setPersonaSelection}
+                onPersonaSelectionChange={(name) => {
+                  personaTouched.current = consultKey;
+                  setPersonaWarning(false);
+                  setPersonaSelection(name);
+                }}
                 personaSelectorOpen={personaSelectorOpen}
                 onPersonaSelectorOpenChange={setPersonaSelectorOpen}
                 replyLanguageOverride={state.replyLanguageOverride}

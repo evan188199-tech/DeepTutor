@@ -108,6 +108,7 @@ import {
   answerSnippet,
   isAnswerAttachment,
   readAnswerAttachment,
+  type AnswerAttachmentPayload,
 } from "@/features/chat/inline-answers/answer-attachment";
 import {
   answerAnchorId,
@@ -234,6 +235,7 @@ export default memo(function ChatComposer({
   hasMessages,
   conversationShell = false,
   attachments,
+  answerDrafts,
   attachmentError,
   attachmentProcessing = [],
   activeCap,
@@ -359,6 +361,11 @@ export default memo(function ChatComposer({
    */
   conversationShell?: boolean;
   attachments: PendingAttachment[];
+  /** Card previews are not files: never autosave or restore them as JSON uploads. */
+  answerDrafts?: {
+    pending: AnswerAttachmentPayload[];
+    remove: (answer: AnswerAttachmentPayload) => void;
+  };
   attachmentError: string | null;
   attachmentProcessing?: AttachmentProcessingItem[];
   activeCap: CapabilityDef;
@@ -1091,6 +1098,7 @@ export default memo(function ChatComposer({
   const hasReferences =
     !!linkedTaskIds.length ||
     !!attachments.length ||
+    !!answerDrafts?.pending.length ||
     !!selectedBookReferences.length ||
     !!selectedReadingReferences.length ||
     !!selectedNotebookRecords.length ||
@@ -1589,15 +1597,41 @@ export default memo(function ChatComposer({
       />
     </div>
   ) : trayEnd;
-  const composerAnswers = attachments.flatMap((file, index) => {
-    const payload = readAnswerAttachment(file);
-    return payload ? [{ payload, index }] : [];
-  });
+
+  // The classic layout keeps the tray under the box; the modern and focus
+  // layouts move it above the box wherever the composer is pinned to the
+  // bottom (a conversation, including one whose messages are still loading,
+  // or a docked pane) so the input stays on the bottom edge and the tray does
+  // not switch sides.
+  const trayAbove = (conversationLayout || docked) && arrangement.modeInTray;
+
+  const composerTray =
+    trayMode || trayCreate || answerMode || trayEnd || modelSelectorInTray ? (
+      <ComposerTray
+        controls={controls}
+        placement={conversationLayout || docked ? "up" : "down"}
+        position={trayAbove ? "above" : "below"}
+        mode={trayMode}
+        create={trayCreate}
+        answer={answerMode}
+        end={trayEndContent}
+      />
+    ) : null;
+
+  const composerAnswers = [
+    ...attachments.flatMap((file, index) => {
+      const payload = readAnswerAttachment(file);
+      return payload ? [{ payload, remove: () => onRemoveAttachment(index) }] : [];
+    }),
+    ...(answerDrafts?.pending.map(payload => ({
+      payload, remove: () => answerDrafts.remove(payload),
+    })) ?? []),
+  ];
 
   return (
     <div
       ref={composerRef}
-      className={`relative ${spaceMenuOpen || personaSelectorOpen ? "z-[61]" : "z-20"} mx-auto w-full shrink-0 ${
+      className={`relative ${trayAbove ? "flex flex-col" : ""} ${spaceMenuOpen || personaSelectorOpen ? "z-[61]" : "z-20"} mx-auto w-full shrink-0 ${
         // Docked in a pane: the pane is the frame, so the composer keeps a
         // narrow margin instead of the page's wide gutter.
         docked ? "px-3 pb-3 pt-1" : `px-6 pb-2 ${conversationLayout ? "pt-1 max-w-[960px]" : "max-w-[768px]"}`
@@ -1606,6 +1640,8 @@ export default memo(function ChatComposer({
       {hasMessages && !docked && (
         <div className="pointer-events-none absolute inset-x-0 top-0 h-6 bg-gradient-to-b from-transparent to-[var(--background)]/72" />
       )}
+
+      {trayAbove ? composerTray : null}
 
       <div className="relative">
         <div
@@ -1660,9 +1696,9 @@ export default memo(function ChatComposer({
           {inputHeader}
           {composerAnswers.length > 0 ? (
             <div className="flex flex-wrap gap-1.5 px-3 pt-2">
-              {composerAnswers.map(({ payload, index }) => (
+              {composerAnswers.map(({ payload, remove }) => (
                 <span
-                  key={`answer-${index}`}
+                  key={answerAnchorId(undefined, payload.question_id, payload.source_message_id)}
                   id={answerAnchorId(undefined, payload.question_id, payload.source_message_id)}
                   className="inline-flex max-w-full items-start gap-1 rounded-lg border border-[var(--border)]/70 bg-[var(--secondary)] px-2 py-1 text-[12px] text-[var(--foreground)]"
                 >
@@ -1688,7 +1724,8 @@ export default memo(function ChatComposer({
                   <button
                     type="button"
                     aria-label={t("Remove")}
-                    onClick={() => onRemoveAttachment(index)}
+                    disabled={inputDisabled}
+                    onClick={remove}
                     className="shrink-0 rounded p-0.5 text-[var(--muted-foreground)] hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
                   >
                     <X size={12} strokeWidth={2} />
@@ -2033,16 +2070,7 @@ export default memo(function ChatComposer({
             </div>
           </div>
         </div>
-        {trayMode || trayCreate || answerMode || trayEnd || modelSelectorInTray ? (
-          <ComposerTray
-            controls={controls}
-            placement={conversationLayout || docked ? "up" : "down"}
-            mode={trayMode}
-            create={trayCreate}
-            answer={answerMode}
-            end={trayEndContent}
-          />
-        ) : null}
+        {trayAbove ? null : composerTray}
       </div>
     </div>
   );

@@ -76,6 +76,12 @@ from deeptutor.services.llm.config import clear_llm_config_cache
 from deeptutor.services.model_selection import list_llm_options
 from deeptutor.services.path_service import get_path_service
 from deeptutor.services.persona import visible_persona_exists
+from deeptutor.services.personal_providers import (
+    PersonalProviderError,
+)
+from deeptutor.services.personal_providers import (
+    get_personal_provider_service as _personal_provider_store,
+)
 from deeptutor.services.session.usage_statistics import UsageStatistics
 from deeptutor.services.settings.chat_consult import ChatConsultSettings
 from deeptutor.services.settings.interface_settings import (
@@ -229,7 +235,7 @@ class DisplaySettings(BaseModel):
 
 
 class UISettings(DisplaySettings):
-    theme: Literal["system", "light", "dark", "glass", "snow"] = "system"
+    theme: Literal["system", "light", "dark", "glass", "snow", "nocturne"] = "system"
     language: UiLanguage = "en"
     response_language: ResponseLanguage = "en"
     sidebar_description: Optional[str] = None
@@ -252,7 +258,7 @@ class UISettingsUpdate(DisplaySettings):
     # Same Literal domains as UISettings — a None default keeps them optional
     # for exclude_unset partial merges, but an explicit value is still validated
     # so PUT /ui cannot persist a theme/language the app can't render.
-    theme: Literal["system", "light", "dark", "glass", "snow"] | None = None
+    theme: Literal["system", "light", "dark", "glass", "snow", "nocturne"] | None = None
     language: UiLanguage | None = None
     response_language: ResponseLanguage | None = None
     sidebar_description: str | None = None
@@ -288,7 +294,7 @@ class ChatResponseTimeoutUpdate(BaseModel):
 
 
 class ThemeUpdate(BaseModel):
-    theme: Literal["system", "light", "dark", "glass", "snow"]
+    theme: Literal["system", "light", "dark", "glass", "snow", "nocturne"]
 
 
 class LanguageUpdate(BaseModel):
@@ -400,6 +406,14 @@ class SettingsPresetDraftRequest(SettingsDraftPayload):
 class CodexReasoningEffortUpdate(BaseModel):
     model: str = Field(min_length=1)
     reasoning_effort: str | None = None
+    enabled_reasoning_efforts: list[str] | None = Field(default=None, max_length=7)
+
+
+class PersonalProviderUpdate(BaseModel):
+    api_key: str
+    base_url: str
+    binding: str = "openai_compat"
+    label: str = ""
 
 
 class FetchModelsPayload(BaseModel):
@@ -479,17 +493,16 @@ class ChatAttachmentSettingsUpdate(BaseModel):
 
 
 class ChatStarterSettingsUpdate(BaseModel):
-    """How much recent activity shapes the home screen's starting points, and
-    whether the chat composer offers a predicted next line.
+    """Home suggestions and personal chat composer preferences.
 
     Bounds mirror ``starter_settings.TRACE_COUNT_RANGE`` so the API rejects
-    loudly what the file layer would silently clamp. ``ask_hint_enabled`` left
-    out (``None``) keeps the stored value, so a client that only knows
-    ``trace_count`` cannot switch the hint back on by accident.
+    loudly what the file layer would silently clamp. Omitted switches retain
+    their stored values. Only a JSON boolean can opt in to sharing answers.
     """
 
     trace_count: int = Field(ge=STARTER_TRACE_COUNT_RANGE[0], le=STARTER_TRACE_COUNT_RANGE[1])
     ask_hint_enabled: Optional[bool] = None
+    auto_attach_answers: StrictBool | None = None
 
 
 def _harness_limit_field(name: str) -> Any:
@@ -780,6 +793,40 @@ def _suggested_models(spec: Any) -> list[str]:
 def _requires_api_key(spec: Any) -> bool:
     """Whether setup should ask for a key. Local servers and sign-ins need none."""
     return not (spec.is_local or getattr(spec, "is_oauth", False))
+
+
+def get_personal_provider_service():
+    from deeptutor.multi_user.paths import get_owner_secrets_dir
+
+    return _personal_provider_store(get_owner_secrets_dir())
+
+
+def _require_personal_provider_actor() -> None:
+    """Gate personal-provider credentials: the caller's own, never a partner's.
+
+    ``get_personal_provider_service()`` resolves the store from owner scope,
+    and a partner resolves to the account that owns it (#1927). Letting a
+    partner write here would overwrite that person's provider key, so — like
+    the Codex lifecycle — a partner is refused. Ordinary users manage their
+    own key without administrator rights.
+    """
+    from deeptutor.core.identities import is_partner_user_id
+
+    if is_partner_user_id(get_current_user().id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="A partner uses the provider credentials of the account that owns it.",
+        )
+
+
+def _personal_provider_http_exception(error: PersonalProviderError) -> HTTPException:
+    return HTTPException(
+        status_code=error.http_status,
+        detail={
+            "code": error.code,
+            "message": error.public_message,
+        },
+    )
 
 
 def _provider_choices() -> dict[str, list[dict[str, Any]]]:
@@ -1484,10 +1531,47 @@ async def update_openai_codex_reasoning_effort(
             status_payload = await get_codex_oauth_service().set_reasoning_effort(
                 payload.model,
                 payload.reasoning_effort,
+                enabled_reasoning_efforts=payload.enabled_reasoning_efforts,
+                update_default="reasoning_effort" in payload.model_fields_set,
             )
         except CodexAuthError as exc:
             raise _codex_http_exception(exc) from None
     return status_payload
+
+
+@router.get("/providers/personal")
+async def list_personal_providers() -> dict[str, Any]:
+    _require_personal_provider_actor()
+    try:
+        return {"providers": get_personal_provider_service().list_public()}
+    except PersonalProviderError as exc:
+        raise _personal_provider_http_exception(exc) from None
+
+
+@router.put("/providers/personal/{provider_id}")
+async def save_personal_provider(
+    provider_id: str, payload: PersonalProviderUpdate
+) -> dict[str, Any]:
+    _require_personal_provider_actor()
+    try:
+        return await get_personal_provider_service().save(
+            provider_id,
+            api_key=payload.api_key,
+            base_url=payload.base_url,
+            binding=payload.binding,
+            label=payload.label,
+        )
+    except PersonalProviderError as exc:
+        raise _personal_provider_http_exception(exc) from None
+
+
+@router.delete("/providers/personal/{provider_id}")
+async def delete_personal_provider(provider_id: str) -> dict[str, Any]:
+    _require_personal_provider_actor()
+    try:
+        return get_personal_provider_service().delete(provider_id)
+    except PersonalProviderError as exc:
+        raise _personal_provider_http_exception(exc) from None
 
 
 @router.get("/catalog")
@@ -1657,11 +1741,13 @@ def _chat_attachments_payload() -> dict[str, Any]:
 
 
 @router.get("/chat-consult")
-def get_chat_consult():
+def get_chat_consult(workspace_id: str | None = None):
     """Account-owned connections and visible Partners, without connection details."""
     from deeptutor.services.settings.chat_consult import (
+        WorkspaceChatDefaults,
         account_agents,
         partner_choices,
+        persona_choices,
         read_defaults,
     )
     from deeptutor.services.subagent.config import (
@@ -1670,9 +1756,36 @@ def get_chat_consult():
         get_consult_budget,
     )
 
+    settings = read_defaults()
+    agents = account_agents()
+    extra: dict[str, Any] = {}
+    if workspace_id is not None:
+        from deeptutor.services.workspace import WorkspaceError, get_content_workspace_service
+        from deeptutor.services.workspace.context import workspace_context
+        from deeptutor.services.workspace.resources import current_resources
+
+        try:
+            with workspace_context(workspace_id) as scope:
+                service = get_content_workspace_service()
+                overrides = WorkspaceChatDefaults.model_validate(
+                    service.workspace_chat_defaults(scope.workspace_id)
+                )
+                settings = overrides.effective_consult(settings)
+                allowed = current_resources().knowledge_bases
+                if allowed is not None:
+                    agents = {ref: name for ref, name in agents.items() if ref in allowed}
+                extra = {
+                    "persona": overrides.persona,
+                    "persona_available": not overrides.persona
+                    or overrides.persona in persona_choices(),
+                }
+        except WorkspaceError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     return {
-        "settings": read_defaults(),
-        "agents": account_agents(),
+        **extra,
+        "settings": settings,
+        "agents": agents,
         "partners": partner_choices(),
         "bounds": [CONSULT_BUDGET_MIN, CONSULT_BUDGET_MAX],
         "system_budget": get_consult_budget(),
@@ -1700,13 +1813,7 @@ async def get_chat_attachment_settings():
 
 @router.get("/chat-starters")
 async def get_chat_starter_settings():
-    """How many recent activities shape the home screen's starting points, and
-    whether the chat composer offers a predicted next line.
-
-    Per user and not admin-gated, unlike the attachment caps next door: these
-    change one prompt built from the caller's own memory, or skip one call, not
-    any resource other people share.
-    """
+    """Return the caller's home suggestions and chat composer preferences."""
     from deeptutor.services.settings.starter_settings import (
         TRACE_COUNT_RANGE,
         get_starter_settings,
@@ -1729,6 +1836,8 @@ async def update_chat_starter_settings(payload: ChatStarterSettingsUpdate):
 @router.put("/chat-attachments")
 async def update_chat_attachment_settings(payload: ChatAttachmentSettingsUpdate):
     _require_settings_admin()
+    if payload.max_chars_per_doc > payload.max_chars_total:
+        raise HTTPException(400, "The per-document character limit cannot exceed the total.")
     service = get_runtime_settings_service()
     current = service.load_system(include_process_overrides=False)
     service.save_system(
@@ -2955,6 +3064,7 @@ async def get_themes():
             {"id": "light", "name": "Cream"},
             {"id": "dark", "name": "Dark"},
             {"id": "glass", "name": "Glass"},
+            {"id": "nocturne", "name": "Nocturne"},
         ]
     }
 
@@ -3251,7 +3361,14 @@ async def get_usage_statistics(
                     records.extend(await get_session_store().usage_records(start, end))
             except WorkspaceError:
                 continue
-    from deeptutor.services.llm.usage_ledger import combined_usage_records
+    from deeptutor.services.llm.usage_ledger import (
+        combined_usage_records,
+        service_usage_records,
+    )
 
     combined = await asyncio.to_thread(combined_usage_records, records, start, end)
-    return await asyncio.to_thread(aggregate_usage, combined, year=year, timezone=timezone)
+    # The other paid calls live in the account's own ledger, outside any conversation.
+    services = await asyncio.to_thread(service_usage_records, start, end)
+    return await asyncio.to_thread(
+        aggregate_usage, combined, year=year, timezone=timezone, services=services
+    )

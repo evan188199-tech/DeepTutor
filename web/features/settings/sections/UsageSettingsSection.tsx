@@ -7,6 +7,7 @@ import { useTranslation } from 'react-i18next'
 import { SettingsPageHeader } from '@/components/settings/shared'
 import { fetchUsageStatistics, usageYear, type UsageStatistics } from '@/lib/usage-statistics'
 import UsageActivity from '../components/UsageActivity'
+import UsageServices from '../components/UsageServices'
 import { isApiError } from '@/shared/api/errors'
 import { CHATGPT_PLAN_PROVIDER, CHATGPT_PLAN_USAGE_URL } from '@/lib/chatgpt-plan'
 import { useSettings } from '@/features/settings/store/SettingsStore'
@@ -232,6 +233,11 @@ export default function UsageSettingsSection() {
               </div>
             )}
           </section>
+          {/* A backend from before these fields existed sends neither. */}
+          <UsageServices
+            services={visible.services ?? []}
+            measured={visible.measured_services ?? []}
+          />
         </div>
       )}
     </div>

@@ -110,7 +110,7 @@ export type {
 // ─── Domain types ─────────────────────────────────────────────────────────
 
 export type UiSettings = LearningDisplay & {
-  theme: "system" | "light" | "dark" | "glass" | "snow";
+  theme: "system" | "light" | "dark" | "glass" | "snow" | "nocturne";
   language: AppLanguage;
   response_language: ResponseLanguage;
   code_block_theme: string;
@@ -1015,7 +1015,8 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
         next === "snow" ||
         next === "light" ||
         next === "dark" ||
-        next === "glass"
+        next === "glass" ||
+        next === "nocturne"
       ) {
         // A local preview is not a successful GET from the server.
         setTheme(next);
@@ -2400,6 +2401,17 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
                 supportedDimensions: entry.supported_dimensions,
               });
               setEmbeddingCapabilities(entry);
+            }
+            if (entry.type === "reasoning_levels") {
+              update({
+                reasoning: {
+                  levels: Array.isArray(entry.levels) ? entry.levels : null,
+                  selectableLevels: Array.isArray(entry.selectable_levels) ? entry.selectable_levels : null,
+                  recommendedLevels: Array.isArray(entry.recommended_levels) ? entry.recommended_levels : null,
+                  source: entry.source || "unknown",
+                  detectedAt: entry.detected_at,
+                },
+              });
             }
             if (entry.type === "completed") {
               const result = detected;

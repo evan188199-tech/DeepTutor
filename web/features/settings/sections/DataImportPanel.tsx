@@ -78,9 +78,7 @@ export default function DataImportPanel({
     pocketbase_destination: t(
       'This server stores conversations in PocketBase. Importing into PocketBase is not supported yet.'
     ),
-    knowledge_base: t(
-      'These conversations use a knowledge base. Importing knowledge bases is not supported yet.'
-    ),
+    knowledge_base: t('A required knowledge base or original document is missing from the ZIP.'),
     active_turn: t('These conversations have an answer that never finished.'),
     missing_attachment: t('Attachments of these conversations are missing from the ZIP.'),
     empty: t('This ZIP contains nothing that can be imported yet.'),
@@ -90,6 +88,12 @@ export default function DataImportPanel({
     newer_schema: t('This ZIP uses a newer data format. Update DeepTutor before importing it.'),
   }
   const warningText: Record<string, string> = {
+    knowledge_rebuild: t(
+      'Originals are available offline. Reconnect external folders and rebuild search indexes in Knowledge before searching.'
+    ),
+    interrupted: t(
+      'Unfinished answers will not restart. Review each chat before retrying to avoid duplicate charges.'
+    ),
     unknown_version: t(
       'This ZIP comes from an older DeepTutor that did not record its version; its contents were checked directly.'
     ),
@@ -146,6 +150,33 @@ export default function DataImportPanel({
             {t('{{count}} attachments', { count: preview.attachment_count })} ·{' '}
             {t('{{count}} files', { count: preview.file_count })}
           </p>
+          {preview.knowledge_bases?.length ? (
+            <p className="break-words text-sm">
+              {t('Knowledge bases')} · {preview.knowledge_bases.join(', ')}
+            </p>
+          ) : null}
+          <ul className="flex flex-wrap gap-x-3 text-sm">
+            {preview.notebook_count ? (
+              <li>
+                {t('Notebooks')} · {preview.notebook_count}
+              </li>
+            ) : null}
+            {preview.mastery_count ? (
+              <li>
+                {t('Mastery Path')} · {preview.mastery_count}
+              </li>
+            ) : null}
+            {preview.task_count ? (
+              <li>
+                {t('Task Board')} · {preview.task_count}
+              </li>
+            ) : null}
+            {preview.interrupted_count ? (
+              <li>
+                {t('Interrupted')} · {preview.interrupted_count}
+              </li>
+            ) : null}
+          </ul>
           {preview.not_imported.length ? (
             <p className="text-xs text-[var(--muted-foreground)]">
               {t('Not imported in this version')}: {preview.not_imported.map(storeLabel).join(', ')}
@@ -207,6 +238,25 @@ export default function DataImportPanel({
               count: result.conversation_count,
             })}
           </p>
+          {result.interrupted_sessions?.length ? (
+            <div className="space-y-1">
+              <p>{warningText.interrupted}</p>
+              {result.interrupted_sessions.map(session => (
+                <button
+                  key={session.id}
+                  className="block break-words text-left underline"
+                  onClick={() =>
+                    void selectWorkspace(
+                      result.workspace_id,
+                      `/chat/${encodeURIComponent(session.id)}`
+                    )
+                  }
+                >
+                  {t('Interrupted')} · {session.title}
+                </button>
+              ))}
+            </div>
+          ) : null}
           <button
             onClick={() => void selectWorkspace(result.workspace_id, '/chat')}
             className="inline-flex items-center gap-2 rounded-lg border border-[var(--border)] px-3 py-2"

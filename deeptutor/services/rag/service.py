@@ -64,6 +64,33 @@ class RAGService:
             self._pipelines[provider] = get_pipeline(name=provider, kb_base_dir=self.kb_base_dir)
         return self._pipelines[provider]
 
+    async def _search_pipeline(self, pipeline: Any, provider: str, **query: Any) -> Dict[str, Any]:
+        """Run one retrieval. A hosted knowledge base counts as a call in the usage ledger.
+
+        Tencent IMA bills its cloud credential; the other hosted services are
+        ones the operator runs themselves.
+        """
+        from .factory import HOSTED_RETRIEVAL_PROVIDERS, IMA_PROVIDER
+
+        if provider not in HOSTED_RETRIEVAL_PROVIDERS:
+            return await pipeline.search(**query)
+        from deeptutor.services.llm.service_usage import ServiceMeasurement
+
+        meter = ServiceMeasurement(
+            "vector_store", provider=provider, billing="api" if provider == IMA_PROVIDER else "free"
+        )
+        try:
+            result = await pipeline.search(**query)
+        except BaseException:
+            meter.finish(status="failed")
+            raise
+        meter.finish(
+            status="failed"
+            if result.get("error_type") or result.get("needs_reindex")
+            else "completed"
+        )
+        return result
+
     @with_kb_embedding
     async def initialize(self, kb_name: str, file_paths: List[str], **kwargs) -> bool:
         return await self._index(kb_name, file_paths, "initialize", kwargs)
@@ -129,6 +156,7 @@ class RAGService:
         kb_name: str,
         event_sink=None,
         rewrite: bool | None = None,
+        record_memory: bool = True,
         **kwargs,
     ) -> Dict[str, Any]:
         provider = self._resolve_provider(kb_name)
@@ -199,7 +227,9 @@ class RAGService:
                 {"provider": provider, "trace_layer": "summary"},
             )
 
-            result = await pipeline.search(query=effective_query, kb_name=kb_name, **kwargs)
+            result = await self._search_pipeline(
+                pipeline, provider, query=effective_query, kb_name=kb_name, **kwargs
+            )
 
             if "query" not in result:
                 result["query"] = query
@@ -242,24 +272,24 @@ class RAGService:
             )
 
             # L1 memory trace — best-effort, never blocks the search path.
-            try:
-                from deeptutor.services.memory import get_memory_store
-                from deeptutor.services.memory.trace import TraceEvent
+            if record_memory:
+                try:
+                    from deeptutor.services.memory import get_memory_store
+                    from deeptutor.services.memory.trace import TraceEvent
 
-                await get_memory_store().emit(
-                    TraceEvent.new(
-                        "kb",
-                        "query",
-                        {
-                            "query": query,
-                            "kb_name": kb_name,
-                            "answer_chars": len(answer),
-                        },
+                    await get_memory_store().emit(
+                        TraceEvent.new(
+                            "kb",
+                            "query",
+                            {
+                                "query": query,
+                                "kb_name": kb_name,
+                                "answer_chars": len(answer),
+                            },
+                        )
                     )
-                )
-            except Exception:
-                pass
-
+                except Exception:
+                    pass
             return result
 
     async def _emit_tool_event(

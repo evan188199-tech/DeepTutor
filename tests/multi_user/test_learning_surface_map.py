@@ -17,7 +17,7 @@ from fastapi import APIRouter, Depends, FastAPI, Request
 from fastapi.testclient import TestClient
 import pytest
 
-from deeptutor.api.routers.auth import _learning_surface_for_path
+from deeptutor.api.learner_routes import learner_grant
 
 
 @pytest.mark.parametrize(
@@ -29,38 +29,38 @@ from deeptutor.api.routers.auth import _learning_surface_for_path
         ("/api/dashboard/learning-library/materials", "GET", "reading"),
         ("/api/dashboard/learning-library/reading", "GET", "reading"),
         ("/api/books", "GET", "books"),
-        ("/api/books/bk_123", "GET", "books"),
+        ("/api/books/{book_id}", "GET", "books"),
         ("/api/books/quiz-attempt", "POST", "books"),
         ("/api/dashboard/learning-library/books", "GET", "books"),
         ("/api/books-private", "GET", ""),
-        ("/api/chat/sessions", "GET", "chat"),
-        ("/api/question/generate", "POST", "chat"),
-        ("/api/sessions/abc", "GET", "chat"),
+        ("/api/sessions", "GET", "chat"),
+        ("/api/question-notebook/entries/upsert", "POST", "chat"),
+        ("/api/sessions/{session_id}", "GET", "chat"),
         ("/api/task-board", "GET", "chat"),
         ("/api/task-board/cards", "POST", "chat"),
-        ("/api/task-board/cards/card-1", "PATCH", "chat"),
+        ("/api/task-board/cards/{card_id}", "PATCH", "chat"),
         ("/api/task-board-private", "GET", ""),
         # Mastery Path: the learner's own per-user progress, all methods.
         ("/api/mastery-paths/topics", "GET", "chat"),
         ("/api/mastery-paths/topics/index", "GET", "chat"),
-        ("/api/mastery-paths/progress/book-1", "GET", "chat"),
-        ("/api/mastery-paths/progress/book-1", "PATCH", "chat"),
-        ("/api/mastery-paths/progress/book-1/redo", "POST", "chat"),
+        ("/api/mastery-paths/progress/{book_id}", "GET", "chat"),
+        ("/api/mastery-paths/progress/{book_id}", "PATCH", "chat"),
+        ("/api/mastery-paths/progress/{book_id}/redo", "POST", "chat"),
         # Re-recording the narration of the learner's own chat video lessons.
-        ("/api/video-lessons/turn-1/narration", "GET", "chat"),
-        ("/api/video-lessons/turn-1/narration", "POST", "chat"),
+        ("/api/video-lessons/{lesson_id}/narration", "GET", "chat"),
+        ("/api/video-lessons/{lesson_id}/narration", "POST", "chat"),
         ("/api/video-lessons-private", "GET", ""),
         # KB writes stay denied, even when the route is otherwise browsable.
         ("/api/knowledge-bases", "POST", ""),
         ("/api/knowledge-bases/kb1/upload", "POST", ""),
         ("/api/knowledge-bases/kb1/files/a.pdf", "DELETE", ""),
         # Everything else still default-denies.
-        ("/api/settings", "GET", ""),
+        ("/api/settings", "GET", None),
         # Model choice for a chat turn. Not a prefix: other settings stay denied.
         ("/api/settings/llm-options", "GET", "chat"),
         ("/api/settings/llm-options", "POST", ""),
         ("/api/settings/llm-options/extra", "GET", ""),
-        ("/api/system/status", "GET", ""),
+        ("/api/system/status", "GET", None),
         ("/api/dashboard/learning-library/chats", "GET", ""),
         ("/api/dashboard/learning-library/materials-private", "GET", ""),
         ("/api/partners", "GET", ""),
@@ -70,8 +70,16 @@ from deeptutor.api.routers.auth import _learning_surface_for_path
         ("", "GET", ""),
     ],
 )
-def test_learning_surface_map(path: str, method: str, expected: str) -> None:
-    assert _learning_surface_for_path(path, method) == expected
+def test_learning_surface_map(path: str, method: str, expected: str | None) -> None:
+    if path.startswith("/api/dashboard/learning-library/"):
+        assert (
+            learner_grant(
+                method, "/api/dashboard/learning-library/{kind}", kind=path.split("/")[-1]
+            )
+            == expected
+        )
+    else:
+        assert learner_grant(method, path) == expected
 
 
 @pytest.mark.parametrize(
@@ -123,13 +131,13 @@ def test_learning_surface_map(path: str, method: str, expected: str) -> None:
         ),
     ],
 )
-def test_learner_kb_get_allowlist(path: str, route_path: str, expected: str) -> None:
-    assert _learning_surface_for_path(path, "GET", route_path=route_path) == expected
+def test_learner_kb_get_allowlist(path: str, route_path: str, expected: str | None) -> None:
+    assert learner_grant("GET", route_path) == expected
     if expected:
-        assert _learning_surface_for_path(path, "HEAD", route_path=route_path) == ""
-        assert _learning_surface_for_path(path, "OPTIONS", route_path=route_path) == ""
-        assert _learning_surface_for_path(path, "POST", route_path=route_path) == ""
-        assert _learning_surface_for_path(path, "GET") == ""
+        assert learner_grant("HEAD", route_path) == ""
+        assert learner_grant("OPTIONS", route_path) == ""
+        assert learner_grant("POST", route_path) == ""
+        assert learner_grant("GET", None) == ""
 
 
 @pytest.mark.parametrize(
@@ -161,12 +169,12 @@ def test_learner_kb_get_allowlist(path: str, route_path: str, expected: str) -> 
         ),
         # Admin-grade neighbors under the same prefixes stay denied.
         ("/api/settings/ui", "POST", "/api/settings/ui", ""),
-        ("/api/settings/draft", "GET", "/api/settings/draft", ""),
+        ("/api/settings/draft", "GET", "/api/settings/draft", None),
         (
             "/api/settings/workspace/registrations",
             "GET",
             "/api/settings/workspace/registrations",
-            "",
+            None,
         ),
         (
             "/api/settings/workspace/data/migrate",
@@ -207,13 +215,13 @@ def test_learner_kb_get_allowlist(path: str, route_path: str, expected: str) -> 
     ],
 )
 def test_learner_settings_write_allowlist(
-    path: str, method: str, route_path: str, expected: str
+    path: str, method: str, route_path: str, expected: str | None
 ) -> None:
-    assert _learning_surface_for_path(path, method, route_path=route_path) == expected
+    assert learner_grant(method, route_path) == expected
     if expected:
         # Without the resolved route template the guard must stay denied:
         # prefix matching alone cannot tell these from admin operations.
-        assert _learning_surface_for_path(path, method) == ""
+        assert learner_grant(method, None) == ""
 
 
 @pytest.mark.parametrize(
@@ -241,12 +249,14 @@ def test_learner_settings_write_allowlist(
         ("/api/voice/tts/clone", "POST", "/api/voice/tts/clone", ""),
     ],
 )
-def test_learner_chat_allowlist(path: str, method: str, route_path: str, expected: str) -> None:
-    assert _learning_surface_for_path(path, method, route_path=route_path) == expected
+def test_learner_chat_allowlist(
+    path: str, method: str, route_path: str, expected: str | None
+) -> None:
+    assert learner_grant(method, route_path) == expected
     if expected:
         # Without the resolved route template the guard must stay denied:
         # prefix matching alone cannot tell these from admin operations.
-        assert _learning_surface_for_path(path, method) == ""
+        assert learner_grant(method, None) == ""
 
 
 def test_reading_only_learner_can_list_workspaces_but_cannot_change_storage(monkeypatch):
@@ -896,3 +906,64 @@ def test_display_personal_exception_requires_exact_method_and_resolved_route(
     with pytest.raises(HTTPException) as error:
         asyncio.run(auth.require_learning_surface(request, None))
     assert error.value.status_code == 403
+
+
+def test_every_learning_operation_has_one_explicit_reviewed_policy():
+    import json
+    from pathlib import Path
+
+    from deeptutor.api import learner_routes as policy
+    from deeptutor.api.router_index import INDEX_PATH
+    from deeptutor.modules.catalog import manifests
+
+    routers = json.loads(INDEX_PATH.read_text(encoding="utf-8"))["routers"]
+    installed = {
+        (method, spec["options"].get("prefix", "") + row["path"])
+        for module in manifests().values()
+        for spec in module["routes"]
+        if spec["auth"] == "learning"
+        for row in routers[spec["reference"]]
+        if row["kind"] == "http"
+        for method in row["methods"]
+    }
+    denied = Path(__file__).with_name("learner_denied_routes.txt").read_text(encoding="utf-8")
+    reviewed_denials = {tuple(line.split()) for line in denied.splitlines()}
+    rules = [
+        policy.SHELL,
+        policy.CHAT,
+        policy.READING,
+        policy.BOOKS,
+        {policy.LIBRARY_ROUTE},
+        reviewed_denials,
+    ]
+    reviewed = set().union(*rules)
+    assert len(reviewed) == sum(map(len, rules)), "Conflicting learner grants"
+    assert installed == reviewed, (
+        "Classify new methods in learner_routes.py or learner_denied_routes.txt"
+    )
+    assert all(learner_grant(method, path) == "" for method, path in reviewed_denials)
+
+
+def test_learner_permissions_follow_the_matched_operation(monkeypatch):
+    from deeptutor.api.routers.auth import require_auth, require_learning_surface
+    from deeptutor.multi_user import learning_access
+
+    policy = {"allowed_surfaces": ["reading"]}
+    monkeypatch.setattr(learning_access, "current_learning_policy", lambda: policy)
+    app = FastAPI(dependencies=[Depends(require_learning_surface)])
+    app.dependency_overrides[require_auth] = lambda: None
+    app.add_api_route("/api/courses", lambda: [], methods=["GET", "DELETE"])
+    app.add_api_route("/api/reading/new-management-action", lambda: {})
+    app.add_api_route("/api/dashboard/learning-library/{kind}", lambda: [])
+    client = TestClient(app)
+    assert client.get("/api/courses").status_code == 200
+    assert client.delete("/api/courses").status_code == 403
+    assert client.get("/api/reading/new-management-action").status_code == 403
+    for kind in ("books", "mastery", "other"):
+        assert client.get("/api/dashboard/learning-library/" + kind).status_code == 403
+    assert client.get("/api/dashboard/learning-library/materials").status_code == 200
+    policy["allowed_surfaces"] = ["books"]
+    assert client.get("/api/dashboard/learning-library/books").status_code == 200
+    assert client.get("/api/courses").status_code == 403
+    policy["allowed_surfaces"] = [""]
+    assert client.get("/api/reading/new-management-action").status_code == 403

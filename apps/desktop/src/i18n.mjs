@@ -2,6 +2,14 @@
 // language chosen in DeepTutor's own Settings and starts in English.
 
 const en = {
+  local: "Run on this computer",
+  server: "Existing server (HTTPS)",
+  connect: "Connect to server",
+  choose: "Change connection…",
+  remoteError: "Could not connect to the server",
+  invalidServer: "Enter an HTTPS address without a path or credentials.",
+  saveError: "Could not save the connection.",
+  switchConfirm: "Leave this session and choose a connection? Local services stop if you switch to a server.",
   fileOpenBrowser: 'Open in Default Browser',
   fileOpen: "Open File",
   fileOpenDefaultApp: "Open in Default App",
@@ -80,6 +88,7 @@ const en = {
   themeCream: 'Cream',
   themeDark: 'Dark',
   themeGlass: 'Glass',
+  themeNocturne: 'Nocturne',
   layout: 'Layout',
   layoutModern: 'Modern',
   layoutClassic: 'Classic',
@@ -88,6 +97,14 @@ const en = {
 };
 
 const zh = {
+  local: "在本机运行",
+  server: "已有服务器地址（HTTPS）",
+  connect: "连接服务器",
+  choose: "切换连接…",
+  remoteError: "无法连接服务器",
+  invalidServer: "请输入不含路径和登录信息的 HTTPS 地址。",
+  saveError: "无法保存连接设置。",
+  switchConfirm: "离开当前会话并切换连接？切换到服务器时，本地服务将停止。",
   fileOpenBrowser: '在默认浏览器中打开',
   fileOpen: "打开文件",
   fileOpenDefaultApp: "用系统默认应用打开",
@@ -166,6 +183,7 @@ const zh = {
   themeCream: '奶油',
   themeDark: '深色',
   themeGlass: '琉璃',
+  themeNocturne: '夜曲',
   layout: '界面布局',
   layoutModern: '现代',
   layoutClassic: '经典',
@@ -174,6 +192,14 @@ const zh = {
 };
 
 const de = {
+  local: "Auf diesem Computer starten",
+  server: "Vorhandener Server (HTTPS)",
+  connect: "Mit Server verbinden",
+  choose: "Verbindung wechseln…",
+  remoteError: "Verbindung fehlgeschlagen",
+  invalidServer: "HTTPS-Adresse ohne Pfad oder Anmeldedaten eingeben.",
+  saveError: "Verbindung konnte nicht gespeichert werden.",
+  switchConfirm: "Sitzung verlassen? Beim Wechsel zum Server werden lokale Dienste beendet.",
   "fileOpenBrowser": "Im Standardbrowser öffnen",
   fileOpen: "Datei öffnen",
   fileOpenDefaultApp: "Mit Standard-App öffnen",
@@ -252,6 +278,7 @@ const de = {
   themeCream: 'Creme',
   themeDark: 'Dunkel',
   themeGlass: 'Glas',
+  themeNocturne: 'Nocturne',
   layout: 'Layout',
   layoutModern: 'Modern',
   layoutClassic: 'Klassisch',
@@ -260,6 +287,14 @@ const de = {
 };
 
 const fr = {
+  local: "Exécuter sur cet ordinateur",
+  server: "Serveur existant (HTTPS)",
+  connect: "Se connecter au serveur",
+  choose: "Changer de connexion…",
+  remoteError: "Connexion au serveur impossible",
+  invalidServer: "Saisissez une adresse HTTPS sans chemin ni identifiants.",
+  saveError: "Enregistrement de la connexion impossible.",
+  switchConfirm: "Quitter cette session ? Le passage au serveur arrêtera les services locaux.",
   "fileOpenBrowser": "Ouvrir dans le navigateur par défaut",
   fileOpen: "Ouvrir le fichier",
   fileOpenDefaultApp: "Ouvrir dans l’application par défaut",
@@ -338,6 +373,7 @@ const fr = {
   themeCream: 'Crème',
   themeDark: 'Sombre',
   themeGlass: 'Verre',
+  themeNocturne: 'Nocturne',
   layout: 'Disposition',
   layoutModern: 'Moderne',
   layoutClassic: 'Classique',
@@ -346,6 +382,14 @@ const fr = {
 };
 
 const pl = {
+  local: "Uruchom na tym komputerze",
+  server: "Istniejący serwer (HTTPS)",
+  connect: "Połącz z serwerem",
+  choose: "Zmień połączenie…",
+  remoteError: "Nie można połączyć z serwerem",
+  invalidServer: "Wpisz adres HTTPS bez ścieżki i danych logowania.",
+  saveError: "Nie można zapisać połączenia.",
+  switchConfirm: "Opuścić sesję? Przełączenie na serwer zatrzyma usługi lokalne.",
   "fileOpenBrowser": "Otwórz w domyślnej przeglądarce",
   fileOpen: "Otwórz plik",
   fileOpenDefaultApp: "Otwórz w aplikacji domyślnej",
@@ -424,6 +468,7 @@ const pl = {
   themeCream: 'Kremowy',
   themeDark: 'Ciemny',
   themeGlass: 'Szkło',
+  themeNocturne: 'Nocturne',
   layout: 'Układ',
   layoutModern: 'Nowoczesny',
   layoutClassic: 'Klasyczny',
@@ -432,6 +477,14 @@ const pl = {
 };
 
 const uk = {
+  local: "Запустити на цьому комп’ютері",
+  server: "Наявний сервер (HTTPS)",
+  connect: "Підключитися до сервера",
+  choose: "Змінити підключення…",
+  remoteError: "Не вдалося підключитися до сервера",
+  invalidServer: "Введіть HTTPS-адресу без шляху та облікових даних.",
+  saveError: "Не вдалося зберегти підключення.",
+  switchConfirm: "Залишити сеанс? Перехід на сервер зупинить локальні служби.",
   "fileOpenBrowser": "Відкрити в браузері за замовчуванням",
   fileOpen: "Відкрити файл",
   fileOpenDefaultApp: "Відкрити у стандартній програмі",
@@ -510,6 +563,7 @@ const uk = {
   themeCream: 'Кремова',
   themeDark: 'Темна',
   themeGlass: 'Скло',
+  themeNocturne: 'Nocturne',
   layout: 'Макет',
   layoutModern: 'Сучасний',
   layoutClassic: 'Класичний',
@@ -518,6 +572,14 @@ const uk = {
 };
 
 const vi = {
+  local: "Chạy trên máy này",
+  server: "Máy chủ hiện có (HTTPS)",
+  connect: "Kết nối máy chủ",
+  choose: "Đổi kết nối…",
+  remoteError: "Không thể kết nối máy chủ",
+  invalidServer: "Nhập địa chỉ HTTPS không có đường dẫn hoặc thông tin đăng nhập.",
+  saveError: "Không thể lưu kết nối.",
+  switchConfirm: "Rời phiên này? Chuyển sang máy chủ sẽ dừng các dịch vụ cục bộ.",
   "fileOpenBrowser": "Mở trong trình duyệt mặc định",
   fileOpen: "Mở tệp",
   fileOpenDefaultApp: "Mở bằng ứng dụng mặc định",
@@ -596,6 +658,7 @@ const vi = {
   themeCream: 'Kem',
   themeDark: 'Tối',
   themeGlass: 'Kính',
+  themeNocturne: 'Nocturne',
   layout: 'Bố cục',
   layoutModern: 'Hiện đại',
   layoutClassic: 'Cổ điển',
@@ -604,6 +667,14 @@ const vi = {
 };
 
 const pt = {
+  local: "Executar neste computador",
+  server: "Servidor existente (HTTPS)",
+  connect: "Conectar ao servidor",
+  choose: "Alterar conexão…",
+  remoteError: "Não foi possível conectar ao servidor",
+  invalidServer: "Digite um endereço HTTPS sem caminho ou credenciais.",
+  saveError: "Não foi possível salvar a conexão.",
+  switchConfirm: "Sair desta sessão? Ao mudar para o servidor, os serviços locais serão interrompidos.",
   "fileOpenBrowser": "Abrir no navegador padrão",
   fileOpen: "Abrir arquivo",
   fileOpenDefaultApp: "Abrir no aplicativo padrão",
@@ -696,6 +767,7 @@ const pt = {
   "themeCream": "Creme",
   "themeDark": "Escuro",
   "themeGlass": "Vidro",
+  "themeNocturne": "Nocturne",
   "layout": "Layout",
   "layoutModern": "Moderno",
   "layoutClassic": "Clássico",
@@ -704,6 +776,14 @@ const pt = {
 };
 
 const tr = {
+  local: "Bu bilgisayarda çalıştır",
+  server: "Mevcut sunucu (HTTPS)",
+  connect: "Sunucuya bağlan",
+  choose: "Bağlantıyı değiştir…",
+  remoteError: "Sunucuya bağlanılamadı",
+  invalidServer: "Yol veya giriş bilgisi içermeyen bir HTTPS adresi girin.",
+  saveError: "Bağlantı kaydedilemedi.",
+  switchConfirm: "Bu oturumdan çıkılsın mı? Sunucuya geçince yerel hizmetler durur.",
   "fileOpenBrowser": "Varsayılan tarayıcıda aç",
   fileOpen: "Dosyayı aç",
   fileOpenDefaultApp: "Varsayılan uygulamada aç",
@@ -796,6 +876,7 @@ const tr = {
   "themeCream": "Krem",
   "themeDark": "Koyu",
   "themeGlass": "Cam",
+  "themeNocturne": "Nocturne",
   "layout": "Düzen",
   "layoutModern": "Modern",
   "layoutClassic": "Klasik",
@@ -804,6 +885,14 @@ const tr = {
 };
 
 const zhTw = {
+  local: "在本機執行",
+  server: "現有伺服器位址（HTTPS）",
+  connect: "連線至伺服器",
+  choose: "切換連線…",
+  remoteError: "無法連線至伺服器",
+  invalidServer: "請輸入不含路徑和登入資訊的 HTTPS 位址。",
+  saveError: "無法儲存連線設定。",
+  switchConfirm: "離開目前工作階段並切換連線？切換至伺服器時，本機服務將停止。",
   fileOpenBrowser: '在預設瀏覽器中開啟',
   fileOpen: '開啟檔案',
   fileOpenDefaultApp: '以系統預設應用程式開啟',
@@ -882,6 +971,7 @@ const zhTw = {
   themeCream: '奶油',
   themeDark: '深色',
   themeGlass: '琉璃',
+  themeNocturne: '夜曲',
   layout: '介面配置',
   layoutModern: '現代',
   layoutClassic: '經典',
@@ -889,6 +979,14 @@ const zhTw = {
   forceReload: '強制重新載入',
 };
 const es = {
+  local: "Ejecutar en este equipo",
+  server: "Servidor existente (HTTPS)",
+  connect: "Conectar al servidor",
+  choose: "Cambiar conexión…",
+  remoteError: "No se pudo conectar al servidor",
+  invalidServer: "Usa una dirección HTTPS sin ruta ni credenciales.",
+  saveError: "No se pudo guardar la conexión.",
+  switchConfirm: "¿Salir de esta sesión? Al cambiar al servidor se detendrán los servicios locales.",
   fileOpenBrowser: 'Abrir en el navegador predeterminado',
   fileOpen: 'Abrir archivo',
   fileOpenDefaultApp: 'Abrir con la aplicación predeterminada',
@@ -964,6 +1062,7 @@ const es = {
   themeCream: 'Crema',
   themeDark: 'Oscuro',
   themeGlass: 'Cristal',
+  themeNocturne: 'Nocturne',
   layout: 'Diseño',
   layoutModern: 'Moderno',
   layoutClassic: 'Clásico',
@@ -975,6 +1074,14 @@ const es = {
 };
 
 const ru = {
+  local: "Запустить на этом компьютере",
+  server: "Существующий сервер (HTTPS)",
+  connect: "Подключиться к серверу",
+  choose: "Сменить подключение…",
+  remoteError: "Не удалось подключиться к серверу",
+  invalidServer: "Введите HTTPS-адрес без пути и учётных данных.",
+  saveError: "Не удалось сохранить подключение.",
+  switchConfirm: "Выйти из сеанса? При переходе на сервер локальные службы остановятся.",
   fileOpenBrowser: 'Открыть в браузере по умолчанию',
   fileOpen: 'Открыть файл',
   fileOpenDefaultApp: 'Открыть в приложении по умолчанию',
@@ -1053,6 +1160,7 @@ const ru = {
   themeCream: 'Кремовая',
   themeDark: 'Тёмная',
   themeGlass: 'Стекло',
+  themeNocturne: 'Nocturne',
   layout: 'Макет',
   layoutModern: 'Современный',
   layoutClassic: 'Классический',

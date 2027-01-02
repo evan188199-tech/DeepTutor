@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 import contextlib
 import inspect
 import json
@@ -67,6 +67,9 @@ class TurnLifecycle:
         # frontend sends the v2 ``ask_user`` shape.
         self._inboxes: dict[str, TurnInbox] = {}
         self._reply_queues: dict[str, asyncio.Queue[dict[str, Any] | None]] = {}
+        self._warming: dict[str, asyncio.Task[None]] = {}
+        self._background: set[asyncio.Task[None]] = set()
+        self._condensing: dict[str, asyncio.Task[None]] = {}
 
     async def close(self, *, drain_timeout_seconds: float = 0.0) -> None:
         """Stop accepting work and deterministically release runtime resources."""
@@ -99,6 +102,9 @@ class TurnLifecycle:
             await asyncio.gather(*tasks, return_exceptions=True)
         async with self._lock:
             self._executions.clear()
+        stop_background = getattr(self, "_stop_background", None)
+        if stop_background is not None:
+            await stop_background()
 
         close_store = getattr(self.store, "close", None)
         if callable(close_store):
@@ -698,6 +704,8 @@ class TurnLifecycle:
         self,
         execution: _TurnExecution,
         event: StreamEvent,
+        *,
+        persist_terminal: Callable[[dict[str, Any]], Awaitable[dict[str, Any]]] | None = None,
     ) -> dict[str, Any]:
         if event.type == StreamEventType.DONE:
             from deeptutor.services.llm.metrics import current_usage
@@ -711,6 +719,9 @@ class TurnLifecycle:
         event.session_id = execution.session_id
         event.turn_id = execution.turn_id
         payload = event.to_dict()
+        if persist_terminal is not None:
+            payload["seq"] = execution.next_seq
+            payload = await persist_terminal(payload)
         if self.coordinator is not None and execution.lease is not None:
             payload = await self.coordinator.publish_event(execution.turn_id, payload)
         async with self._lock:
@@ -729,15 +740,20 @@ class TurnLifecycle:
             if current is not execution:
                 execution.events.append(payload)
             subscribers = list(current.subscribers)
-        if event.type == StreamEventType.DONE or (
-            len(execution.events) - len(execution.persisted_events) >= 25
-        ):
-            # Never expose DONE to a process-local subscriber before the
-            # complete event prefix is durable. Redis subscribers already
-            # read the same canonical payload from the shared journal.
-            await self._flush_buffered_events(execution)
-        elif execution.flush_task is None or execution.flush_task.done():
-            execution.flush_task = asyncio.create_task(self._flush_live_prefix(execution))
+            if persist_terminal is not None:
+                execution.persisted_events.append(payload)
+                execution.events_persisted = True
+                execution.events_flushed = True
+        if persist_terminal is None:
+            if event.type == StreamEventType.DONE or (
+                len(execution.events) - len(execution.persisted_events) >= 25
+            ):
+                # Never expose DONE to a process-local subscriber before the
+                # complete event prefix is durable. Redis subscribers already
+                # read the same canonical payload from the shared journal.
+                await self._flush_buffered_events(execution)
+            elif execution.flush_task is None or execution.flush_task.done():
+                execution.flush_task = asyncio.create_task(self._flush_live_prefix(execution))
         for subscriber in subscribers:
             with contextlib.suppress(asyncio.QueueFull):
                 subscriber.queue.put_nowait(payload)
