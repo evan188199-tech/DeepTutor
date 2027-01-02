@@ -124,6 +124,16 @@ The process environment variable `DEEPTUTOR_STREAM_IDLE_TIMEOUT_SECONDS`
 overrides the saved setting. Invalid values fall back to 90 seconds, and
 changes apply to the next provider call without a restart.
 
+The other three waits of one request — opening the connection, sending the
+request and waiting for a free pooled connection — default to 60 seconds each.
+Only a provider that makes its own HTTP calls reads them, which today is the
+OpenAI Codex sign-in; SDK-backed providers keep the limits their SDK sets.
+Set `llm_connect_timeout_seconds`, `llm_write_timeout_seconds` and
+`llm_pool_timeout_seconds` in the same file, or override one with
+`DEEPTUTOR_LLM_CONNECT_TIMEOUT_SECONDS`, `DEEPTUTOR_LLM_WRITE_TIMEOUT_SECONDS`
+or `DEEPTUTOR_LLM_POOL_TIMEOUT_SECONDS`. Values are clamped to 5–300 seconds
+and apply to the next request.
+
 Write a UTF-8 JSON file such as `setup.json`, replacing the model placeholder
 with the user's choice:
 
@@ -219,6 +229,105 @@ deeptutor provider login openai-codex
 
 OpenAI Codex uses DeepTutor's own OAuth credentials; the external agent's login
 is not automatically reused. Login does not select a model.
+
+### Local Rapid-MLX on Apple Silicon
+
+[Rapid-MLX](https://github.com/raullenchai/Rapid-MLX) serves OpenAI-compatible
+chat and embeddings on macOS with an Apple Silicon (M-series) chip. Install
+it in a separate Python environment with `pip install rapid-mlx`, then start
+the models you want to use:
+
+```bash
+rapid-mlx serve qwen3.5-4b-4bit --embedding-model embeddinggemma-2-4bit
+```
+
+The first start may download the models. If a server is already running, reuse
+it. Chat-only use can omit `--embedding-model embeddinggemma-2-4bit`.
+
+Use DeepTutor's existing **vLLM/Local** LLM provider (`vllm`) and
+**vLLM / LM Studio** embedding provider (`vllm`). These select the existing
+OpenAI-compatible adapters; no Rapid-MLX-specific provider is needed. In
+**Settings → Models**, add and select profiles with these values, or save
+the following as `rapid-mlx-setup.json` for `config apply`:
+
+```json
+{
+  "llm": {
+    "provider": "vllm",
+    "model": "mlx-community/Qwen3.5-4B-MLX-4bit",
+    "base_url": "http://127.0.0.1:8000/v1",
+    "api_format": "openai_chat"
+  },
+  "embedding": {
+    "provider": "vllm",
+    "model": "embeddinggemma-2-4bit",
+    "base_url": "http://127.0.0.1:8000/v1/embeddings",
+    "dimension": 768
+  }
+}
+```
+
+Rapid-MLX requires no API key for this local setup, so omit `api_key_env` and
+leave the UI key fields empty. The chat Base URL ends in `/v1`; the embedding
+Base URL must be the **full `/v1/embeddings` endpoint**. The embedding adapter
+also accepts `custom` with that full URL. Use the dimension returned by your
+embedding model (768 for the model above), and rebuild existing KB indexes
+when changing their embedding model or dimension.
+
+DeepTutor discovers local chat models through `GET /v1/models`. Select the
+chat model ID returned by that server; the list may also include embedding
+and reranker models, which should not be selected for chat. From Docker,
+replace `127.0.0.1` with the reachable host address as described in
+[Host LLM providers](CONTAINERIZATION.md#host-llm-providers-ollama--lm-studio--llamacpp--vllm--lemonade).
+
+With the same `DEEPTUTOR_HOME` and source environment from the steps above:
+
+```bash
+deeptutor config apply rapid-mlx-setup.json --check
+deeptutor config apply rapid-mlx-setup.json
+deeptutor run chat "Reply with a short greeting." --format json
+```
+
+Verify knowledge-base ingestion and retrieval as well as chat. Save a small
+UTF-8 file named `rapid-mlx-notes.txt` containing:
+
+```text
+The Cedar Observatory opens at 09:17 every Tuesday. Its telescope is named Marigold.
+```
+
+```bash
+deeptutor kb create rapid-mlx-notes --doc rapid-mlx-notes.txt
+deeptutor kb search rapid-mlx-notes "When does the Cedar Observatory open?" --format json
+deeptutor run chat "Use the knowledge base: when does the Cedar Observatory open, and what is its telescope called?" --kb rapid-mlx-notes --format json
+```
+
+Check that creation succeeds, search returns the note, and the completed chat
+answer contains Tuesday at 09:17 and Marigold. These commands use the default
+LlamaIndex pipeline. Its optional reranker (`reranker_model`) runs a local
+SentenceTransformers `CrossEncoder` in a worker subprocess
+(`deeptutor/services/rag/pipelines/llamaindex/rerank_worker.py`); no code path
+calls an HTTP rerank endpoint, so it does not use Rapid-MLX's `/v1/rerank`. Leave
+reranking disabled for this setup.
+
+### Source limits for books and Mastery Path
+
+Set positive integer process environment variables before starting the server.
+Use `DEEPTUTOR_LIMITS__<GROUP>__<FIELD>`, for example
+`DEEPTUTOR_LIMITS__BOOK_INPUTS__MAX_SOURCE_REFS=48`. Restart all workers after
+a change. Larger inputs can increase memory use and model costs.
+
+| Group | Fields and defaults |
+| --- | --- |
+| `TOPIC_GENERATION` | `MAX_SOURCES=16`, `MAX_SOURCE_EXCERPT=4000`, `MAX_SOURCE_TOTAL=24000`, `MAX_KB_DOCUMENTS=60` |
+| `TOPIC_MATERIALS` | `MAX_CHAPTER_CHARS=24000`, `MAX_CHAPTERS_PER_BOOK=40`, `MAX_NOTEBOOK_CHARS=120000`, `MAX_TOTAL_CHARS=600000`, optional `MAX_BOOK_CHARS` within that total |
+| `BOOK_INPUTS` | `MAX_SOURCE_REFS=32`, `MAX_SOURCE_CHARS=80000` for each of the material and file excerpt groups |
+| `BOOK_EVIDENCE` | `RECORD_CHUNK_CHARS=3000`, `KB_CHUNK_CHARS=1200`, `MAX_REPORT_CHUNKS=96` |
+| `BOOK_EVIDENCE` | `SUMMARY_CHUNKS=24`, `SUMMARY_CHUNK_CHARS=320`, `SPINE_CHUNKS=18`, `SPINE_CHUNK_CHARS=280` |
+| `BOOK_EVIDENCE` | `SECTION_OUTLINE_CHARS=1800`, `SECTION_CHUNKS=8`, `SUBSECTION_CHUNKS=3`, `SUBSECTION_CHUNK_CHARS=320` |
+
+Each stage reads from the evidence retained upstream. Raising a later limit
+cannot restore discarded text. The retrieval concurrency and call caps stay
+fixed when these limits change.
 
 ## 5. Verify and start
 
@@ -345,6 +454,15 @@ Python callers may pass a strict `encoding="cp1254"` or `encoding="gbk"` to
 `FileTypeRouter.decode_bytes` / `read_text_file`. No decoding step rewrites the
 original uploaded file.
 
+### Verify generated quiz answers
+
+Set `capabilities.deep_question.verify_answer_keys` to `true` in
+`data/user/settings/main.yaml` to ask the configured model to solve each
+well-formed choice, multiple-select, true/false or fill-in question in a fresh
+context. The default is off. Each check costs an extra inference. A mismatch
+triggers the existing single repair attempt and a second check. An unconfirmed
+item is excluded from grading. A second inference can still repeat a mistake.
+
 ### Side chats and independent questions
 
 Side chats remain attached to their parent conversation. Open side-chat tabs
@@ -397,3 +515,7 @@ The most recent unchanged edit can be undone; subsequent edits or generation
 require a new preview instead of overwriting newer content. Interrupted applies
 retain a rollback journal and recover before the next authoring operation.
 Pause ongoing book generation before structural editing.
+
+## Optional lesson preparation
+
+Set `DEEPTUTOR_MASTERY_PREWARM=1` to allow background history condensation and preparation of at most one lesson after a completed mastery turn. This can incur additional model charges. It is off by default.

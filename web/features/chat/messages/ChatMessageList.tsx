@@ -2,6 +2,8 @@
 
 import type { MasteryTopic } from "@/lib/learning-api";
 import dynamic from "next/dynamic";
+import { AttachmentDeliverySummary } from "./AttachmentDeliverySummary";
+import { rawErrorStatus, TurnErrorText } from "./TurnErrorText";
 import { useMasteryWithdrawal } from "@/hooks/useMasteryWithdrawal";
 import { UsageFooter } from "./UsageFooter";
 import { cumulativeMessageUsage, messageUsage } from "./usage-summary";
@@ -13,6 +15,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ReactNode,
 } from "react";
 import {
@@ -45,6 +48,7 @@ import type { SelectedHistorySession } from "@/components/chat/HistorySessionPic
 import type { SelectedQuestionEntry } from "@/components/chat/QuestionBankPicker";
 import { ActivityFold, FoldCaret } from "@/components/activity";
 import { LearningText } from "@/components/common/LearningText";
+import MarkdownRenderer from "@/components/common/MarkdownRenderer";
 import AssistantResponse from "@/components/common/AssistantResponse";
 import {
   InlineFileCardProvider,
@@ -58,6 +62,7 @@ import {
 } from "@/lib/knowledge-helpers";
 import type {
   MessageAttachment,
+  MessageItem,
   MessageRequestSnapshot,
 } from "@/features/chat/ChatStateAdapter";
 import { apiFetch } from "@/lib/api";
@@ -92,9 +97,9 @@ import { extractVisualizeResult } from "@/lib/visualize-types";
 import type { StreamEvent } from "@/features/chat/model/protocol";
 import { hasVisibleMarkdownContent } from "@/lib/markdown-display";
 import type { SelectedBookReference } from "@/lib/book-references";
-import type { SessionSummary } from "@/lib/session-api";
+import type { DeleteMessageResult, SessionSummary } from "@/lib/session-api";
 import MessageThreadMarker from "./MessageThreadMarker";
-import { buildVisiblePath, type BranchSelections, type MessageId, type SiblingInfo } from "@/lib/message-branches";
+import { buildVisiblePath, isTranscriptMessage, type BranchMessage, type BranchSelections, type MessageId, type SiblingInfo } from "@/lib/message-branches";
 import { hasMessageId, isPersistedMessageId } from "@/lib/optimistic-id";
 import { getModeBadgeLabel } from "./mode-badge";
 import { RoughActionButton } from "./RoughActionButton";
@@ -124,6 +129,8 @@ import { extractSetupCredential } from "@/lib/setup-signals";
 import { extractPartnerDraft } from "@/lib/partner-draft";
 import { extractCreationDraft } from "@/lib/creation-draft";
 import { extractMasteryHandoffs } from "@/lib/mastery-handoff";
+import { extractEduHubResources } from "@/lib/eduhub-resources";
+import { extractSkillInstallOffers } from "@/lib/skill-install";
 import ContextReferenceTree, {
   type ContextTreeItem,
 } from "@/components/chat/home/ContextReferenceTree";
@@ -144,9 +151,18 @@ import { AnswererMark } from "@/features/chat/trace/AnswererMark";
 import { answererOf, parseAnswerBy } from "@/features/chat/trace/answerer";
 import {
   authoritativeResearchReport,
-  isConfirmedResearchFollowup,
-  researchFollowupStatus,
+  hasOutlinePreview,
+  isResearchRun,
+  heldOutlineStatus,
+  researchRunsAfter,
+  type DeepResearchOutlineStatus,
 } from "@/lib/deep-research-report";
+import {
+  inquireResearch,
+  researchHolds,
+  subscribeResearchHolds,
+  withdrawableResearch,
+} from "@/lib/research-submissions";
 
 type MasterySnapshot = Pick<MasteryTopic, "next" | "path_revision"> & { path_id?: string };
 
@@ -186,6 +202,15 @@ const CreationDraftCard = dynamic(
 );
 const SetupCredentialCard = dynamic(
   () => import("@/components/chat/home/SetupCredentialCard").then(module => module.SetupCredentialCard),
+  { ssr: false },
+);
+
+const EduHubResourceCards = dynamic(
+  () => import("@/components/chat/home/EduHubResourceCards").then(module => module.EduHubResourceCards),
+  { ssr: false },
+);
+const SkillInstallCards = dynamic(
+  () => import("@/components/chat/home/SkillInstallCards").then(module => module.SkillInstallCards),
   { ssr: false },
 );
 
@@ -233,20 +258,20 @@ const VideoLessonViewer = dynamic(
 );
 
 
-interface ChatMessageItem {
-  id?: MessageId;
+interface ChatMessageItem extends BranchMessage, Pick<MessageItem, "hasPrunedAssistantReply"> {
   role: "user" | "assistant" | "system";
   content: string;
   capability?: string;
   events?: StreamEvent[];
   trace?: MessageTraceMetadata;
   attachments?: MessageAttachment[];
+  attachmentDelivery?: unknown;
   requestSnapshot?: MessageRequestSnapshot;
-  parentMessageId?: MessageId | null;
   /** The server never accepted this submission (#1594) — rendered as an
    *  unsent message, not an ordinary sent one. */
   failedSubmission?: boolean;
   failedSubmissionNoLlmAccess?: boolean;
+  failedSubmissionUnconfirmed?: boolean;
   failedSubmissionNeedsReview?: boolean;
   orphanedFailedTurn?: OrphanedFailedTurn;
 }
@@ -648,7 +673,7 @@ export const AssistantMessage = memo(function AssistantMessage({
    *  for the same reason: the skip lands on a later turn than the card. */
   masterySkips?: Set<string>;
   masteryAnswerRejections?: Map<string, MasteryAnswerRejection>;
-  outlineStatus?: "editing" | "researching" | "done" | "failed";
+  outlineStatus?: DeepResearchOutlineStatus;
   sessionId?: string | null;
   language?: string;
   researchRequestSnapshot?: MessageRequestSnapshot | null;
@@ -660,6 +685,7 @@ export const AssistantMessage = memo(function AssistantMessage({
     topic: string,
     researchConfig?: Record<string, unknown> | null,
     requestSnapshot?: MessageRequestSnapshot | null,
+    outlineId?: MessageId,
   ) => void;
   /**
    * Submit a reply for a turn that is paused on ``ask_user``. Wired
@@ -893,6 +919,16 @@ export const AssistantMessage = memo(function AssistantMessage({
     [msg.events],
   );
 
+  const eduHubResources = useMemo(
+    () => extractEduHubResources(msg.events),
+    [msg.events],
+  );
+
+  const skillOffers = useMemo(
+    () => extractSkillInstallOffers(msg.events),
+    [msg.events],
+  );
+
   const body = msg.content;
 
   // Interleaved segments for the default chat surface: the message is laid
@@ -1036,10 +1072,19 @@ export const AssistantMessage = memo(function AssistantMessage({
   // A turn handed to a partner or an agent is theirs: the header shows them.
   const answerer = useMemo(() => answererOf(events), [events]);
 
+  const withdrawable = useSyncExternalStore(
+    subscribeResearchHolds,
+    () => withdrawableResearch(sessionId),
+    () => withdrawableResearch(null),
+  );
+  // A run refused at the door has no report, only the outline's own text.
   const researchInProgress =
-    outlineStatus === "researching" ||
-    outlineStatus === "done" ||
-    outlineStatus === "failed";
+    (outlineStatus === "researching" ||
+      outlineStatus === "done" ||
+      outlineStatus === "failed") &&
+    events.some(
+      (event) => event.stage === "researching" || event.stage === "reporting",
+    );
   const showResearchBody =
     Boolean(outlinePreview) && researchInProgress && Boolean(msg.content);
 
@@ -1108,9 +1153,16 @@ export const AssistantMessage = memo(function AssistantMessage({
                 outlinePreview.topic,
                 outlinePreview.research_config,
                 researchRequestSnapshot,
+                msg.id,
               )
             }
             status={outlineStatus}
+            onRecheck={sessionId ? () => inquireResearch("recheck", sessionId, String(msg.id)) : undefined}
+            onWithdraw={
+              sessionId && withdrawable.has(String(msg.id))
+                ? () => inquireResearch("withdraw", sessionId, String(msg.id))
+                : undefined
+            }
           />
           {showResearchBody ? (
             <AssistantResponse
@@ -1251,6 +1303,8 @@ export const AssistantMessage = memo(function AssistantMessage({
       {partnerDraft ? <PartnerDraftCard data={partnerDraft} /> : null}
       {creationDraft ? <CreationDraftCard data={creationDraft} /> : null}
       {masteryHandoffs.length > 0 && <MasteryHandoffCards handoffs={masteryHandoffs} />}
+      {eduHubResources ? <EduHubResourceCards resources={eduHubResources} /> : null}
+      {skillOffers.length > 0 && <SkillInstallCards offers={skillOffers} />}
     </>
   );
 });
@@ -1378,9 +1432,12 @@ function BranchNavigator({
   );
 }
 
-function DeleteTurnButton({ onDelete }: { onDelete: () => void }) {
+function DeleteTurnButton({ onDelete }: { onDelete: () => Promise<DeleteMessageResult> }) {
   const { t } = useTranslation();
   const [confirm, setConfirm] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const inFlight = useRef(false);
   if (!confirm) {
     return (
       <RoughActionButton
@@ -1397,21 +1454,46 @@ function DeleteTurnButton({ onDelete }: { onDelete: () => void }) {
       </span>
       <button
         type="button"
-        onClick={() => {
-          onDelete();
-          setConfirm(false);
+        aria-disabled={pending}
+        onClick={async () => {
+          if (inFlight.current) return;
+          inFlight.current = true;
+          setPending(true);
+          try {
+            const result = await onDelete();
+            if (result.deletedMessageIds.length) {
+              setConfirm(false);
+              setFailed(false);
+            } else {
+              setFailed(true);
+            }
+          } catch {
+            setFailed(true);
+          } finally {
+            inFlight.current = false;
+            setPending(false);
+          }
         }}
         className="rounded-md px-1.5 py-0.5 font-medium text-[var(--destructive)] hover:bg-[var(--destructive)]/10"
       >
-        {t("Delete")}
+        {failed ? t("Try again") : t("Delete")}
       </button>
       <button
         type="button"
-        onClick={() => setConfirm(false)}
+        disabled={pending}
+        onClick={() => {
+          setFailed(false);
+          setConfirm(false);
+        }}
         className="rounded-md px-1.5 py-0.5 font-medium text-[var(--muted-foreground)] hover:bg-[var(--muted)]/40"
       >
         {t("Cancel")}
       </button>
+      {failed && (
+        <span role="alert" className="max-w-36 whitespace-normal text-[var(--destructive)]">
+          {t("Couldn't confirm the deletion. Try again.")}
+        </span>
+      )}
     </div>
   );
 }
@@ -1425,8 +1507,7 @@ export const UserMessage = memo(function UserMessage({
   onDiscardFailedSubmission,
   onRetryFailedSubmission,
   editDisabled,
-  siblingInfo,
-  onSwitchBranch,
+  branchNavigation,
   availableKbNames,
   kbDisplayNames,
   showModeBadge,
@@ -1440,8 +1521,7 @@ export const UserMessage = memo(function UserMessage({
   onDiscardFailedSubmission?: (messageId: number) => boolean | Promise<boolean>;
   onRetryFailedSubmission?: (messageId: number) => boolean | Promise<boolean>;
   editDisabled?: boolean;
-  siblingInfo?: SiblingInfo;
-  onSwitchBranch?: (parentMessageId: MessageId | null, childId: MessageId) => void;
+  branchNavigation?: ReactNode;
   /** Names of KBs confirmed to exist. Omitted when the KB list is unavailable. */
   availableKbNames?: Set<string>;
   /** Qualified KB ref -> display name from the selection catalog; the chip
@@ -1456,6 +1536,7 @@ export const UserMessage = memo(function UserMessage({
   const renderMath = useUserMessageMath();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(msg.content);
+  const isSolveMessage = (msg.requestSnapshot?.capability ?? msg.capability) === "deep_solve";
   const [discarding, setDiscarding] = useState(false);
   const [discardFailed, setDiscardFailed] = useState(false);
   const [submittingEdit, setSubmittingEdit] = useState(false);
@@ -1738,6 +1819,20 @@ export const UserMessage = memo(function UserMessage({
                     : undefined
                 }
               />
+            ) : snap?.readingRegion ? (
+              // A marked area has no words to quote: name it, and link back.
+              <ReadingPassageQuote
+                quote={t("Area on page {{page}}", { page: snap.readingRegion.locator })}
+                href={
+                  snap.readingMaterialId
+                    ? readingPassageHref(
+                        snap.readingMaterialId,
+                        snap.readingRegion.locator,
+                        snap.readingMaterialRevision,
+                      )
+                    : undefined
+                }
+              />
             ) : null}
             {(msg.attachments ?? []).filter(isQuoteAttachment).map((a, qi) => (
               <div
@@ -1781,8 +1876,19 @@ export const UserMessage = memo(function UserMessage({
                 ))}
               </div>
             ) : null}
-            <div dir="auto" className={renderMath ? undefined : "whitespace-pre-wrap"}>
-              {renderMath ? (
+            <div dir="auto" className={renderMath || isSolveMessage ? undefined : "whitespace-pre-wrap"}>
+              {/* Paragraphs keep soft line breaks. The renderer also emits a newline after each hard break. */}
+              {isSolveMessage ? (
+                <MarkdownRenderer
+                  content={msg.content}
+                  learningTextSize={14}
+                  variant="compact"
+                  className="[overflow-wrap:anywhere] [&_p]:whitespace-pre-line [&_p_br]:hidden [&>p]:my-1 [&>p:first-child]:mt-0 [&>p:last-child]:mb-0"
+                  allowHtml={false}
+                  enableCode={false}
+                  enableMermaid={false}
+                />
+              ) : renderMath ? (
                 <UserMathBoundary
                   fallback={<LearningText size={14}>{msg.content}</LearningText>}
                 >
@@ -1802,7 +1908,7 @@ export const UserMessage = memo(function UserMessage({
             className="flex items-center gap-1 pr-1 text-[11px] font-medium text-[var(--destructive)]"
           >
             <AlertCircle className="h-3.5 w-3.5" aria-hidden="true" />
-            {t("Not sent")}
+            {msg.failedSubmissionUnconfirmed ? t("Not confirmed") : t("Not sent")}
             {onRetryFailedSubmission && !msg.failedSubmissionNeedsReview &&
               typeof msg.id === "number" && (
               <button type="button" disabled={editDisabled || retrying} onClick={async () => {
@@ -1832,21 +1938,17 @@ export const UserMessage = memo(function UserMessage({
             />
           </div>
         )}
+        {!editing && msg.attachmentDelivery != null && (
+          <AttachmentDeliverySummary delivery={msg.attachmentDelivery} />
+        )}
         {/* Branch navigation is the only way back to the pre-edit branch
             after an edit forks the transcript (#1410): it stays on this
             action row, outside the hover reveal that gates Copy/Edit, so
             the way back to history is visible without hovering. */}
-        {!editing && (onCopy || canEdit || siblingInfo) && msg.content && (
+        {!editing && (branchNavigation || (msg.content && (onCopy || canEdit))) && (
           <div className="flex h-7 items-center justify-end gap-1">
-            {siblingInfo && siblingInfo.total > 1 && (
-              <BranchNavigator
-                info={siblingInfo}
-                onSwitch={(childId) =>
-                  onSwitchBranch?.(siblingInfo.parentId, childId)
-                }
-              />
-            )}
-            {(onCopy || canEdit) && (
+            {branchNavigation}
+            {msg.content && (onCopy || canEdit) && (
               <div className="flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
                 {onCopy && (
                   <CopyActionButton content={msg.content} onCopy={onCopy} />
@@ -1892,6 +1994,15 @@ function ReadingPassageQuote({ quote, href }: { quote: string; href?: string }) 
   );
 }
 
+/** Who refused the turn and how, as short tokens for a bug report. */
+function readProviderFailure(event: StreamEvent | undefined): string[] {
+  const facts = event?.metadata?.provider_failure;
+  if (!facts || typeof facts !== "object") return [];
+  const { provider, model, http_status, code, request_id } = facts as Record<string, unknown>;
+  return [provider, model, http_status ? `HTTP ${http_status}` : "", code, request_id]
+    .filter((value): value is string => typeof value === "string" && value !== "");
+}
+
 export const ChatMessageList = memo(function ChatMessageList({
   masteryTopic,
   onMasteryWithdrawal,
@@ -1903,6 +2014,7 @@ export const ChatMessageList = memo(function ChatMessageList({
   onRegenerateMessage,
   canResendLastTurn = false,
   onResendLastTurn,
+  onChangeModel,
   onRetryTurn,
   onConfirmOutline,
   onPreviewAttachment,
@@ -1941,6 +2053,8 @@ export const ChatMessageList = memo(function ChatMessageList({
    *  stopped. Drives the Resend affordance on the trailing assistant. */
   canResendLastTurn?: boolean;
   onResendLastTurn?: () => void;
+  /** Open the model picker, offered when the model provider failed the turn. */
+  onChangeModel?: () => void;
   /** Take a finished turn back into the composer to edit and send again. */
   onRetryTurn?: (userMessage: ChatMessageItem) => void;
   onConfirmOutline?: (
@@ -1948,10 +2062,11 @@ export const ChatMessageList = memo(function ChatMessageList({
     topic: string,
     researchConfig?: Record<string, unknown> | null,
     requestSnapshot?: MessageRequestSnapshot | null,
+    outlineId?: MessageId,
   ) => void;
   onPreviewAttachment?: (attachment: MessageAttachment) => void;
   onOpenConsultation?: (events: StreamEvent[]) => void;
-  onDeleteTurn?: (messageId: number | string) => void;
+  onDeleteTurn?: (messageId: number | string) => Promise<DeleteMessageResult>;
   onDiscardFailedSubmission?: (messageId: number) => boolean | Promise<boolean>;
   onRetryFailedSubmission?: (messageId: number) => boolean | Promise<boolean>;
   /** Edit-branching: selected sibling at each branch point. */
@@ -2021,11 +2136,7 @@ export const ChatMessageList = memo(function ChatMessageList({
     messageId != null && threadsByMessageId
       ? threadsByMessageId.get(String(messageId))
       : undefined;
-  // Visible path: when no branching has happened the result is identical
-  // to the input. After an edit, sibling branches are filtered out so the
-  // UI shows exactly one continuous thread, with arrow nav exposed on the
-  // user message where branching diverges.
-  const { messages: visibleMessages, siblingsByMessageId } = useMemo(
+  const { messages: visibleMessages, branchPoints } = useMemo(
     () => buildVisiblePath(messages, selectedBranches),
     [messages, selectedBranches],
   );
@@ -2076,25 +2187,18 @@ export const ChatMessageList = memo(function ChatMessageList({
       const msg = visibleMessages[i];
       if (msg.role !== "assistant" || msg.capability !== "deep_research")
         continue;
-      const resultEv = msg.events?.find((e) => e.type === "result");
-      const meta = resultEv?.metadata as Record<string, unknown> | undefined;
-      if (!meta?.outline_preview) continue;
-      const nextResearchAssistantIdx = visibleMessages
-        .slice(i + 1)
-        .findIndex(
-          (m) => m.role === "assistant" && m.capability === "deep_research",
-        );
-      if (nextResearchAssistantIdx === -1) continue;
-      const absoluteFollowupIdx = i + 1 + nextResearchAssistantIdx;
-      const followup = visibleMessages[absoluteFollowupIdx];
-      if (!isConfirmedResearchFollowup(followup.events)) continue;
+      if (!hasOutlinePreview(msg.events)) continue;
+      const runs = researchRunsAfter(visibleMessages, i);
+      runs.superseded.forEach((index) => followupIndices.add(index));
+      if (runs.report === null) continue;
+      const followup = visibleMessages[runs.report];
       const mergedEvents = [...(msg.events ?? []), ...(followup.events ?? [])];
       const mergedContent = authoritativeResearchReport(
         followup.events,
         followup.content || msg.content,
       );
       map.set(i, { mergedEvents, mergedContent, followup });
-      followupIndices.add(absoluteFollowupIdx);
+      followupIndices.add(runs.report);
     }
     return { mergedByParent: map, followupIndices };
   }, [visibleMessages]);
@@ -2122,57 +2226,96 @@ export const ChatMessageList = memo(function ChatMessageList({
     [visibleMessages],
   );
 
+  const researchHeld = useSyncExternalStore(
+    subscribeResearchHolds,
+    () => researchHolds(sessionId),
+    () => researchHolds(null),
+  );
   const outlineStatusByIndex = useMemo(() => {
-    const map = new Map<
-      number,
-      "editing" | "researching" | "done" | "failed"
-    >();
+    const map = new Map<number, DeepResearchOutlineStatus>();
     for (let i = 0; i < visibleMessages.length; i++) {
       const msg = visibleMessages[i];
       if (msg.role !== "assistant" || msg.capability !== "deep_research")
         continue;
-      const resultEv = msg.events?.find((e) => e.type === "result");
-      const meta = resultEv?.metadata as Record<string, unknown> | undefined;
-      if (!meta?.outline_preview) continue;
-      const followup = visibleMessages
-        .slice(i + 1)
-        .find(
-          (m) => m.role === "assistant" && m.capability === "deep_research",
-        );
-      if (followup && isConfirmedResearchFollowup(followup.events)) {
-        map.set(i, researchFollowupStatus(followup.events));
-      } else {
-        // The first deep_research turn only plans/rephrases/decomposes and
-        // returns an outline preview. While that turn is still flushing
-        // post-result events, the outline must already be editable; only the
-        // hidden follow-up turn created by "Start Research" means research is
-        // actually underway.
-        map.set(i, "editing");
-      }
+      if (!hasOutlinePreview(msg.events)) continue;
+      // The first deep_research turn only plans and returns an outline
+      // preview. While it is still flushing post-result events the outline
+      // must already be editable; only the hidden run that "Start Research"
+      // creates means research is underway.
+      map.set(
+        i,
+        heldOutlineStatus(
+          researchRunsAfter(visibleMessages, i),
+          researchHeld[String(msg.id)],
+        ),
+      );
     }
     return map;
-  }, [visibleMessages]);
+  }, [researchHeld, visibleMessages]);
 
-  const messageRows = useMemo(() => {
+  const { messagesById, assistantCountsByParent } = useMemo(() => {
+    const messagesById = new Map<string, ChatMessageItem | null>();
+    const assistantCountsByParent = new Map<string, number>();
+    for (const message of messages) {
+      if (message.id != null) {
+        const id = String(message.id);
+        messagesById.set(id, messagesById.has(id) ? null : message);
+      }
+      if (message.role === "assistant" && message.parentMessageId != null) {
+        const parent = String(message.parentMessageId);
+        assistantCountsByParent.set(parent, (assistantCountsByParent.get(parent) ?? 0) + 1);
+      }
+    }
+    return { messagesById, assistantCountsByParent };
+  }, [messages]);
+
+  const { messageRows, trailingBranchPoints } = useMemo(() => {
     const rows = [];
-    let previousUser: ChatMessageItem | null = null;
+    let branchIndex = 0;
     for (const [originalIndex, msg] of visibleMessages.entries()) {
       // Grounding stays hidden, and a research follow-up renders in its outline row.
       if (msg.role === "system" || deepResearchMergeMap.followupIndices.has(originalIndex)) {
         continue;
       }
       const merged = deepResearchMergeMap.mergedByParent.get(originalIndex);
+      const firstBranch = branchIndex;
+      // A folded row can also carry a fork. Place its controls on the next
+      // rendered row, with any controls already belonging to that row.
+      while (branchIndex < branchPoints.length && branchPoints[branchIndex].visibleIndex <= originalIndex) {
+        branchIndex += 1;
+      }
+      let pairedUserMessage: ChatMessageItem | null = null;
+      if (msg.role === "assistant" && msg.id != null && messagesById.get(String(msg.id)) === msg) {
+        // Resolve the turn before filtering hidden rows. A hidden user still
+        // owns its reply, and a gap or loop cannot establish a target.
+        const visited = new Set([String(msg.id)]);
+        let parentId = msg.parentMessageId;
+        while (parentId != null) {
+          const key = String(parentId);
+          if (visited.has(key)) break;
+          const parent = messagesById.get(key);
+          if (!parent) break;
+          visited.add(key);
+          if (parent.role === "user") {
+            if (parent.parentMessageId == null || !visited.has(String(parent.parentMessageId))) {
+              pairedUserMessage = parent;
+            }
+            break;
+          }
+          parentId = parent.parentMessageId;
+        }
+      }
       rows.push({
         msg: merged
           ? { ...msg, events: merged.mergedEvents, content: merged.mergedContent }
           : msg,
         originalIndex,
-        pairedUserMessage: msg.role === "user" ? null : previousUser,
+        pairedUserMessage,
+        branchPoints: branchPoints.slice(firstBranch, branchIndex),
       });
-      if (msg.role === "user") previousUser = msg;
     }
-    return rows;
-  }, [visibleMessages, deepResearchMergeMap]);
+    return { messageRows: rows, trailingBranchPoints: branchPoints.slice(branchIndex) };
+  }, [visibleMessages, branchPoints, deepResearchMergeMap, messagesById]);
 
   const usageByRow = useMemo(() => {
     const totals = cumulativeMessageUsage(messageRows.map(row => row.msg));
@@ -2212,14 +2355,23 @@ export const ChatMessageList = memo(function ChatMessageList({
   const { rate: voiceRate, setRate: setVoiceRate } = useVoicePlaybackRate(
     sessionId ? JSON.stringify([activeWorkspaceId(), sessionId]) : undefined,
   );
+  const renderBranchNavigation = (points: SiblingInfo[]) =>
+    onSwitchBranch && points.length > 0
+      ? points.map((info) => (
+          <BranchNavigator
+            key={String(info.parentId)}
+            info={info}
+            onSwitch={(childId) => onSwitchBranch(info.parentId, childId)}
+          />
+        ))
+      : undefined;
 
   return (
     <>
-      {messageRows.map(({ msg, originalIndex, pairedUserMessage }, rowIndex) => {
+      {messageRows.map(({ msg, originalIndex, pairedUserMessage, branchPoints }, rowIndex) => {
         const i = originalIndex;
+        const branchNavigation = renderBranchNavigation(branchPoints);
         if (msg.role === "user") {
-          const sib =
-            msg.id !== undefined ? siblingsByMessageId.get(msg.id) : undefined;
           const reply = messageRows[rowIndex + 1]?.msg;
           const orphanedFailure =
             reply?.role === "assistant" && reply.parentMessageId === msg.id
@@ -2244,8 +2396,7 @@ export const ChatMessageList = memo(function ChatMessageList({
                 onDiscardFailedSubmission={onDiscardFailedSubmission}
                 onRetryFailedSubmission={onRetryFailedSubmission}
                 editDisabled={isStreaming}
-                siblingInfo={sib}
-                onSwitchBranch={onSwitchBranch}
+                branchNavigation={branchNavigation}
                 availableKbNames={availableKbNames}
                 kbDisplayNames={kbDisplayNames}
                 showModeBadge={showModeBadge}
@@ -2260,9 +2411,10 @@ export const ChatMessageList = memo(function ChatMessageList({
                   className="mt-3 flex w-full max-w-[min(520px,90%)] items-center gap-2 rounded-xl border border-[var(--destructive)]/30 bg-[var(--destructive)]/5 px-3 py-2"
                 >
                   <AlertCircle className="h-4 w-4 shrink-0 text-[var(--destructive)]" />
-                  <span className="min-w-0 flex-1 text-[12px] leading-[1.5] text-[var(--foreground)]">
-                    {orphanedFailure.error || t("The turn was interrupted.")}
-                  </span>
+                  <TurnErrorText
+                    content={orphanedFailure.error}
+                    fallback={t("The turn was interrupted.")}
+                  />
                   {!isStreaming && rowIndex === messageRows.length - 1 &&
                     canResendLastTurn && orphanedFailure.retryable && onResendLastTurn ? (
                     <button
@@ -2310,6 +2462,7 @@ export const ChatMessageList = memo(function ChatMessageList({
           (terminalError?.metadata as { retryable?: boolean } | undefined)
             ?.retryable,
         );
+        const providerFailure = readProviderFailure(terminalError);
         const isLastAssistant = i === lastRenderedAssistantIndex;
         // A research row combines the outline and report into a new object.
         // Only the underlying reply can identify the actual session tail.
@@ -2318,29 +2471,43 @@ export const ChatMessageList = memo(function ChatMessageList({
           !isStreaming &&
           isLastAssistant &&
           sourceReply === messages.at(-1) &&
-          Boolean(pairedUserMessage) &&
+          pairedUserMessage != null &&
+          isTranscriptMessage(pairedUserMessage) &&
           (!pairedUserMessage?.capability ||
             pairedUserMessage?.capability === "chat") &&
           !pairedUserMessage?.failedSubmission &&
           !pairedUserMessage?.orphanedFailedTurn &&
           (showActions || terminalErrorRetryable);
+        // A run is started again on its outline, which knows whether the last
+        // one may still be running. Resending the question here would plan and
+        // bill a new outline.
+        const researchRun = isResearchRun(visibleMessages, i);
         const showResend =
+          !researchRun &&
           !isStreaming &&
           isLastAssistant &&
           canResendLastTurn &&
-          Boolean(pairedUserMessage?.requestSnapshot) &&
+          pairedUserMessage != null &&
+          isTranscriptMessage(pairedUserMessage) &&
+          Boolean(pairedUserMessage.requestSnapshot) &&
           Boolean(onResendLastTurn);
         // Retry takes a turn the server has saved: its new attempt is a
         // sibling of this one, under the same parent.
         const retryTarget =
           onRetryTurn &&
+          !researchRun &&
           (showRegenerate || showResend) &&
           isPersistedMessageId(pairedUserMessage?.id) &&
           !pairedUserMessage.failedSubmission
             ? pairedUserMessage
             : null;
+        // The server deletes the user and its first direct assistant child.
+        // Only offer the action when that pair unambiguously owns this row.
         const deletableTurnUserId =
-          msgDone && pairedUserMessage?.id != null && onDeleteTurn
+          msgDone && pairedUserMessage?.id != null && onDeleteTurn &&
+          !pairedUserMessage.hasPrunedAssistantReply &&
+          String(msg.parentMessageId) === String(pairedUserMessage.id) &&
+          assistantCountsByParent.get(String(pairedUserMessage.id)) === 1
             ? pairedUserMessage.id
             : null;
         const showDelete = deletableTurnUserId != null;
@@ -2407,11 +2574,25 @@ export const ChatMessageList = memo(function ChatMessageList({
               return (
                 <div role="alert" className="mt-3 flex w-full max-w-[min(520px,90%)] items-center gap-2 rounded-xl border border-[var(--destructive)]/30 bg-[var(--destructive)]/5 px-3 py-2">
                   <AlertCircle className="h-4 w-4 shrink-0 text-[var(--destructive)]" />
-                  <span className="min-w-0 flex-1 text-[12px] leading-[1.5] text-[var(--foreground)]">
-                    {terminalError?.content || (terminalError
+                  <TurnErrorText
+                    content={terminalError?.content}
+                    fallback={terminalError
                       ? t("The turn was interrupted.")
-                      : t("No response was generated. Please try again."))}
-                  </span>
+                      : t("No response was generated. Please try again.")}
+                    facts={providerFailure}
+                  />
+                  {/* Offered for any HTTP error: it only opens the picker, and
+                      sends nothing. */}
+                  {(providerFailure.length > 0 || rawErrorStatus(terminalError?.content ?? "")) &&
+                  isLastAssistant && !isStreaming && onChangeModel ? (
+                    <button
+                      type="button"
+                      onClick={onChangeModel}
+                      className="shrink-0 rounded-md px-2 py-1 text-[11.5px] font-medium text-[var(--foreground)] hover:bg-[var(--muted)]"
+                    >
+                      {t("Change model")}
+                    </button>
+                  ) : null}
                   {showRegenerate ? (
                     <button
                       type="button"
@@ -2433,10 +2614,11 @@ export const ChatMessageList = memo(function ChatMessageList({
                 </div>
               );
             })()}
-            {(showActions || costSummary || showDelete) && (
+            {(branchNavigation || showActions || costSummary || showDelete) && (
               <div className="mt-3 flex flex-wrap items-center gap-y-1">
-                {(showActions || showDelete) && (
+                {(branchNavigation || showActions || showDelete) && (
                   <div className="flex shrink-0 items-center gap-1">
+                    {branchNavigation}
                     {showActions && (
                       <CopyActionButton
                         content={msg.content}
@@ -2492,9 +2674,10 @@ export const ChatMessageList = memo(function ChatMessageList({
                       />
                     ) : null}
                     {showActions && assistantActions?.(msg)}
-                    {showDelete && !compactActions && (
+                    {deletableTurnUserId != null && onDeleteTurn && !compactActions && (
                       <DeleteTurnButton
-                        onDelete={() => onDeleteTurn?.(deletableTurnUserId)}
+                        key={deletableTurnUserId}
+                        onDelete={() => onDeleteTurn(deletableTurnUserId)}
                       />
                     )}
                   </div>
@@ -2523,6 +2706,11 @@ export const ChatMessageList = memo(function ChatMessageList({
           </div>
         );
       })}
+      {onSwitchBranch && trailingBranchPoints.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1">
+          {renderBranchNavigation(trailingBranchPoints)}
+        </div>
+      )}
     </>
   );
 });

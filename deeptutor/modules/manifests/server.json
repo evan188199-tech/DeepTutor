@@ -122,17 +122,6 @@
       "order": 665
     },
     {
-      "reference": "deeptutor.api.routers.learning_projects:router",
-      "options": {
-        "prefix": "/api/learning-projects",
-        "tags": [
-          "learning-projects"
-        ]
-      },
-      "auth": "learning",
-      "order": 667
-    },
-    {
       "reference": "deeptutor.api.routers.capabilities_settings:router",
       "options": {
         "prefix": "/api/capabilities",
@@ -318,6 +307,17 @@
       },
       "auth": "learning",
       "order": 772
+    },
+    {
+      "reference": "deeptutor.api.routers.feedback:router",
+      "options": {
+        "prefix": "/api/feedback",
+        "tags": [
+          "feedback"
+        ]
+      },
+      "auth": "learning",
+      "order": 780
     },
     {
       "reference": "deeptutor.api.routers.agent_config:router",

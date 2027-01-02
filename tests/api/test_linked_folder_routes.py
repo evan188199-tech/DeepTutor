@@ -42,6 +42,7 @@ class _FolderManager:
             }
         }
         self.config_file = base_dir / "kb_config.json"
+        (base_dir / "notes").mkdir(parents=True, exist_ok=True)
         self.folder = {
             "id": "folder-1",
             "path": str(base_dir / "notes"),
@@ -70,14 +71,11 @@ class _FolderManager:
     def get_linked_folders(self, _kb_name: str) -> list[dict]:
         return [self.folder]
 
-    def link_folder(self, _kb_name: str, _folder_path: str) -> dict:
+    def record_linked_folder(self, _kb_name: str, _folder: Path, _file_count: int) -> dict:
         return self.folder
 
     def unlink_folder(self, _kb_name: str, _folder_id: str) -> bool:
         return True
-
-    def detect_folder_changes(self, _kb_name: str, _folder_id: str) -> dict:
-        return self.detect_result
 
     def update_folder_sync_state(
         self,
@@ -118,6 +116,14 @@ def _patch_manager(monkeypatch: pytest.MonkeyPatch, manager: _FolderManager) -> 
         knowledge_router_module,
         "manager_for_resource",
         lambda _resource: manager,
+    )
+    monkeypatch.setattr(
+        knowledge_router_module, "scan_link_target", lambda folder_path: (Path(folder_path), 2)
+    )
+    monkeypatch.setattr(
+        knowledge_router_module,
+        "find_folder_changes",
+        lambda _folder_path, _synced_files: manager.detect_result,
     )
 
 
@@ -160,6 +166,36 @@ def test_noop_sync_records_success_and_returns_sync_contract(
         "task_id": None,
     }
     assert manager.update_calls == [("kb", "folder-1", [])]
+
+
+@pytest.mark.parametrize("action", ["link", "sync"])
+def test_unavailable_folder_is_an_error_that_keeps_the_last_success(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, action: str
+) -> None:
+    manager = _FolderManager(tmp_path)
+    manager.folder["last_sync"] = "previous-success"
+    _patch_manager(monkeypatch, manager)
+    message = "DeepTutor does not have permission to read this folder: /notes."
+
+    def _unavailable(*_args):
+        raise knowledge_router_module.LinkedFolderUnavailableError(message)
+
+    monkeypatch.setattr(knowledge_router_module, "scan_link_target", _unavailable)
+    monkeypatch.setattr(knowledge_router_module, "find_folder_changes", _unavailable)
+
+    with TestClient(_build_app()) as client:
+        if action == "link":
+            response = client.post(
+                "/api/knowledge-bases/kb/link-folder",
+                json={"folder_path": str(tmp_path / "notes")},
+            )
+        else:
+            response = client.post("/api/knowledge-bases/kb/sync-folder/folder-1")
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == message
+    assert manager.update_calls == []
+    assert manager.folder["last_sync"] == "previous-success"
 
 
 def test_queued_sync_returns_counts_and_task_id(
@@ -232,7 +268,7 @@ def test_completed_folder_task_records_source_paths(
     _patch_manager(monkeypatch, manager)
     source_root = tmp_path / "notes"
     source_path = source_root / "nested" / "note.md"
-    source_path.parent.mkdir(parents=True)
+    source_path.parent.mkdir(parents=True, exist_ok=True)
     source_path.write_text("note", encoding="utf-8")
     staged_path = tmp_path / "kb" / "raw" / "nested" / "note.md"
 
@@ -279,7 +315,7 @@ def test_empty_completed_folder_task_advances_sync_state(
     manager = _FolderManager(tmp_path)
     _patch_manager(monkeypatch, manager)
     source_path = tmp_path / "notes" / "note.md"
-    source_path.parent.mkdir(parents=True)
+    source_path.parent.mkdir(parents=True, exist_ok=True)
     source_path.write_text("note", encoding="utf-8")
 
     class _EmptyAdder:
@@ -356,3 +392,48 @@ def test_failed_folder_task_does_not_advance_sync_state(
 
     assert manager.update_calls == []
     assert manager.folder["last_sync"] == "previous-success"
+
+
+@pytest.mark.parametrize("action", ["link", "sync"])
+def test_linked_folder_path_policy_error_is_a_bad_request(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, action: str
+) -> None:
+    from deeptutor.services.rag.linked_kb import LinkedFolderPolicyError
+
+    manager = _FolderManager(tmp_path)
+    _patch_manager(monkeypatch, manager)
+
+    def _refuse(*_args):
+        raise LinkedFolderPolicyError("This folder is outside the locations allowed for linking.")
+
+    monkeypatch.setattr(knowledge_router_module, "scan_link_target", _refuse)
+    monkeypatch.setattr(knowledge_router_module, "find_folder_changes", _refuse)
+
+    with TestClient(_build_app()) as client:
+        if action == "link":
+            response = client.post(
+                "/api/knowledge-bases/kb/link-folder",
+                json={"folder_path": str(tmp_path / "notes")},
+            )
+        else:
+            response = client.post("/api/knowledge-bases/kb/sync-folder/folder-1")
+
+    assert response.status_code == 400
+    assert "outside the locations allowed" in response.json()["detail"]
+
+
+def test_sync_folder_does_not_classify_plain_value_errors_by_message(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    manager = _FolderManager(tmp_path)
+    _patch_manager(monkeypatch, manager)
+
+    def _boom(*_args):
+        raise ValueError("A folder-like word in an unrelated failure")
+
+    monkeypatch.setattr(knowledge_router_module, "find_folder_changes", _boom)
+
+    with TestClient(_build_app()) as client:
+        response = client.post("/api/knowledge-bases/kb/sync-folder/folder-1")
+
+    assert response.status_code == 404

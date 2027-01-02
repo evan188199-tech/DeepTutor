@@ -46,7 +46,8 @@ import { useResearchOutlineContinuation } from "@/hooks/useResearchOutlineContin
 import { buildChatOutline, scrollToChatTurn } from "@/lib/chat-outline";
 import { copyText } from "@/lib/clipboard";
 import { buildConversationNotebookSave } from "@/lib/conversation-notebook-save";
-import { setReadingViewport } from "@/lib/reading-turn-state";
+import { onScreenMessages } from "@/lib/message-branches";
+import { setReadingViewport, type ReadingRegion } from "@/lib/reading-turn-state";
 import { buildSessionActivity } from "@/lib/session-activity";
 import {
   fetchReadingAskHint,
@@ -59,13 +60,18 @@ import {
   useReadingActions,
   type ReadingActionCard,
 } from "@/components/reading/reading-actions-context";
-import { ReadingActionCards } from "./ReadingActionCards";
 import { ReadingComposer } from "./ReadingComposer";
+import { useModelMenuEscape } from "./useModelMenuEscape";
 import { CompanionWelcome } from "./WorkspaceChrome";
 import {
   useWorkspaceMenuSection,
   type WorkspaceMenuItem,
 } from "@/components/reading/workspace-menu-context";
+
+const ReadingActionCards = dynamic(
+  () => import("./ReadingActionCards").then((module) => module.ReadingActionCards),
+  { ssr: false },
+);
 
 const ChatMessageList = dynamic(
   () =>
@@ -90,7 +96,9 @@ export function ReadingCompanion({
   linkedSessionIds,
   activeLocator,
   selection,
+  region = null,
   onClearSelection,
+  onClearRegion,
   onOpenLinker,
   prefillInputRef,
   head,
@@ -104,7 +112,10 @@ export function ReadingCompanion({
   /** Where the reader is, used to write a placeholder about this page. */
   activeLocator: number;
   selection: { quote: string; locator: number } | null;
+  /** A marked page area the next message is about (#2741). */
+  region?: ReadingRegion | null;
   onClearSelection: () => void;
+  onClearRegion?: () => void;
   onOpenLinker: () => void;
   prefillInputRef: React.MutableRefObject<((text: string) => void) | null>;
   /** The sheet's own header, with the companion's controls. */
@@ -182,6 +193,7 @@ export function ReadingCompanion({
      viewport sat still and the answer looked like it had stopped. */
   const { ref: composerBoxRef, height: composerHeight } =
     useMeasuredHeight<HTMLDivElement>();
+  useModelMenuEscape(composerBoxRef);
   const lastMessage = state.messages[state.messages.length - 1];
   const {
     containerRef: messagesContainerRef,
@@ -278,12 +290,16 @@ export function ReadingCompanion({
           activeCapability: state.activeCapability,
           language: state.language,
           sessionId: state.sessionId,
+          selectedBranches: state.selectedBranches,
+          isStreaming: state.isStreaming,
         }),
       [
         material?.title,
         state.activeCapability,
+        state.isStreaming,
         state.language,
         state.messages,
+        state.selectedBranches,
         state.sessionId,
       ],
     );
@@ -296,13 +312,13 @@ export function ReadingCompanion({
   const downloadMarkdown = useCallback(async () => {
     if (!state.messages.length) return;
     const { downloadChatMarkdown } = await import("@/lib/chat-export");
-    downloadChatMarkdown(state.messages, {
+    downloadChatMarkdown(onScreenMessages(state.messages, state.selectedBranches), {
       title:
         activeConversation?.title ||
         material?.title ||
         t("Reading conversation"),
     });
-  }, [activeConversation?.title, material?.title, state.messages, t]);
+  }, [activeConversation?.title, material?.title, state.messages, state.selectedBranches, t]);
 
   // Handed to the workspace's single ⋯. Only the question list stays here: it
   // is a long, scrolling list, and it belongs over the conversation it jumps
@@ -462,11 +478,13 @@ export function ReadingCompanion({
         ) : hasCards ? null : (
           <CompanionWelcome hasMaterial={Boolean(material)} />
         )}
-        <ReadingActionCards
-          selection={selection}
-          sessionId={state.sessionId}
-          onFollowUp={followUpCard}
-        />
+        {hasCards && (
+          <ReadingActionCards
+            selection={selection}
+            sessionId={state.sessionId}
+            onFollowUp={followUpCard}
+          />
+        )}
         <div ref={messagesEndRef} className="h-px" />
       </div>
 
@@ -489,6 +507,8 @@ export function ReadingCompanion({
           placeholder={askHint || t("Ask about this material…")}
           placeholderCompletion={askHint}
           selection={selection}
+          region={region}
+          onRemoveRegion={onClearRegion}
           onSent={onClearSelection}
           onRemoveSelection={() => {
             onClearSelection();

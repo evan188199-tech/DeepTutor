@@ -21,6 +21,7 @@ import { useAppShell } from "@/context/AppShellContext";
 import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useChatWorkspaces } from "@/hooks/useChatWorkspaces";
+import SessionList from "@/components/SessionList";
 import { useSidebarDrawer } from "@/components/layout/AppShell";
 import { useDevice } from "@/hooks/useDevice";
 import { VersionBadge } from "@/components/sidebar/VersionBadge";
@@ -31,6 +32,7 @@ import type {
 import type { MasteryTopicLabel } from "@/lib/learning-api";
 import type { ReadingCollectionLabel } from "@/lib/reading-workspace-api";
 import { useSidebarResize } from "@/hooks/useSidebarResize";
+import { SidebarHome, SidebarNav } from "@/components/sidebar/SidebarNav";
 import { SECONDARY_NAV, isNavActive } from "@/components/sidebar/nav-entries";
 import Tooltip from "@/shared/ui/Tooltip";
 import {
@@ -38,18 +40,6 @@ import {
   readSessionOrder,
   writeSessionOrder,
 } from "@/lib/sidebar-layout";
-
-// The fallback history list and classic nav are client-only; defer them so
-// every modern workspace route does not download them in its initial shell.
-const SessionList = dynamic(() => import("@/components/SessionList"), { ssr: false });
-const SidebarHome = dynamic(
-  () => import("@/components/sidebar/SidebarNav").then((module) => module.SidebarHome),
-  { ssr: false },
-);
-const SidebarNav = dynamic(
-  () => import("@/components/sidebar/SidebarNav").then((module) => module.SidebarNav),
-  { ssr: false },
-);
 
 // Session data arrives after mount; defer its organization UI with it so
 // every workspace route does not download it as part of the initial shell.
@@ -76,6 +66,9 @@ export interface SidebarShellProps {
   /** Conversations the caller is streaming right now; they sort to the top. */
   liveSessionIds?: ReadonlySet<string>;
   loadingSessions?: boolean;
+  /** The conversation list has never loaded, so an empty one says nothing. */
+  sessionsFailed?: boolean;
+  onRetrySessions?: () => void;
   showSessions?: boolean;
   /** Clicking the Chat nav item resets to a fresh session via this handler. */
   onNewChat?: () => void;

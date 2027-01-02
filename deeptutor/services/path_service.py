@@ -60,7 +60,6 @@ WorkspaceFeature = Literal[
     "book",
     "reading",
     "timed_media",
-    "learning_projects",
 ]
 
 
@@ -282,7 +281,7 @@ class PathService:
             "_detached_exec",
         }:
             return self.get_chat_feature_dir(cast(ChatWorkspaceFeature, feature))
-        if feature in {"memory", "notebook", "co-writer", "book", "learning_projects"}:
+        if feature in {"memory", "notebook", "co-writer", "book"}:
             return self.get_workspace_feature_dir(cast(WorkspaceFeature, feature))
         raise ValueError(f"Unknown workspace feature: {feature}")
 
@@ -529,6 +528,11 @@ class PathService:
         self.get_research_reports_dir().mkdir(parents=True, exist_ok=True)
 
 
+def get_shared_cache_root() -> Path:
+    """Process-independent cache for public data shared across workspaces."""
+    return get_runtime_data_root() / "cache"
+
+
 def get_path_service() -> PathService:
     from deeptutor.multi_user.paths import get_current_path_service
 
@@ -543,4 +547,5 @@ __all__ = [
     "PathService",
     "WorkspaceFeature",
     "get_path_service",
+    "get_shared_cache_root",
 ]

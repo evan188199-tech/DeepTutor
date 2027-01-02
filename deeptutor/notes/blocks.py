@@ -188,12 +188,47 @@ def validate_blocks(blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return blocks
 
 
+def _mark(text: str, styles: set[str]) -> str:
+    for style, marker in (("italic", "*"), ("bold", "**")):
+        if style in styles:
+            text = marker + text + marker
+    return text
+
+
+def _emphasize(runs: list[tuple[str, set[str]]]) -> str:
+    """Add bold and italic markers, one shared pair where styled runs touch.
+
+    Separate pairs would meet as ``**All** ***living*****, things**``, which
+    leaves ``**`` in the text, so this is ``**All *living*, things**``. Where no
+    runs touch, each keeps its own pair, which the Word export needs.
+    """
+    parts = []
+    start = 0
+    while start < len(runs):
+        styles = runs[start][1]
+        outer = {"bold"} if "bold" in styles else styles
+        end = start + 1
+        touching = False
+        for i in range(end, len(runs) if outer else end):
+            if runs[i][0].isspace():
+                continue
+            if not outer <= runs[i][1]:
+                break
+            touching = touching or not runs[i - 1][0].isspace()
+            # The Markdown import misreads ``**a*b***``, so never end on both styles.
+            if touching and runs[i][1] == outer:
+                end = i + 1
+        parts.append(_mark("".join(_mark(t, s - outer) for t, s in runs[start:end]), outer))
+        start = end
+    return "".join(parts)
+
+
 def inline_markdown(content: Any) -> str:
     if isinstance(content, str):
         return content
     if not isinstance(content, list):
         return ""
-    result = []
+    runs: list[tuple[str, set[str]]] = []
     for item in content:
         if not isinstance(item, dict):
             continue
@@ -210,16 +245,33 @@ def inline_markdown(content: Any) -> str:
         if item.get("type") == "noteDate":
             text = str(item.get("props", {}).get("date", ""))
         styles = item.get("styles") or {}
-        for key, marker in (("code", "`"), ("bold", "**"), ("italic", "*"), ("strike", "~~")):
-            if styles.get(key):
-                text = marker + text + marker
+        if styles.get("code"):
+            text = f"`{text}`"
         if item.get("type") == "link":
             text = f"[{text}]({item.get('href', '')})"
-        result.append(text)
-    return "".join(result)
+        # Markers wrap only the non-space core, as in the Word import: CommonMark
+        # won't close ``**`` after a space, so a bold ``"Note: "`` is ``**Note:** ``.
+        core = text.strip()
+        lead, _, trail = text.partition(core) if core else (text, "", "")
+        emphasis = {style for style in ("bold", "italic") if styles.get(style)}
+        if core and styles.get("strike"):
+            core, emphasis = f"~~{_emphasize([(core, emphasis)])}~~", set()
+        runs += [run for run in ((lead, set()), (core, emphasis), (trail, set())) if run[0]]
+    return _emphasize(runs)
 
 
-def blocks_to_markdown(blocks: list[dict[str, Any]], depth: int = 0) -> str:
+# Children stay inside a list item only when indented past its marker ("- " or
+# "1. "). Markdown cannot nest under other blocks, and four spaces outside a
+# list would turn the text into a code block, so those children are not indented.
+_CHILD_INDENT = {
+    "bulletListItem": "  ",
+    "checkListItem": "  ",
+    "toggleListItem": "  ",
+    "numberedListItem": "   ",
+}
+
+
+def blocks_to_markdown(blocks: list[dict[str, Any]], indent: str = "") -> str:
     parts = []
     for block in blocks:
         kind, props = block.get("type"), block.get("props") or {}
@@ -305,12 +357,10 @@ def blocks_to_markdown(blocks: list[dict[str, Any]], depth: int = 0) -> str:
             if props.get("sourceUrl"):
                 text += f"\n\n[Source]({props['sourceUrl']})"
         if text:
-            parts.append("\n".join("  " * depth + line for line in text.splitlines()))
+            parts.append("\n".join(indent + line for line in text.splitlines()))
         if block.get("children"):
             parts.append(
-                blocks_to_markdown(
-                    block["children"], depth if kind in {"noteColumns", "noteColumn"} else depth + 1
-                )
+                blocks_to_markdown(block["children"], indent + _CHILD_INDENT.get(kind, ""))
             )
     return "\n\n".join(parts)
 
