@@ -8,8 +8,7 @@ import { useTranslation } from "react-i18next";
 import { apiFetch, apiUrl } from "@/shared/api/client";
 import Tooltip from "@/shared/ui/Tooltip";
 
-// The sidebar mounts on every route; cache the answer for the page load.
-let cachedLeadsGroup: boolean | null = null;
+import { useAuthStatus } from "@/hooks/useAuthStatus";
 
 /**
  * Sidebar entry for people who lead a group.
@@ -21,11 +20,11 @@ let cachedLeadsGroup: boolean | null = null;
 export function GroupLink({ collapsed = false }: { collapsed?: boolean }) {
   const pathname = usePathname();
   const { t } = useTranslation();
-  const [leadsGroup, setLeadsGroup] = useState<boolean>(() => cachedLeadsGroup ?? false);
+  const { enabled } = useAuthStatus();
+  const [leadsGroup, setLeadsGroup] = useState(false);
 
   useEffect(() => {
-    // A cached answer already reached the initial state, so nothing to do.
-    if (cachedLeadsGroup !== null) return;
+    if (!enabled) return;
     let cancelled = false;
     // Only "is the list non-empty" matters here, so this goes through the
     // shared client rather than the group module: importing the group client
@@ -33,8 +32,7 @@ export function GroupLink({ collapsed = false }: { collapsed?: boolean }) {
     void apiFetch(apiUrl("/api/multi-user/groups"))
       .then((response) => (response.ok ? response.json() : null))
       .then((body: { groups?: unknown } | null) => {
-        cachedLeadsGroup = Array.isArray(body?.groups) && body.groups.length > 0;
-        if (!cancelled) setLeadsGroup(cachedLeadsGroup);
+        if (!cancelled) setLeadsGroup(Array.isArray(body?.groups) && body.groups.length > 0);
       })
       .catch(() => {
         // Unresolvable: no link. The page still enforces everything server-side.
@@ -42,9 +40,9 @@ export function GroupLink({ collapsed = false }: { collapsed?: boolean }) {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [enabled, pathname]);
 
-  if (!leadsGroup) return null;
+  if (!enabled || !leadsGroup) return null;
 
   const active = pathname.startsWith("/groups");
   const tone = active

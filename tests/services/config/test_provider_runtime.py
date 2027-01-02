@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from deeptutor.services.config.provider_runtime import (
     SEARCH_PROVIDERS,
     resolve_llm_runtime_config,
@@ -551,6 +553,63 @@ def test_llm_onomeo_base_url_detection_preserves_openai_binding_compatibility() 
     assert resolved.effective_url == "https://onomeo.com/v1"
 
 
+def test_llm_fluence_binding_uses_default_openai_compatible_endpoint() -> None:
+    catalog = _build_catalog(
+        llm_profile={
+            "id": "llm-p",
+            "name": "Fluence",
+            "binding": "fluence",
+            "base_url": "",
+            "api_key": "fluence-key",
+            "api_version": "",
+            "extra_headers": {},
+            "models": [
+                {
+                    "id": "llm-m",
+                    "name": "DeepSeek V4.1 Flash",
+                    "model": "deepseek/deepseek-v4.1-flash",
+                }
+            ],
+        }
+    )
+
+    resolved = resolve_llm_runtime_config(catalog=catalog)
+
+    assert resolved.provider_name == "fluence"
+    assert resolved.provider_mode == "gateway"
+    assert resolved.binding == "fluence"
+    assert resolved.model == "deepseek/deepseek-v4.1-flash"
+    assert resolved.api_key == "fluence-key"
+    assert resolved.effective_url == "https://api.fluence.cloud/v1"
+
+
+def test_llm_fluence_base_url_detection_preserves_openai_binding_compatibility() -> None:
+    catalog = _build_catalog(
+        llm_profile={
+            "id": "llm-p",
+            "name": "OpenAI Compatible",
+            "binding": "openai",
+            "base_url": "https://api.fluence.cloud/v1",
+            "api_key": "fluence-key",
+            "api_version": "",
+            "extra_headers": {},
+            "models": [
+                {
+                    "id": "llm-m",
+                    "name": "DeepSeek V4.1 Flash",
+                    "model": "deepseek/deepseek-v4.1-flash",
+                }
+            ],
+        }
+    )
+
+    resolved = resolve_llm_runtime_config(catalog=catalog)
+
+    assert resolved.provider_name == "fluence"
+    assert resolved.provider_mode == "gateway"
+    assert resolved.effective_url == "https://api.fluence.cloud/v1"
+
+
 def test_llm_runcrate_binding_uses_default_openai_compatible_endpoint() -> None:
     catalog = _build_catalog(
         llm_profile={
@@ -1095,7 +1154,7 @@ def test_search_marks_deprecated_provider() -> None:
         search_profile={
             "id": "search-p",
             "name": "Search",
-            "provider": "exa",
+            "provider": "baidu",
             "base_url": "",
             "api_key": "k",
             "proxy": "",
@@ -1105,7 +1164,7 @@ def test_search_marks_deprecated_provider() -> None:
     resolved = resolve_search_runtime_config(catalog=catalog)
     assert resolved.unsupported_provider is True
     assert resolved.deprecated_provider is True
-    assert resolved.provider == "exa"
+    assert resolved.provider == "baidu"
 
 
 def test_search_perplexity_missing_credentials() -> None:
@@ -1163,6 +1222,63 @@ def test_search_searxng_without_url_fallback() -> None:
     assert resolved.fallback_reason is not None
 
 
+def _zhipu_search_profile(**overrides) -> dict:
+    profile = {
+        "id": "search-p",
+        "name": "Search",
+        "provider": "zhipu",
+        "base_url": "",
+        "api_key": "zhipu-key",
+        "proxy": "",
+        "models": [],
+    }
+    profile.update(overrides)
+    return profile
+
+
+def test_search_engine_resolves_from_active_profile(monkeypatch) -> None:
+    """The profile's engine field rides the resolved config into web_search."""
+    monkeypatch.setattr(
+        "deeptutor.services.config.provider_runtime.load_config_with_main",
+        lambda *_args, **_kwargs: {},
+    )
+    catalog = _build_catalog(search_profile=_zhipu_search_profile(search_engine="search_pro"))
+    resolved = resolve_search_runtime_config(catalog=catalog)
+    assert resolved.provider == "zhipu"
+    assert resolved.search_engine == "search_pro"
+
+
+def test_search_engine_accepts_the_engine_alias(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "deeptutor.services.config.provider_runtime.load_config_with_main",
+        lambda *_args, **_kwargs: {},
+    )
+    catalog = _build_catalog(search_profile=_zhipu_search_profile(engine="search_pro"))
+    assert resolve_search_runtime_config(catalog=catalog).search_engine == "search_pro"
+
+
+def test_search_engine_falls_back_to_web_search_config(monkeypatch) -> None:
+    """No profile field: the main.yaml `tools.web_search` default applies."""
+    monkeypatch.setattr(
+        "deeptutor.services.config.provider_runtime.load_config_with_main",
+        lambda *_args, **_kwargs: {"tools": {"web_search": {"search_engine": "search_pro"}}},
+    )
+    catalog = _build_catalog(search_profile=_zhipu_search_profile())
+    resolved = resolve_search_runtime_config(catalog=catalog)
+    assert resolved.search_engine == "search_pro"
+
+
+def test_search_engine_is_none_when_unconfigured(monkeypatch) -> None:
+    """Nothing set anywhere: providers keep their own default engine."""
+    monkeypatch.setattr(
+        "deeptutor.services.config.provider_runtime.load_config_with_main",
+        lambda *_args, **_kwargs: {},
+    )
+    catalog = _build_catalog(search_profile=_zhipu_search_profile(search_engine="  "))
+    resolved = resolve_search_runtime_config(catalog=catalog)
+    assert resolved.search_engine is None
+
+
 def _search_profile(pid: str, provider: str, **overrides) -> dict:
     profile = {
         "id": pid,
@@ -1182,7 +1298,7 @@ def test_search_missing_credential_names_the_field() -> None:
     assert search_missing_credential("searxng", "", "") == "base_url"
     assert search_missing_credential("searxng", "", "https://searx.example.com") is None
     assert search_missing_credential("duckduckgo", "", "") is None
-    assert search_missing_credential("exa", "", "") is None
+    assert search_missing_credential("baidu", "", "") is None
 
 
 def test_search_credentials_come_from_the_matching_profile() -> None:
@@ -1344,3 +1460,322 @@ def test_llm_cloudgpu_base_url_detection_preserves_openai_binding_compatibility(
     assert resolved.provider_name == "cloudgpu"
     assert resolved.provider_mode == "gateway"
     assert resolved.effective_url == "https://cloudgpu.app/v1"
+
+
+def test_llm_sidehop_binding_uses_default_openai_compatible_endpoint() -> None:
+    catalog = _build_catalog(
+        llm_profile={
+            "id": "llm-p",
+            "name": "Sidehop",
+            "binding": "sidehop",
+            "base_url": "",
+            "api_key": "sidehop-key",
+            "api_version": "",
+            "extra_headers": {},
+            "models": [
+                {
+                    "id": "llm-m",
+                    "name": "GLM-5.3",
+                    "model": "glm-5.3",
+                }
+            ],
+        }
+    )
+
+    resolved = resolve_llm_runtime_config(catalog=catalog)
+
+    assert resolved.provider_name == "sidehop"
+    assert resolved.provider_mode == "gateway"
+    assert resolved.binding == "sidehop"
+    assert resolved.model == "glm-5.3"
+    assert resolved.api_key == "sidehop-key"
+    assert resolved.effective_url == "https://api.sidehop.com/v1"
+
+
+def test_llm_sidehop_base_url_detection_preserves_openai_binding_compatibility() -> None:
+    catalog = _build_catalog(
+        llm_profile={
+            "id": "llm-p",
+            "name": "OpenAI Compatible",
+            "binding": "openai",
+            "base_url": "https://api.sidehop.com/v1",
+            "api_key": "sidehop-key",
+            "api_version": "",
+            "extra_headers": {},
+            "models": [
+                {
+                    "id": "llm-m",
+                    "name": "GLM-5.3",
+                    "model": "glm-5.3",
+                }
+            ],
+        }
+    )
+
+    resolved = resolve_llm_runtime_config(catalog=catalog)
+
+    assert resolved.provider_name == "sidehop"
+    assert resolved.provider_mode == "gateway"
+    assert resolved.effective_url == "https://api.sidehop.com/v1"
+
+
+def test_llm_standardcompute_binding_uses_default_openai_compatible_endpoint() -> None:
+    catalog = _build_catalog(
+        llm_profile={
+            "id": "llm-p",
+            "name": "Standard Compute",
+            "binding": "standardcompute",
+            "base_url": "",
+            "api_key": "standardcompute-key",
+            "api_version": "",
+            "extra_headers": {},
+            "models": [
+                {
+                    "id": "llm-m",
+                    "name": "Standard Compute router",
+                    "model": "StandardCompute",
+                }
+            ],
+        }
+    )
+
+    resolved = resolve_llm_runtime_config(catalog=catalog)
+
+    assert resolved.provider_name == "standardcompute"
+    assert resolved.provider_mode == "gateway"
+    assert resolved.binding == "standardcompute"
+    assert resolved.model == "StandardCompute"
+    assert resolved.api_key == "standardcompute-key"
+    assert resolved.effective_url == "https://api.stdcmpt.com/v1"
+
+
+def test_llm_standardcompute_base_url_detection_preserves_openai_binding_compatibility() -> None:
+    catalog = _build_catalog(
+        llm_profile={
+            "id": "llm-p",
+            "name": "OpenAI Compatible",
+            "binding": "openai",
+            "base_url": "https://api.stdcmpt.com/v1",
+            "api_key": "standardcompute-key",
+            "api_version": "",
+            "extra_headers": {},
+            "models": [
+                {
+                    "id": "llm-m",
+                    "name": "Standard Compute router",
+                    "model": "StandardCompute",
+                }
+            ],
+        }
+    )
+
+    resolved = resolve_llm_runtime_config(catalog=catalog)
+
+    assert resolved.provider_name == "standardcompute"
+    assert resolved.provider_mode == "gateway"
+    assert resolved.effective_url == "https://api.stdcmpt.com/v1"
+
+
+def test_opencode_gateway_profiles_pick_distinct_endpoints() -> None:
+    for name, endpoint in (
+        ("opencode_go", "https://opencode.ai/inference/go/openai/v1"),
+        ("opencode_zen", "https://opencode.ai/inference/openai/v1"),
+    ):
+        catalog = _build_catalog(
+            llm_profile={
+                "id": "llm-p",
+                "name": name,
+                "binding": name,
+                "base_url": "",
+                "api_key": "test-key",
+                "models": [{"id": "llm-m", "name": "Qwen", "model": "qwen"}],
+            }
+        )
+        config = resolve_llm_runtime_config(catalog=catalog)
+        assert config.provider_name == config.binding == name
+        assert config.effective_url == endpoint
+        assert config.provider_mode == "gateway"
+
+
+@pytest.mark.parametrize(
+    "requested,expected", [(None, ""), ("low", "low"), ("high", ""), ("max", "")]
+)
+def test_enabled_levels_replace_default_and_bound_chat_override(requested, expected):
+    catalog = _build_catalog(
+        llm_profile={
+            "id": "llm-p",
+            "binding": "openai",
+            "base_url": "https://api.openai.com/v1",
+            "api_key": "test-key",
+            "models": [
+                {
+                    "id": "llm-m",
+                    "model": "gpt-5.2",
+                    "reasoning_effort": "high",
+                    "enabled_reasoning_efforts": ["low", "max"],
+                    "codex_supported_reasoning_levels": ["low", "high"],
+                }
+            ],
+        }
+    )
+    resolved = resolve_llm_runtime_config(
+        catalog=catalog,
+        conversation_reasoning=True,
+        llm_selection={
+            "profile_id": "llm-p",
+            "model_id": "llm-m",
+            "reasoning_effort": requested,
+        },
+    )
+    assert resolved.reasoning_effort == expected
+
+
+def test_non_chat_selection_keeps_explicit_effort_outside_enabled_levels():
+    catalog = _build_catalog(
+        llm_profile={
+            "id": "llm-p",
+            "binding": "openai",
+            "base_url": "https://api.openai.com/v1",
+            "api_key": "test-key",
+            "models": [{"id": "llm-m", "model": "gpt-5.2", "enabled_reasoning_efforts": ["low"]}],
+        }
+    )
+    resolved = resolve_llm_runtime_config(
+        catalog=catalog,
+        llm_selection={
+            "profile_id": "llm-p",
+            "model_id": "llm-m",
+            "reasoning_effort": "high",
+        },
+    )
+    assert resolved.reasoning_effort == "high"
+
+
+@pytest.mark.real_llm_resolver
+def test_legacy_catalog_auto_omits_default_only_for_conversation(monkeypatch):
+    from deeptutor.services.config import provider_runtime
+    from deeptutor.services.model_selection.llm import composer_reasoning
+    from deeptutor.services.model_selection.runtime import (
+        resolve_llm_config_for_selection,
+    )
+
+    catalog = _build_catalog(
+        llm_profile={
+            "id": "llm-p",
+            "binding": "openai",
+            "base_url": "https://api.openai.com/v1",
+            "api_key": "test-key",
+            "models": [{"id": "llm-m", "model": "gpt-5.2", "reasoning_effort": "high"}],
+        }
+    )
+    assert resolve_llm_runtime_config(catalog=catalog).reasoning_effort == "high"
+    assert (
+        resolve_llm_runtime_config(catalog=catalog, conversation_reasoning=True).reasoning_effort
+        == ""
+    )
+
+    monkeypatch.setattr(provider_runtime, "_load_catalog", lambda raw: catalog)
+    selection = {"profile_id": "llm-p", "model_id": "llm-m"}
+
+    def turn_effort(payload):
+        return resolve_llm_config_for_selection(
+            payload, conversation_reasoning=True
+        ).reasoning_effort
+
+    assert turn_effort(None) == "high"
+    assert turn_effort({}) == "high"
+    assert turn_effort(selection) == "high"
+    assert turn_effort({**selection, "reasoning_effort": "low"}) == "low"
+    scope = composer_reasoning.set(True)
+    try:
+        assert turn_effort(selection) == ""
+        assert turn_effort(None) == ""
+        assert turn_effort({}) == ""
+        assert turn_effort({**selection, "reasoning_effort": "low"}) == "low"
+    finally:
+        composer_reasoning.reset(scope)
+    assert turn_effort(selection) == "high"
+
+
+@pytest.mark.parametrize("binding", ["minimax", "minimax_anthropic"])
+@pytest.mark.parametrize(
+    "requested,expected", [("none", ""), ("minimal", ""), ("low", "low"), ("max", "max")]
+)
+def test_native_minimax_conversation_filters_unsupported_saved_levels(binding, requested, expected):
+    catalog = _build_catalog(
+        llm_profile={
+            "id": "llm-p",
+            "binding": binding,
+            "api_key": "test-key",
+            "models": [
+                {
+                    "id": "llm-m",
+                    "model": "MiniMax-M4",
+                    "enabled_reasoning_efforts": ["none", "minimal", "low", "max"],
+                }
+            ],
+        }
+    )
+    resolved = resolve_llm_runtime_config(
+        catalog=catalog,
+        conversation_reasoning=True,
+        llm_selection={"profile_id": "llm-p", "model_id": "llm-m", "reasoning_effort": requested},
+    )
+    assert resolved.reasoning_effort == expected
+
+
+@pytest.mark.parametrize(
+    "binding, model, requested, expected",
+    [
+        ("openrouter", "z-ai/glm-5.3", "medium", ""),
+        ("openrouter", "z-ai/glm-5.3", "max", "max"),
+        ("openai", "gpt-6.2-sol", "none", ""),
+        ("openai", "gpt-6-luna", "none", "none"),
+        ("custom", "private-alias", "medium", "medium"),
+        ("deepseek", "deepseek-v4-pro", "max", "max"),
+        ("custom", "deepseek-r1", "medium", ""),
+        ("custom", "deepseek-r1", "high", "high"),
+        ("custom", "deepseek-v4-pro", "max", "max"),
+        ("custom", "qwen3-test", "medium", ""),
+        ("custom", "qwen3-test", "high", "high"),
+        ("custom", "qwen3-instruct", "high", ""),
+    ],
+)
+def test_manual_levels_match_conversation_dispatch(binding, model, requested, expected):
+    from deeptutor.services.model_selection.llm import list_llm_options
+
+    catalog = _build_catalog(
+        llm_profile={
+            "id": "p",
+            "binding": binding,
+            "api_key": "test-key",
+            "models": [{"id": "m", "model": model, "enabled_reasoning_efforts": [requested]}],
+        }
+    )
+    option = list_llm_options(catalog)["options"][0]
+    assert option["reasoning_control"] == (
+        {"mode": "levels", "levels": [expected]} if expected else {"mode": "none"}
+    )
+    config = resolve_llm_runtime_config(
+        catalog=catalog,
+        conversation_reasoning=True,
+        llm_selection={"profile_id": "p", "model_id": "m", "reasoning_effort": requested},
+    )
+    assert config.reasoning_effort == expected
+
+
+def test_existing_qwen_toggle_disables_thinking():
+    catalog = _build_catalog(
+        llm_profile={
+            "id": "p",
+            "binding": "custom",
+            "api_key": "test-key",
+            "models": [{"id": "m", "model": "qwen3-test"}],
+        }
+    )
+    config = resolve_llm_runtime_config(
+        catalog=catalog,
+        conversation_reasoning=True,
+        llm_selection={"profile_id": "p", "model_id": "m", "reasoning_effort": "none"},
+    )
+    assert config.reasoning_effort == "minimal"

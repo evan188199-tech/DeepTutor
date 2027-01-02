@@ -4,54 +4,115 @@
 <h1 align="center">DeepTutor: تدريس شخصي مدى الحياة</h1>
 
 <p align="center">
-  <a href="https://deeptutor.info" target="_blank"><img alt="الوثائق — deeptutor.info" src="https://img.shields.io/badge/Docs-deeptutor.info%20%E2%86%97-0A0A0A?style=for-the-badge&labelColor=F5F5F4" height="36"></a>&nbsp;
-  <a href="https://deeptutor.info/collaborate/" target="_blank"><img alt="التعاون — اعمل معنا" src="https://img.shields.io/badge/Collaborate-work%20with%20us%20%E2%86%97-0A0A0A?style=for-the-badge&labelColor=F5F5F4" height="36"></a>
-</p>
-
-<p align="center">
 <a href="https://www.star-history.com/hkuds/deeptutor"><picture><source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/badge?repo=HKUDS/DeepTutor&amp;type=trending&amp;theme=dark" /><source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/badge?repo=HKUDS/DeepTutor&amp;type=trending" /><img alt="مستودع GitHub الرائج لهذا اليوم" src="https://api.star-history.com/badge?repo=HKUDS/DeepTutor&amp;type=trending" height="55" /></picture></a>&#32;<a href="https://trendshift.io/repositories/17099"><img src="https://trendshift.io/api/badge/trendshift/repositories/17099/daily" alt="HKUDS/DeepTutor | Trendshift" width="250" height="55"></a>&#32;<a href="https://www.star-history.com/hkuds/deeptutor"><picture><source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/badge?repo=HKUDS/DeepTutor&amp;theme=dark"><source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/badge?repo=HKUDS/DeepTutor"><img alt="ترتيب تاريخ النجوم" src="https://api.star-history.com/badge?repo=HKUDS/DeepTutor" width="185" height="55"></picture></a>
 </p>
 
 <p align="center">
-  <a href="../../README.md"><img alt="English" height="40" src="https://img.shields.io/badge/English-CDCFD4"></a>&nbsp;
-  <a href="README_CN.md"><img alt="简体中文" height="40" src="https://img.shields.io/badge/简体中文-CDCFD4"></a>&nbsp;
-  <a href="README_TW.md"><img alt="繁體中文" height="40" src="https://img.shields.io/badge/繁體中文-CDCFD4"></a>&nbsp;
-  <a href="README_JA.md"><img alt="日本語" height="40" src="https://img.shields.io/badge/日本語-CDCFD4"></a>&nbsp;
-  <a href="README_ES.md"><img alt="Español" height="40" src="https://img.shields.io/badge/Español-CDCFD4"></a>&nbsp;
-  <a href="README_FR.md"><img alt="Français" height="40" src="https://img.shields.io/badge/Français-CDCFD4"></a>&nbsp;
-  <a href="README_AR.md"><img alt="Arabic" height="40" src="https://img.shields.io/badge/Arabic-BCDCF7"></a>&nbsp;
-  <a href="README_RU.md"><img alt="Русский" height="40" src="https://img.shields.io/badge/Русский-CDCFD4"></a>&nbsp;
-  <a href="README_HI.md"><img alt="Hindi" height="40" src="https://img.shields.io/badge/Hindi-CDCFD4"></a>&nbsp;
-  <a href="README_PT.md"><img alt="Português" height="40" src="https://img.shields.io/badge/Português-CDCFD4"></a>&nbsp;
-  <a href="README_TH.md"><img alt="Thai" height="40" src="https://img.shields.io/badge/Thai-CDCFD4"></a>&nbsp;
-  <a href="README_PL.md"><img alt="Polski" height="40" src="https://img.shields.io/badge/Polski-CDCFD4"></a>
+  <a href="https://github.com/HKUDS/DeepTutor/releases/latest"><img alt="Download the desktop app" src="../../assets/figs/badges/download-desktop.svg" height="32"></a>&nbsp;
+  <a href="https://deeptutor.info" target="_blank"><img alt="الوثائق — deeptutor.info" src="../../assets/figs/badges/docs.svg" height="32"></a>
+  <img alt="" src="../../assets/figs/badges/divider.svg" height="32">
+  <img alt="Follow" src="../../assets/figs/badges/label-follow.svg" height="32">
+  <a href="https://x.com/itsdeeptutor"><img alt="X" title="X" src="../../assets/figs/badges/social-x.svg" height="32"></a>
+  <a href="https://www.xiaohongshu.com/search_result?keyword=itsdeeptutor"><img alt="Rednote" title="Rednote" src="../../assets/figs/badges/social-rednote.svg" height="32"></a>
+  <a href="https://www.instagram.com/itsdeeptutor/"><img alt="Instagram" title="Instagram" src="../../assets/figs/badges/social-instagram.png" height="32"></a>
+  <img alt="" src="../../assets/figs/badges/divider.svg" height="32">
+  <img alt="Join" src="../../assets/figs/badges/label-join.svg" height="32">
+  <a href="https://discord.gg/eRsjPgMU4t"><img alt="Discord" title="Discord" src="../../assets/figs/badges/social-discord.svg" height="32"></a>
+  <a href="../../assets/figs/community/feishu-group.png"><img alt="Feishu" title="Feishu" src="../../assets/figs/badges/social-feishu.png" height="32"></a>
+  <a href="https://ucn26x8r4a7l.feishu.cn/wiki/DmEJwWEowimznCkcdeycLGhunCg?from=from_copylink"><img alt="WeChat" title="WeChat" src="../../assets/figs/badges/social-wechat.png" height="32"></a>
 </p>
 
-[![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/downloads/)
-[![Next.js 16](https://img.shields.io/badge/Next.js-16-000000?style=flat-square&logo=next.js&logoColor=white)](https://nextjs.org/)
-[![License](https://img.shields.io/badge/License-Apache_2.0-blue?style=flat-square)](../../LICENSE)
-[![GitHub release](https://img.shields.io/github/v/release/HKUDS/DeepTutor?style=flat-square&color=brightgreen)](https://github.com/HKUDS/DeepTutor/releases)
-[![arXiv](https://img.shields.io/badge/arXiv-2604.26962-b31b1b?style=flat-square&logo=arxiv&logoColor=white)](https://arxiv.org/abs/2604.26962)
+---
 
-[![Discord](https://img.shields.io/badge/Discord-Community-5865F2?style=flat-square&logo=discord&logoColor=white)](https://discord.gg/eRsjPgMU4t)
-[![Feishu](https://img.shields.io/badge/Feishu-Group-00D4AA?style=flat-square&logo=feishu&logoColor=white)](../../Communication.md)
-[![WeChat](https://img.shields.io/badge/WeChat-Group-07C160?style=flat-square&logo=wechat&logoColor=white)](https://github.com/HKUDS/DeepTutor/issues/78)
+<p align="center">
+  <a href="../../README.md"><img alt="English" width="61" src="https://img.shields.io/badge/English-CDCFD4"></a>
+  <a href="README_CN.md"><img alt="简体中文" width="69" src="https://img.shields.io/badge/简体中文-CDCFD4"></a>
+  <a href="README_TW.md"><img alt="繁體中文" width="69" src="https://img.shields.io/badge/繁體中文-CDCFD4"></a>
+  <a href="README_JA.md"><img alt="日本語" width="54" src="https://img.shields.io/badge/日本語-CDCFD4"></a>
+  <a href="README_ES.md"><img alt="Español" width="66" src="https://img.shields.io/badge/Español-CDCFD4"></a>
+  <a href="README_FR.md"><img alt="Français" width="69" src="https://img.shields.io/badge/Français-CDCFD4"></a>
+  <a href="README_AR.md"><img alt="Arabic" width="56" src="https://img.shields.io/badge/Arabic-BCDCF7"></a>
+  <a href="README_RU.md"><img alt="Русский" width="69" src="https://img.shields.io/badge/Русский-CDCFD4"></a>
+  <a href="README_HI.md"><img alt="Hindi" width="49" src="https://img.shields.io/badge/Hindi-CDCFD4"></a>
+  <a href="README_PT.md"><img alt="Português" width="81" src="https://img.shields.io/badge/Português-CDCFD4"></a>
+  <a href="README_TH.md"><img alt="Thai" width="41" src="https://img.shields.io/badge/Thai-CDCFD4"></a>
+  <a href="README_PL.md"><img alt="Polski" width="51" src="https://img.shields.io/badge/Polski-CDCFD4"></a>
+</p>
 
 [الميزات](#-الميزات-الرئيسية) · [البدء](#-البدء) · [الاستكشاف](#-استكشاف-deeptutor) · [واجهة CLI](#️-واجهة-سطر-أوامر-deeptutor--الواجهة-الأصيلة-للوكلاء) · [النظام البيئي](#-النظام-البيئي--eduhub-ومجتمع-المهارات) · [المجتمع](#-المجتمع)
 
 </div>
 
----
+> 🤝 **نبحث بنشاط عن مشرفين للمشروع!** راجع [دليل المساهمة](../../CONTRIBUTING.md#join-the-team) لمعرفة الأدوار والمتطلبات وطريقة التقديم.
 
-> 🤝 **نرحب بجميع أنواع المساهمات!** صوّت على عناصر خارطة الطريق أو اقترح عناصر جديدة في [`Roadmap`](https://github.com/HKUDS/DeepTutor/issues/498)، وراجع [دليل المساهمة](../../CONTRIBUTING.md) لمعرفة استراتيجية الفروع ومعايير البرمجة وكيفية البدء.
+<div align="center">
+<img src="../../assets/figs/web-dev/overview.png" alt="الصفحة الرئيسية والتنقل بين مساحات العمل في DeepTutor" width="900">
+</div>
 
-### 📰 الأخبار
+### الرعاة والشركاء
 
-- **2026-10-28** 🚀 **DeepTutor v1.7.0** متاح الآن! مظهر جديد وتنقّل أكثر سلاسة وأدوات تعلّم تعمل معاً على نحو أفضل.
+#### الرعاة
+
+<table>
+  <tr>
+    <td width="240" align="center" valign="middle">
+      <a href="https://modelgo.ai/?utm_source=deeptutor&amp;utm_medium=sponsorship&amp;utm_content=readme&amp;campaign_id=deeptutor&amp;ad_group_id=readme">
+        <picture>
+          <source media="(prefers-color-scheme: dark)" srcset="../../assets/figs/partners/modelgo-dark.svg">
+          <source media="(prefers-color-scheme: light)" srcset="../../assets/figs/partners/modelgo.svg">
+          <img src="../../assets/figs/partners/modelgo.svg" alt="ModelGo" height="38">
+        </picture>
+      </a>
+    </td>
+    <td valign="middle">ModelGo هي منصة API للذكاء الاصطناعي توفر وصولاً موحداً إلى النماذج الرئيسية، بما في ذلك Claude وGPT وGemini وDeepSeek (خصم 40% على v4.1 Flash). <a href="https://modelgo.ai/?utm_source=deeptutor&amp;utm_medium=sponsorship&amp;utm_content=readme&amp;campaign_id=deeptutor&amp;ad_group_id=readme">سجّل الآن</a> واحصل على مكافأة تصل إلى 25 دولاراً عند شحن رصيدك.</td>
+  </tr>
+  <tr>
+    <td width="240" align="center" valign="middle">
+      <a href="https://modelflare.dev/sign-up?utm_source=github&amp;utm_campaign=deeptutor">
+        <picture>
+          <source media="(prefers-color-scheme: dark)" srcset="../../assets/figs/partners/modelflare-dark.svg">
+          <source media="(prefers-color-scheme: light)" srcset="../../assets/figs/partners/modelflare.svg">
+          <img src="../../assets/figs/partners/modelflare.svg" alt="Modelflare" height="38">
+        </picture>
+      </a>
+    </td>
+    <td valign="middle">توفر Modelflare أكثر من 200 نموذج للنصوص والصور والفيديو بتكلفة منخفضة، مع ضمان يصل إلى 85% لإصابة ذاكرة التخزين المؤقت في GPT واسترداد خلال 24 ساعة دون إبداء أسباب. <a href="https://modelflare.dev/sign-up?utm_source=github&amp;utm_campaign=deeptutor">سجّل الآن</a> واحصل على 0.25 دولار، واشحن 20 دولاراً دفعة واحدة لأسعار GPT بمعامل 0.015 أو 50 دولاراً لأسعار Claude بمعامل 0.1.</td>
+  </tr>
+</table>
+
+#### الشركاء
+
+<p align="center">
+  <a href="https://modelscope.cn/">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="../../assets/figs/partners/modelscope-dark.png">
+      <source media="(prefers-color-scheme: light)" srcset="../../assets/figs/partners/modelscope.png">
+      <img src="../../assets/figs/partners/modelscope.png" alt="ModelScope" height="26">
+    </picture>
+  </a>
+  &nbsp;&nbsp;&nbsp;&nbsp;
+  <a href="https://www.siliconflow.cn/">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="../../assets/figs/partners/siliconflow-dark.svg">
+      <source media="(prefers-color-scheme: light)" srcset="../../assets/figs/partners/siliconflow.svg">
+      <img src="../../assets/figs/partners/siliconflow.svg" alt="SiliconFlow" height="26">
+    </picture>
+  </a>
+</p>
+
+<p align="center">
+  <a href="#سياسات-الرعاة-والشركاء">لماذا يظهر هذا لي؟</a>
+</p>
+
+<details>
+<summary><b>📰 الأخبار</b></summary>
+
+- **2026-12-29** 🚀 **إصدار DeepTutor v1.8.0 متاح الآن!** واجهة مركّزة مع شريط تبويبات، إعداد سريع وتهيئة موحّدة للنماذج، ضغط الجلسات وحدود السياق، صفحات HTML التفاعلية وEduHub داخل المحادثة، قواعد معرفة MCP وZotero، تحسينات بنك الأسئلة ومسار الإتقان، الواجهة بالإسبانية والروسية، وشريط النظام على Windows.
 - **2026-05-22** 🌐 موقع الوثائق الرسمي متاح على [**deeptutor.info**](https://deeptutor.info/) — الأدلة والمراجع وجولات القدرات كلها في مكان واحد.
 - **2026-04-10** 📄 ورقتنا البحثية متاحة على arXiv — اقرأ [النسخة الأولية](https://arxiv.org/abs/2604.26962) للتعرف على التصميم والأفكار وراء DeepTutor.
-- **2026-01-01** 🎊 كل عام وأنتم بخير! انضم إلى [Discord](https://discord.gg/eRsjPgMU4t) أو [WeChat](https://github.com/HKUDS/DeepTutor/issues/78) أو [النقاشات](https://github.com/HKUDS/DeepTutor/discussions) — لنشكّل معاً مستقبل DeepTutor.
 - **2025-12-29** 🎓 تم إطلاق DeepTutor رسميًا!
+
+</details>
 
 ## ✨ الميزات الرئيسية
 
@@ -68,20 +129,33 @@ DeepTutor هو مساحة عمل تعليمية أصيلة للوكلاء ترب
 
 ## 🚀 البدء
 
-اختر مسار التثبيت الذي يناسب طريقتك في استخدام DeepTutor. تتشارك عمليات التثبيت عبر الطرفية دليلاً واحداً لوقت التشغيل: توجد الإعدادات الخاصة في `data/user/settings/` تحت دليل التشغيل، أو تحت `DEEPTUTOR_HOME` / `deeptutor start --home` عند تحديدها صراحةً. بعد بدء التطبيق، هيّئ مزوداً ونموذجاً في **الإعدادات ← المزودون** و**نماذج اللغة**.
+اختر مسار التثبيت الذي يناسب طريقتك في استخدام DeepTutor. تتشارك عمليات التثبيت عبر الطرفية دليلاً واحداً لوقت التشغيل: توجد الإعدادات الخاصة في `data/user/settings/` تحت دليل التشغيل، أو تحت `DEEPTUTOR_HOME` / `deeptutor start --home` عند تحديدها صراحةً. بعد بدء التطبيق، هيّئ مزوداً ونموذجاً في **الإعدادات ← الإعداد السريع** و**تهيئة النماذج** (أو **نماذج اللغة**).
+
+### دع وكيلك يتولى الإعداد عنك
+
+انسخ هذه المطالبة إلى وكيل يملك وصولاً إلى الطرفية لتثبيت DeepTutor لديك، مثل Codex أو Claude Code:
+
+```text
+Help me configure my existing DeepTutor installation: https://github.com/HKUDS/DeepTutor.
+First read SKILL.md and docs-for-dev/AGENT_SETUP.md in the matching checkout (or in that repository if no local source is available).
+Identify the installation, version, running instance, account, and runtime home. Reuse my environment and preserve existing files, settings, and pending drafts.
+Help me connect a provider and select a chat model; configure embedding, search, and other services only as needed. Ask for missing model choices or credential sources; do not ask me to paste API keys into chat or print them.
+Follow the guide and the installed CLI's --help to configure and verify this same instance. Finish with what changed, actual check results, and any remaining steps.
+```
 
 <details>
 <summary><b>سطح المكتب — macOS وWindows (معاينة)</b></summary>
 
-يجمع **Open DeepTutor** بين Python وNode.js ومساحة العمل التعليمية الكاملة، لذا لا حاجة إلى طرفية أو تثبيت منفصل لوقت التشغيل. تتوفر معاينات سطح المكتب على `dev`؛ و**لا يتضمن إصدار v1.7.0 مثبّتات سطح المكتب**.
+يجمع **Open DeepTutor** بين Python وNode.js ومساحة العمل التعليمية الكاملة، لذا لا حاجة إلى طرفية أو تثبيت منفصل لوقت التشغيل. نزّل بُنى سطح المكتب المنشورة من [أحدث إصدار على GitHub](https://github.com/HKUDS/DeepTutor/releases/latest)، واختر المثبّت المناسب لجهازك من الجدول أدناه.
 
-افتح [تشغيلاً ناجحاً لسير عمل Desktop Release](https://github.com/HKUDS/DeepTutor/actions/workflows/desktop-release.yml?query=branch%3Adev)، وانتقل إلى **Artifacts**، ثم نزّل الهدف المطابق. يلزم تسجيل الدخول إلى GitHub، وتنتهي صلاحية القطع المرفوعة بعد سبعة أيام.
+لمعاينات التطوير، افتح [تشغيلاً ناجحاً لسير عمل Desktop Release](https://github.com/HKUDS/DeepTutor/actions/workflows/desktop-release.yml?query=branch%3Adev) ونزّل ملف **Artifact** المطابق. تتطلب هذه المعاينات تسجيل الدخول إلى GitHub وتنتهي صلاحيتها بعد سبعة أيام؛ أما تنزيلات الإصدارات المنشورة فلا تخضع لهذين القيدين.
 
 | جهازك | هدف التنزيل | المثبّت |
 | --- | --- | --- |
 | **Mac بمعالج Apple Silicon** | `macos-arm64` | افتح DMG واسحب **Open DeepTutor** إلى **Applications**. |
 | **Mac بمعالج Intel** | `macos-x64` | افتح DMG واسحب **Open DeepTutor** إلى **Applications**. |
 | **Windows x64** | `windows-x64` | شغّل ملف Setup `.exe`، أو استخرج حزمة ZIP المحمولة وشغّل `Open DeepTutor.exe`. |
+| **Linux x64** | `linux-x64` | شغّل ملف `.AppImage`، أو ثبّت حزمة `.deb`. |
 
 بُنى معاينة Windows غير موقّعة وقد تعرض تحذير SmartScreen. راجع [دليل سطح المكتب](../../apps/desktop/README.md) للتوقيع والبيانات المحلية والبناء من المصدر.
 
@@ -133,7 +207,7 @@ python3 -m venv .venv && source .venv/bin/activate
 python -m pip install --upgrade pip
 python -m pip install -r requirements/full.txt
 python -m pip install -e . --no-deps
-( cd web && npm ci --legacy-peer-deps )
+( cd web && npm ci )
 deeptutor init
 deeptutor start --dev
 ```
@@ -172,10 +246,6 @@ deeptutor chat
 | **Partners** | الحساب | رفاق دائمون وPartner Groups والوصول إلى الموارد وقنوات IM |
 | **التخصيص** | الحساب | My Agents والشخصيات والمهارات وخدمات MCP وتطبيقات CLI والذاكرة والإعدادات |
 
-<div align="center">
-<img src="../../assets/figs/web-dev/overview.png" alt="الصفحة الرئيسية والتنقل بين مساحات العمل في DeepTutor" width="900">
-</div>
-
 <details>
 <summary><b>🏗️ معمارية النظام</b></summary>
 
@@ -207,7 +277,23 @@ Chat هي القدرة الافتراضية والمكان الذي يبدأ ف�
 
 الأدوات القابلة للتبديل من قِبَل المستخدم هي `brainstorm` و`web_search` و`paper_search` و`zotero_search` و`reason` و`geogebra_analysis` — بالإضافة إلى `imagegen` و`videogen` بمجرد تهيئة نموذج التوليد المطابق. الأدوات السياقية مثل `rag` و`kb_files` و`knowledge_frontier` و`read_source` و`read_memory` و`write_memory` و`read_skill` و`load_tools` و`exec` و`web_fetch` و`ask_user` و`list_favorites` و`save_favorite` و`write_note` و`search_notes` و`question_bank` و`github` و`consult_subagent` و`workspace_list` و`workspace_read` و`workspace_search` و`workspace_present` و`workspace_export` تُثبَّت تلقائياً عندما يكون للدور السياق الصحيح.
 
-يأتي السياق في نوعين: يستمر **السياق الثابت للجلسة** (القدرة، ومساحة العمل أو الدورة، والأدوات، وقواعد المعرفة، والشخصية، والنموذج، وحالة Reading / Mastery) عبر الأدوار؛ وتأتي **المراجع** (الملفات وتاريخ المحادثة والكتب وأقسام القراءة ودفاتر الملاحظات ومدخلات بنك الأسئلة المحددة والوكلاء المستوردون) من قائمة `+` لدور واحد افتراضياً، أو لكل دور عند تثبيتها. ولا يفعل زر الصوت سوى تفريغ الرسالة الحالية نصياً.
+يأتي السياق في نوعين: يستمر **السياق الثابت للجلسة** (القدرة، ومساحة العمل أو الدورة، والأدوات، وقواعد المعرفة، والشخصية، والنموذج وجهد الاستدلال المدعوم، وحالة Reading / Mastery) عبر الأدوار؛ وتأتي **المراجع** (الملفات وتاريخ المحادثة والكتب وأقسام القراءة ودفاتر الملاحظات ومدخلات بنك الأسئلة المحددة والوكلاء المستوردون) من قائمة `+` لدور واحد افتراضياً، أو لكل دور عند تثبيتها. ولا يفعل زر الصوت سوى تفريغ الرسالة الحالية نصياً.
+
+**حدود الإخراج عند الاكتفاء بالاستدلال.** تعيد حلقة الوكيل المشتركة المحاولة مرة واحدة عندما يستهلك الاستدلال الداخلي ميزانية الإخراج دون تقديم إجابة أو تنفيذ إجراء بأداة. تحتفظ استراتيجية `prompt` الافتراضية بالميزانية نفسها. للتوقف فوراً، اضبط `strategy: stop` ضمن `capabilities.chat.reasoning_budget_recovery` في ملف وقت التشغيل `settings/agents.yaml`. قد تساعد زيادة الميزانية صراحةً النماذج التي تحتاج إلى مساحة أكبر، لكنها قد تزيد زمن الاستجابة والاستخدام:
+
+```yaml
+capabilities:
+  chat:
+    responding:
+      max_tokens: 8000
+    reasoning_budget_recovery:
+      strategy: increase_output_budget
+      max_tokens: 16000
+```
+
+يجب أن يتجاوز حد الاسترداد حد الإخراج العادي وألا يزيد عن 131072؛ اختر قيمة يدعمها نموذجك. ينطبق هذا الحد على استدعاء استرداد واحد فقط، ويحافظ على الحدود الحالية للجولات ومهلة الطلب، ولا يغيّر مستوى جهد الاستدلال. يسجّل التتبّع السياسة والحدين القديم والجديد والميزانية الفعلية لكل استدعاء والاستخدام المتراكم. يستمر التعامل مع اقتطاع الإجابة المرئية عبر آلية المتابعة المعتادة. عند استخدام وقت التشغيل التجريبي `typescript-native`، يؤدي الاختيار الصريح لسياسة `stop` أو `increase_output_budget` إلى اختيار مضيف التأثيرات المشترك في Python مع مجدول TypeScript قبل بدء الدور؛ وتوضح النتيجة سبب هذا الاختيار المتعلق بالتوافق.
+
+يفرض مُنشئ سجل المحادثة في Python أيضاً خطة السجل بعد التكثيف. إذا ظل تبادل كامل محفوظ يتجاوز تلك الميزانية، يتوقف الدور مع `history_budget_exceeded` قبل توليد الإجابة. تبقى الرسائل المخزنة وأزواج استدعاءات الأدوات ونتائجها سليمة؛ ابدأ محادثة جديدة أو اختصر التبادل السابق المفرط في الطول للمتابعة. هذه الميزانية للسجل منفصلة عن السعة الكاملة لنافذة سياق النموذج.
 
 مع ملف التثبيت الكامل، تُبقي الصفحة الرئيسية **Chat** و**Ask Questions** و**Quiz** و**Visualize** و**Video Lesson** على بُعد نقرة واحدة؛ وتقع **Research** للتقارير ذات الاستشهادات و**Solve** للاستدلال المشروح تحت *المزيد من القدرات*. حدّد نصاً في إجابة لفتح **Little Tutor**، وهو خيط جانبي مركّز يبقى متداخلاً تحت المحادثة المصدر. بعد إرسال ثلاث رسائل على الأقل، يعرض الهامش الأيسر علامة لكل سؤال عندما تسمح المساحة؛ مرّر المؤشر للمعاينة، أو انقر للعودة، أو استخدم **Alt/Option + ↑/↓** للتنقل بين الأسئلة.
 
@@ -229,7 +315,7 @@ Chat هي القدرة الافتراضية والمكان الذي يبدأ ف�
 <img src="../../assets/figs/web-dev/co-writer.png" alt="صفحات دفتر التعلّم" width="900">
 </div>
 
-ينظّم دفتر التعلّم، المعروف سابقاً باسم Co-Writer، كتاباتك في صفحات وصفحات فرعية وكتل داخل مساحة العمل النشطة. استورد مستندات Word، ورتّب شجرة الصفحات، وأدرج السجلات الأصلية من المفضلة كأدلة. تُظهر الصفحات حالة الحفظ وتُصدَّر إلى Markdown أو Word؛ ويصبح المحتوى التفاعلي ثابتاً في Word.
+ينظّم دفتر التعلّم، المعروف سابقاً باسم Co-Writer، كتاباتك في صفحات وصفحات فرعية وكتل داخل مساحة العمل النشطة. استورد مستندات Word أو ملفات Markdown أو نصوصاً من ملفات PDF، ورتّب شجرة الصفحات، وأدرج السجلات الأصلية من المفضلة كأدلة. تُظهر الصفحات حالة الحفظ وتُصدَّر إلى Markdown أو Word؛ ويصبح المحتوى التفاعلي ثابتاً في Word.
 
 **تصدير البطاقات إلى Anki.** يمكن أن تتضمن صفحات الدفتر بطاقات Flash Cards. في صفحة تحتوي عليها، افتح قائمة الصفحة واختر **تصدير البطاقات (Anki)**. ومن قائمة مراجعة الدفتر، اختر **تصدير الكل لـ Anki**. في Anki، استخدم **File ← Import** وحدّد ملف `.txt` الذي نزّلته. تصل البطاقات إلى مجموعة باسم `DeepTutor::<note title>` مع الاحتفاظ بحقلي الأمام/الخلف والوسوم والرياضيات. تؤدي إعادة استيراد الملف نفسه إلى تحديث البطاقات الموجودة بدلاً من تكرارها. ولا يتضمن التصدير جدول المراجعة الخاص بـ DeepTutor.
 
@@ -268,6 +354,8 @@ Chat هي القدرة الافتراضية والمكان الذي يبدأ ف�
 
 يحوّل Book المصادر المحددة إلى **كتاب حي** تفاعلي — ليس PDF ثابتاً، بل بيئة قراءة مبنية من كتل ذات أنواع محددة. يمكن أن يبدأ الكتاب من قواعد المعرفة أو المفضلة أو بنوك الأسئلة أو تاريخ المحادثة؛ يقترح تدفق الإنشاء مخططاً للفصول قبل توليد المحتوى، لذا تراجع الشكل بدلاً من قبول مخرجات عمياء دفعة واحدة.
 
+إذا أدخلت موضوعاً فقط، فسيستخدم Book المعرفة العامة للنموذج المُهيَّأ. ولتضمين معلومات حديثة من الويب، اطلب أولاً من Chat البحث عن الموضوع باستخدام Web Search، ثم اختر تلك المحادثة كمصدر عند إنشاء الكتاب. لا يشغّل Book أداتي Web Search أو Web Fetch تلقائياً عند إدخال موضوع.
+
 <p align="center">
 <img src="../../assets/figs/web-dev/book-quiz.png" alt="كتلة اختبار في الكتاب" width="31%">
 &nbsp;
@@ -276,7 +364,7 @@ Chat هي القدرة الافتراضية والمكان الذي يبدأ ف�
 <img src="../../assets/figs/web-dev/book-widget.png" alt="كتلة ودجت تفاعلية في الكتاب" width="31%">
 </p>
 
-يُجمِّع كل فصل إلى كتل ذات أنواع محددة وقابلة للتحرير — نصوص وتنبيهات واختبارات وبطاقات فلاش وجداول زمنية ورمز وأشكال وHTML تفاعلية ورسوم متحركة وخرائط مفاهيم وغوص عميق وملاحظات مستخدم — وله Page Chat الخاصة به. أدرج كتلة أو حرّكها أو أعد توليدها أو اكتبها من جديد أو غيّر نوعها؛ وتدخل المقاطع المحددة إلى صندوق وارد لمقتطفات التعلّم يمكن مراجعته. يبقى التقدّم والإشارات المرجعية ومحاولات الاختبار والمقتطفات وPage Chat خاصاً بكل قارئ، حتى عندما يشارك المشرف كتاباً للقراءة فقط أو للتحرير التعاوني؛ ويظل حذف الكتب المشتركة مقصوراً على المشرف. يمكن تصدير أي كتاب إلى Markdown، وتتوقف عمليات التجميع الطويلة مؤقتاً وتُستأنف، ويكشف `deeptutor book health` عن انجراف المصادر، بينما يحدّث `deeptutor book refresh-fingerprints` خط المصدر الأساسي.
+يُجمِّع كل فصل إلى كتل ذات أنواع محددة وقابلة للتحرير — نصوص وتنبيهات واختبارات وبطاقات فلاش وجداول زمنية ورمز وأشكال وHTML تفاعلية ورسوم متحركة وخرائط مفاهيم وغوص عميق وملاحظات مستخدم — وله Page Chat الخاصة به. راجع تعديلات الفصول أو الأقسام وتراجع عنها؛ وأدرج الكتل أو حرّكها أو أعد توليدها أو كتابتها أو بدّلها؛ وتدخل المقاطع المحددة إلى صندوق وارد لمقتطفات التعلّم. يبقى التقدّم والإشارات المرجعية ومحاولات الاختبار والمقتطفات وPage Chat خاصاً بكل قارئ، حتى عندما يشارك المشرف كتاباً للقراءة فقط أو للتحرير التعاوني؛ ويظل حذف الكتب المشتركة مقصوراً على المشرف. يمكن تصدير أي كتاب إلى Markdown، وتتوقف عمليات التجميع الطويلة مؤقتاً وتُستأنف، ويكشف `deeptutor book health` عن انجراف المصادر، بينما يحدّث `deeptutor book refresh-fingerprints` خط المصدر الأساسي.
 
 </details>
 
@@ -307,6 +395,8 @@ Chat هي القدرة الافتراضية والمكان الذي يبدأ ف�
 يُثبَّت محرك LightRAG المدمج عبر `pip install 'deeptutor[rag-lightrag]'`. تحتوي هذه الإضافة على SDK الخاص بـ LightRAG المدعوم لكنها لا تُثبِّت MinerU. اختر MinerU بشكل مستقل في تحليل المستندات، وإما هيّئ وضعه السحابي أو ثبّت واجهة سطر أوامره المحلية الحالية عندما تحتاج إلى تحليل منظَّم. يقبل MinerU ملفات PDF والصور النقطية الشائعة وDOCX وPPTX وXLSX؛ ويظل الأمر القديم `magic-pdf` مقصوراً على PDF. لا يتطلب وضع النص فقط ومحركات التحليل الأخرى MinerU.
 
 تتطلب استعلامات LightRAG الأصلية والفهرسة التزايدية تهيئة التضمين المسجَّلة في الفهرس المنشور، بما يشمل النموذج والبُعد وهوية نقطة النهاية. إذا تغيّرت، فاستعد التهيئة الأصلية أو أعد البناء باستخدام التضمين الحالي؛ والفهارس التي لا تحمل هوية تضمين مسجَّلة تتطلب إعادة البناء. تعرض صفحات تفاصيل قاعدة المعرفة وإصدارات الفهرس إرشادات التعافي، بينما تبقى الملفات متاحة للعرض والتنزيل.
+
+تُعاد استجابات التضمين عبر HTTP المتوافقة مع OpenAI والتي تتضمن أرقام فهرسة صريحة للمتجهات إلى ترتيب الإدخال. إذا غاب `index: 0` وحده وظهر كل رقم من أرقام الفهرسة الأخرى مرة واحدة، يستنتج DeepTutor الرقم المفقود. ويرفض أي نقص آخر في أرقام الفهرسة وأي رقم مكرر أو غير صالح. وتحتفظ الاستجابات الخالية من أرقام الفهرسة بترتيبها الأصلي. إذا كانت بوابة تُرجع سابقاً متجهات ذات أرقام فهرسة بترتيب مختلف، فأعد بناء الفهارس المتأثرة لاستبدال ارتباطاتها القديمة بين النص والمتجه. تُحفظ ملفات الفهرسة الموجودة.
 
 **تقييم قاعدة المعرفة.** مع توفر عدة محركات، يصبح سؤال «أيها يسترجع أفضل النتائج هنا؟» سؤالاً تجريبياً — ولذلك يجيب عنه `deeptutor kb eval`. اكتب مجموعة أسئلة وأجوبة (كائن JSON واحد في كل سطر: `query` مع مقاطع `gold` التي ينبغي أن يُرجعها الاسترجاع المثالي)، ثم قيّم قاعدة المعرفة باستخدام `deeptutor kb eval <name> --dataset qa.jsonl --top-k 5 [--mode hybrid] [--save baseline.json]`. يُجرى الاسترجاع لكل حالة عبر المسار نفسه الذي يستخدمه دور المحادثة، وتُطابَق استشهاداتها المرتّبة مع المقاطع المرجعية باستخدام النص المطابق تماماً أو التداخل اللفظي (يمكن ضبط العتبات عبر `--min-ratio`؛ ولا يُقيَّم التكافؤ الدلالي)، ويُبلّغ التشغيل عن **Recall@k / Precision@k / nDCG@k / MRR / MAP / Hit@k**. المقاييس دوال خالصة على الترتيب؛ ولا يحكم أي نموذج على المخرجات. قارن التقارير المحفوظة باستخدام `deeptutor kb eval-diff baseline.json candidate.json` لمعرفة التغيّرات لكل مقياس ولكل حالة. استخدم `--rewrite off` أو `--rewrite standalone` مع `kb eval` لمقارنة الاستعلامات الأصلية والمعاد صياغتها؛ وتحتفظ التقارير بسجلّ إعادة الصياغة. الحالات التي يفشل بحثها (فهرس مفقود أو بيانات اعتماد غير صالحة) لا تحصل على درجة وتُعرض منفصلة بدلاً من خفض المتوسطات. يستخدم PageIndex الاستدلال للاسترجاع ولا يُرجع مقاطع مرتّبة، ولذلك يُستثنى.
 
@@ -375,7 +465,7 @@ Chat هي القدرة الافتراضية والمكان الذي يبدأ ف�
 <img src="../../assets/figs/web-dev/agents.png" alt="مساحة عمل My Agents في DeepTutor" width="900">
 </div>
 
-**صِل وكيلاً حيّاً** — Claude Code أو Codex أو Grok CLI أو Antigravity أو Kimi أو opencode أو MiMo Code أو Hermes Agent أو OpenClaw أو DeepSeek Harness أو Partner — واستشره من دور Chat. يشغّل DeepTutor الوكيل المحدد ويبث عمله إلى لوحة Activity عبر `consult_subagent`؛ وتحافظ شريحة Agent أو `@` على اتصاله بالجلسة. تستخدم المُشغِّلات المحلية مصادقتها ودليل عملها وتخزين جلستها الخاصة.
+**صِل وكيلاً حيّاً** — Claude Code أو Codex أو Grok CLI أو Antigravity أو Kimi أو opencode أو MiMo Code أو Hermes Agent أو OpenClaw أو DeepSeek Harness أو وكيل ACP مُهيّأ أو Partner — واستشره من دور Chat. يشغّل DeepTutor الوكيل المحدد ويبث عمله إلى لوحة Activity عبر `consult_subagent`؛ وتحافظ شريحة Agent أو `@` على اتصاله بالجلسة. تستخدم المُشغِّلات المحلية مصادقتها ودليل عملها وتخزين جلستها الخاصة.
 
 **استورد المحادثات السابقة** من ChatGPT وClaude Code وCodex كمراجع قابلة للبحث والاستئناف. يستخدم ChatGPT تصدير `conversations.json` الرسمي؛ ويُختار سجل Claude حسب المشروع أو دليل العمل، وسجل Codex حسب التاريخ. ارجع إلى محادثة مستوردة عبر `+` ← My Agents دون تحويلها إلى صوت DeepTutor الخاص.
 
@@ -422,10 +512,14 @@ Chat هي القدرة الافتراضية والمكان الذي يبدأ ف�
 
 **الفيتنامية:** في **الإعدادات ← عام**، اختر **Tiếng Việt** لـ **لغة الواجهة** ثم حدّد **تطبيق التغييرات**. **لغة مخرجات النموذج** مستقلة: اختر **Tiếng Việt** هناك للحصول على ردود فيتنامية، أو احتفظ بلغة رد أخرى أثناء استخدام الواجهة الفيتنامية. تعتمد جودة الردود على دعم النموذج المحدد للغة الفيتنامية.
 
+**تضمينات NVIDIA NIM:** اختر **NVIDIA NIM** ضمن **الإعدادات ← التضمين** لاسترجاع النصوص باستخدام `nvidia/nemotron-3.5-embed-8b`. نقطة النهاية الافتراضية هي `https://integrate.api.nvidia.com/v1/embeddings`؛ وتُستخدم نقطة النهاية المخصصة الكاملة كما أُدخلت. ترسل الفهرسة `input_type=passage`، ويرسل الاسترجاع `input_type=query`، وتستخدم فحوص الاتصال passage افتراضياً. يعمل النموذج المستضاف افتراضياً بـ 4096 بُعداً، ويقبل عدداً مضبوطاً من الأبعاد يتراوح بين 1 و4096. يدعم هذا الربط النص فقط؛ ولا يشمل تضمينات الصور أو الخيارات الخاصة بالنماذج المستضافة ذاتياً. تحتفظ ملفات التهيئة المتوافقة مع OpenAI بسلوك طلباتها السابق؛ وعند تحويل قاعدة معرفة موجودة، اختر ربط NIM وأعد فهرستها. راجع [عقد NVIDIA API](https://docs.api.nvidia.com/nim/reference/nvidia-nemotron-3_5-embed-8b-infer).
+
 **الكلام عبر Xiaomi MiMo.** أضف مزود Xiaomi MiMo بعنوان `https://api.xiaomimimo.com/v1` ومفتاح API الخاص به، ثم أضف `mimo-v2.5-tts` ضمن الإعدادات ← الصوت. اختر صوتاً مسبقاً مثل `mimo_default` أو `冰糖` أو `苏打`، واستخدم إخراج `wav` أو `pcm16`، وجرّبه قبل تطبيقه. تتحكم تعليمات الصوت في الأسلوب وسرعة الكلام. يدعم هذا الموائم الكلام بالأصوات المسبقة فقط؛ ويتطلب تصميم الأصوات واستنساخها نماذج منفصلة ولا يدعمهما. إذا كان نموذج MiMo صوتي قديم مهيّأً عبر الموائم العام المتوافق مع OpenAI، فأعد إنشاء مدخل الكلام باستخدام مزود Xiaomi MiMo كي يستخدم بروتوكول chat-completions. راجع [دليل MiMo الرسمي لتوليد الكلام](https://mimo.mi.com/docs/zh-CN/quick-start/usage-guide/audio/speech-synthesis-v2.5).
 
 **الكلام عبر MiniMax** — في الإعدادات ← الصوت، اختر MiniMax لتحويل النص إلى كلام وحدّد `speech-2.8-hd`. هيّئ مفتاح API لـ MiniMax واختر صراحةً صوتاً من أصوات النظام أو أدخل معرّف صوت مخصص. عنوان API الأساسي الافتراضي هو `https://api.minimax.io/v1`؛ ولمنطقة الصين استخدم `https://api.minimaxi.com/v1`. تستخدم القراءة بصوت عالٍ ومعاينات الصوت نقطة نهاية الكلام الأصلية، مع إخراج MP3 أو WAV أو FLAC أو PCM، وعناصر تحكم في معدل أخذ العينات والسرعة واللغة. راجع [واجهة API للكلام في MiniMax](https://platform.minimax.io/docs/api-reference/speech-t2a-http) لمعرّفات الأصوات وتوفرها للحساب.
 
+
+**قراءة النص المحدد بصوت عالٍ:** حدّد كلمة أو مقطعاً في Chat أو Mastery Path أو Reading، وانقر **قراءة بصوت عالٍ** في شريط الأدوات المجاور. انقر **إيقاف** لإلغاء التوليد أو التشغيل. تقرأ هذه الميزة الجزء المحدد فقط، وتستخدم مزود TTS والصوت النشطين المضبوطين ضمن **الإعدادات ← الصوت**، ولا ترسل دور محادثة. لا يبدأ التشغيل بمجرد تحديد النص. يلزم توفر خدمة صوتية تعمل؛ ولا تثبّت هذه الميزة خدمةً أو تختارها نيابةً عنك.
 
 **Video Learning** ضمن الإعدادات ← التعلم والمحادثة يهيّئ ترجمات YouTube والوصول إلى Invidious لاستخدامهما في Reading. لاستخدام Invidious، اضبط أصل API الخلفية الذي يديره المشرف (مثلاً `http://127.0.0.1:3000`) والأصل العام الذي يمكن للمتصفح الوصول إليه، واختبر الاتصال، واختر Invidious، ثم احفظ. يبحث **تصفّح Invidious** في مربع حوار إضافة المواد في Reading عن مقاطع الفيديو ويتيح الوصول إلى الاشتراكات وقوائم التشغيل المتصلة. يستخدم تشغيل YouTube المشغّل الرسمي المعزَّز للخصوصية؛ ويظل غياب الترجمات ظاهراً ويحدّ من الأدلة المتاحة للمدرّس دون تعطيل التشغيل الأصلي. في نسخة المصدر، شغّل `python scripts/install_extras.py video-learning` لاستخدام مُحمِّل ترجمات YouTube الافتراضي. تنتقل روابط Watching الموجودة إلى Reading مع الحفاظ على سجل المحادثة والنصوص المفرّغة المتوافقة والملاحظات والتقدّم؛ وتصبح الملاحظات الزمنية الجديدة تعليقات Reading التوضيحية. يستخدم Bilibili مساره الخاص للتشغيل والترجمات.
 
@@ -531,7 +625,7 @@ SID=$(deeptutor run deep_research "Survey 2026 papers on RAG" \
 deeptutor run deep_question "Quiz me on that survey" --session "$SID" --format json
 ```
 
-يأتي المستودع بملف [`SKILL.md`](../../SKILL.md) في الجذر — وثيقة تسليم موجزة لواجهة CLI. اطلب من وكيلك قراءته صراحةً؛ ويغطي [دليل إعداد الوكيل](../../docs-for-dev/AGENT_SETUP.md) التثبيت والتهيئة. يمكنك أيضاً تغليف `deeptutor run` كأداة في حلقة LangChain / AutoGen. الوصفات الكاملة: [Agent Handoff](https://deeptutor.info/docs/cli/agent-handoff/).
+يأتي المستودع بملف [`SKILL.md`](../../SKILL.md) في الجذر — وثيقة تسليم موجزة لواجهة CLI. اطلب من وكيلك قراءته صراحةً؛ ويغطي [دليل إعداد الوكيل](../../docs-for-dev/AGENT_SETUP.md) التثبيت والتهيئة. يمكنك أيضاً تغليف `deeptutor run` كأداة في حلقة LangChain / AutoGen. الوصفات الكاملة: [Agent Handoff](https://deeptutor.info/docs/developers/guides/agent-handoff/).
 
 </details>
 
@@ -550,7 +644,7 @@ deeptutor run visualize "Animate a sine wave" \
 
 لأدوار SDK، مرّر `config={"enable_visual_review": True}` في `TurnRequest` المُرسَل إلى `DeepTutorApp.start_turn()`. يستخدم عملاء API كائن `config` نفسه مع قيمة JSON `true`. لكتل الرسوم المتحركة في الكتب، اضبط `params={"enable_visual_review": True}` على كتلة `Block` للرسوم المتحركة.
 
-تضيف المراجعة استدعاءات لنموذج الرؤية وقد تضيف استدعاءات إصلاح وإعادة تصيير، بما يزيد التكلفة وزمن الاستجابة. تستخدم حد إعادة المحاولة الحالي البالغ أربع محاولات، مع مهلة 120 ثانية للمراجعة و180 ثانية للإصلاح. إذا لم تتوفر إطارات أو تعذّر على نموذج المراجعة المهيأ فحص الصور، تُتخطى المراجعة مع ملخص. تعيد المراجعة غير الناجحة بعد كل المحاولات أفضل تصيير متاح ونتيجة المراجعة الفاشلة؛ أما انتهاء مهلة المراجعة فيتبع مسار خطأ/إعادة محاولة التصيير الحالي. تعرض نتائج القدرة `render.visual_review`؛ وتحتفظ كتل الكتب ببيانات المراجعة نفسها في `metadata.visual_review` (`null` عندما لا تعمل المراجعة).
+تضيف المراجعة استدعاءات لنموذج الرؤية وقد تضيف استدعاءات إصلاح وإعادة تصيير، بما يزيد التكلفة وزمن الاستجابة. تستخدم حد إعادة المحاولة الحالي البالغ أربع محاولات، مع مهلة 120 ثانية للمراجعة. تبلغ المهلة الافتراضية لكل محاولة إصلاح 180 ثانية، ويمكنك ضبطها من ثانية واحدة إلى 3600 ثانية في إعدادات Math Animator. إذا لم تتوفر إطارات أو تعذّر على نموذج المراجعة المهيأ فحص الصور، تُتخطى المراجعة مع ملخص. تعيد المراجعة غير الناجحة بعد كل المحاولات أفضل تصيير متاح ونتيجة المراجعة الفاشلة؛ أما انتهاء مهلة المراجعة فيتبع مسار خطأ/إعادة محاولة التصيير الحالي. تعرض نتائج القدرة `render.visual_review`؛ وتحتفظ كتل الكتب ببيانات المراجعة نفسها في `metadata.visual_review` (`null` عندما لا تعمل المراجعة).
 
 </details>
 
@@ -572,7 +666,7 @@ deeptutor run visualize "Animate a sine wave" \
 | `deeptutor chat` | REPL تفاعلي مع عناصر تحكم في القدرة والأداة وقاعدة المعرفة ودفتر الملاحظات والسجل |
 | `deeptutor partner list/create/start/stop` | إدارة الشركاء المتصلين بـ IM |
 | `deeptutor kb list/info/create/connect-kiwix/add/search/eval/eval-diff/set-default/delete/list-sources/sync` | إدارة قواعد المعرفة، وتوصيل أرشيفات Kiwix، وتقييم عمليات الاسترجاع ومقارنتها، ومزامنة مصادر GitHub/الويب المسجَّلة (مع أوامر إضافة المصادر وإزالتها) |
-| `deeptutor skill search/install/list/remove/login/logout/publish/update` | إدارة المهارات والتثبيت من المراكز ونشر مهاراتك الخاصة (`eduhub:<slug>` افتراضياً، راجع النظام البيئي) |
+| `deeptutor skill search/install/list/remove` | إدارة المهارات والتثبيت من المراكز (`eduhub:<slug>` افتراضياً، راجع النظام البيئي) |
 | `deeptutor memory show/clear` | فحص مستندات الذاكرة L2/L3 أو مسح ذاكرة L1/الكل |
 | `deeptutor session list/show/open/rename/delete` | إدارة الجلسات المشتركة |
 | `deeptutor notebook list/create/show/add-md/replace-md/remove-record` | إدارة دفاتر الملاحظات من ملفات Markdown |
@@ -629,33 +723,38 @@ deeptutor chat                              # restart the CLI; use start for an 
 
 </details>
 
+### إضافة الوكيل
+
+يمكن لـ Codex تثبيت [`plugins/deeptutor`](../../plugins/deeptutor) من [سوق الإضافات](../../.agents/plugins/marketplace.json). تتضمن الإضافة [مهارة CLI](../../SKILL.md) باسم `deeptutor-cli`، وتضيف
+`deeptutor-setup` (المستندة إلى [AGENT_SETUP.md](../../docs-for-dev/AGENT_SETUP.md)) و`deeptutor-knowledge-bases`.
+
 ## 🧩 النظام البيئي — EduHub ومجتمع المهارات
 
-تستخدم مهارات DeepTutor تنسيق **Agent-Skills** المفتوح — مجلد يحتوي دليل `SKILL.md` (YAML frontmatter + Markdown) وملفات مرجعية اختيارية. لا شيء فيه خاص بـ DeepTutor، لذا يصبح أي سجل يدعم التنسيق مصدراً لمكتبتك. يأتي DeepTutor مع **[EduHub](https://eduhub.deeptutor.info/)** — سجل المهارات المركّز على التعليم الخاص بنا — موصولاً كمركز افتراضي.
+تستخدم مهارات DeepTutor تنسيق **Agent-Skills** المفتوح — مجلد يحتوي دليل `SKILL.md` (YAML frontmatter + Markdown) وملفات مرجعية اختيارية. لا شيء فيه خاص بـ DeepTutor، لذا يصبح أي سجل يدعم التنسيق مصدراً لمكتبتك. يأتي DeepTutor مع **[EduHub](https://deeptutor.info/eduhub/)** — سجل المهارات المركّز على التعليم الخاص بنا — موصولاً كمركز افتراضي.
 
 <details>
 <summary><b>EduHub — النظام البيئي للمهارات في DeepTutor</b></summary>
 
-[**EduHub**](https://eduhub.deeptutor.info/) هو المركز المجتمعي الذي أطلقه DeepTutor لمشاركة مهارات الوكيل الموجهة نحو التعليم — مدرّسون سقراطيون وبناة بطاقات فلاش وتغذية راجعة للمقالات ومخططات امتحانات وشارحو مفاهيم وغيرها. إنه مدمج في DeepTutor، لذا لا شيء يجب تهيئته: يتحلل slug مجرد أو بادئة `eduhub:` إليه.
+[**EduHub**](https://deeptutor.info/eduhub/) هو المركز المجتمعي الذي أطلقه DeepTutor لمشاركة مهارات الوكيل الموجهة نحو التعليم ودروس HTML التفاعلية — مدرّسون سقراطيون وبناة بطاقات فلاش وتغذية راجعة للمقالات ومخططات امتحانات وشارحو مفاهيم ومحاكيات. إنه مدمج في DeepTutor، لذا لا شيء يجب تهيئته: يمكن للمحادثة البحث عن موارد EduHub وعرضها مباشرة كبطاقات، كما يتحلل slug مجرد أو بادئة `eduhub:` إليه.
 
-**البحث والتثبيت** — في المتصفح، افتح **التخصيص ← المهارات ← الاستيراد من EduHub** لتصفح الكتالوج وتنزيل مهارة مباشرةً إلى مكتبتك. من الطرفية:
+**البحث والتثبيت** — في المتصفح، افتح **قائمة الحساب ← التطبيقات والإضافات ← المهارات ← الاستيراد من EduHub** لتصفح الكتالوج وتنزيل مهارة مباشرةً إلى مكتبتك. من الطرفية:
 
 ```bash
 deeptutor skill search "socratic tutor"               # search EduHub (the default hub)
 deeptutor skill install socratic-tutor                # fetch → verify → register
-deeptutor skill install eduhub:socratic-tutor@1.2.0   # pin a hub and a version
+deeptutor skill install eduhub:socratic-tutor@1.0.1   # pin a hub and a version
 deeptutor skill list                                  # local skills with their hub provenance
 ```
 
-**انشر مهارتك الخاصة** — حزّم `SKILL.md` وشاركها مع المجتمع:
+**انشر مهارتك الخاصة** — افتح طلب سحب (pull request) يضيف مجلد مهارتك؛ صفحة [المساهمة](https://deeptutor.info/contribute/) ترشدك (أو وكيل البرمجة لديك) خطوة بخطوة:
 
-```bash
-deeptutor skill login                                 # browser sign-in to EduHub
-deeptutor skill publish ./my-skill                    # interactive: pick a track + tags, then upload
-deeptutor skill update                                # roll back or release a new version
+```text
+eduhub/skills/<github-username>/<skill-name>/
+├── SKILL.md        # the skill (Agent Skills format; name = folder name)
+└── eduhub.json     # catalog card: owner, category, version, license
 ```
 
-EduHub هو أيضاً سجل مستقل متوافق مع ClawHub، لذا يمكن للوكلاء الذين ليسوا DeepTutor (Claude Code وCodex و...) استخدامه مباشرةً من خلال واجهة `eduhub` — `npx eduhub install socratic-tutor`.
+كل تنزيل من EduHub يُفك إلى مجلد Agent Skills قياسي، لذا يمكن للوكلاء الذين ليسوا DeepTutor (Claude Code وCodex و...) استخدامه كما هو — ويمكن إرسال مهارة مكتوبة لهم دون تعديل.
 
 </details>
 
@@ -666,7 +765,7 @@ EduHub هو أيضاً سجل مستقل متوافق مع ClawHub، لذا يم
 
 - يُفحَص **حكم الأمان** للسجل أولاً — تُرفَض الحزم الموسومة إلا إذا مررت `--allow-unverified`؛
 - تُستخرَج الأرشيفات بشكل دفاعي مع فحوص اجتياز المسار وعدد الإدخالات والحجم ونسبة الضغط واللاحقة والروابط الرمزية؛ وتُزال بتات التنفيذ، بينما تبقى الملفات بلا امتداد مسموحاً بها؛
-- تُطبَّع الـ frontmatter إلى مخطط DeepTutor و`always:` **تُزال**، لذا لا تستطيع مهارة منزّلة إجبار نفسها أبداً على الظهور في كل مطالبة نظام؛
+- تُطبَّع الـ frontmatter إلى تنسيق [Agent Skills](https://agentskills.io/specification) وتُزال علامة الحقن الدائم، لذا لا تستطيع مهارة منزّلة إجبار نفسها أبداً على الظهور في كل مطالبة نظام؛
 - يُكتب المصدر — المركز والإصدار والحكم ووقت التثبيت — إلى `.hub-lock.json` للتدقيق والتحديثات.
 
 في عمليات النشر متعددة المستخدمين، تصل عمليات الاستيراد من المتصفح إلى طبقة مهارات المستدعي المصادَق عليه، بينما تستهدف عمليات التثبيت من CLI ووحدة تحكم المشرف مساحة عمل المالك/المشرف؛ وتبقى مهارات المشرف مخفية وللقراءة فقط للمستخدمين العاديين إلى أن تُمنح لهم.
@@ -690,21 +789,9 @@ deeptutor skill install clawhub:udiedrichsen/stock-analysis
 
 </details>
 
-## 🤝 شركاء المصادر المفتوحة
+## سياسات الرعاة والشركاء
 
-<p align="center">
-  <a href="https://github.com/VectifyAI/PageIndex" target="_blank">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="../../assets/figs/partners/pageindex-mark-dark.svg">
-      <source media="(prefers-color-scheme: light)" srcset="../../assets/figs/partners/pageindex-mark.svg">
-      <img src="../../assets/figs/partners/pageindex-mark.svg" alt="PageIndex" height="38">
-    </picture>
-  </a>
-</p>
-
-<p align="center">
-  باستخدام الرمز: <b><code>DEEPTUTOR20</code></b> — احصل على خصم 20 دولاراً على أول <a href="https://developer.pageindex.ai/">اشتراك في PageIndex</a>!
-</p>
+نأمل أن يتمكّن DeepTutor من التطور باستقلالية وحرية وكفاءة، ورعاتنا هم من يجعلون ذلك ممكناً. نرحب بالرعاية بأي شكل، ونقدم للرعاة ما نستطيع من إبراز أو دعم. كما نرحب بشركاء المصادر المفتوحة؛ فمن خلال التعاون والنقاش مع مجتمع المصادر المفتوحة، نأمل أن نواصل إيجاد اتجاهات قيّمة للتطوير والعمل معاً لبناء نظام بيئي ذي قيمة. ويُشار دائماً بوضوح إلى أي محتوى يقدمه الرعاة أو الشركاء على أنه كذلك.
 
 ## 🌐 المجتمع
 
@@ -712,9 +799,26 @@ deeptutor skill install clawhub:udiedrichsen/stock-analysis
 
 <table>
   <tr>
-    <td align="center"><a href="https://github.com/pancacake"><img src="https://avatars.githubusercontent.com/u/150592536?v=4&s=80" width="80" height="80" alt="Bingxi Zhao"><br><strong>Bingxi Zhao</strong></a></td>
-    <td align="center"><a href="https://github.com/TyrionH-is-coding"><img src="https://avatars.githubusercontent.com/u/275607548?v=4&s=80" width="80" height="80" alt="Xingyu Hou"><br><strong>Xingyu Hou</strong></a></td>
-    <td align="center"><a href="https://github.com/zzhtx258"><img src="https://avatars.githubusercontent.com/u/175302980?v=4&s=80" width="80" height="80" alt="Jiahao Zhang"><br><strong>Jiahao Zhang</strong></a></td>
+    <td align="center"><a href="https://github.com/ZQR1101"><img src="https://avatars.githubusercontent.com/u/278034003?v=4&s=80" width="80" height="80" alt="ZQR1101"><br><strong>ZQR1101</strong></a><br><sub>Maintainer</sub></td>
+    <td align="center"><a href="https://github.com/zszz3"><img src="https://avatars.githubusercontent.com/u/91608029?v=4&s=80" width="80" height="80" alt="zszz3"><br><strong>zszz3</strong></a><br><sub>Maintainer</sub></td>
+    <td align="center"><a href="https://github.com/AleFlyX"><img src="https://avatars.githubusercontent.com/u/167876494?v=4&s=80" width="80" height="80" alt="AleFlyX"><br><strong>AleFlyX</strong></a><br><sub>Maintainer</sub></td>
+    <td align="center"><a href="https://github.com/Qiuner"><img src="https://avatars.githubusercontent.com/u/149919158?v=4&s=80" width="80" height="80" alt="Qiuner"><br><strong>Qiuner</strong></a><br><sub>Maintainer</sub></td>
+    <td align="center"><a href="https://github.com/OrdoAbChao7"><img src="https://avatars.githubusercontent.com/u/58732249?v=4&s=80" width="80" height="80" alt="OrdoAbChao7"><br><strong>OrdoAbChao7</strong></a><br><sub>Maintainer</sub></td>
+    <td align="center"><a href="https://github.com/JinhangHE126"><img src="https://avatars.githubusercontent.com/u/92627816?v=4&s=80" width="80" height="80" alt="JinhangHE126"><br><strong>JinhangHE126</strong></a><br><sub>Maintainer</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><a href="https://github.com/TyrionH-is-coding"><img src="https://avatars.githubusercontent.com/u/275607548?v=4&s=80" width="80" height="80" alt="Xingyu Hou"><br><strong>Xingyu Hou</strong></a><br><sub>Community Ops</sub></td>
+    <td align="center"><a href="https://github.com/panghufattiger996-maker"><img src="https://avatars.githubusercontent.com/u/273328597?v=4&s=80" width="80" height="80" alt="panghufattiger996-maker"><br><strong>panghufattiger996-maker</strong></a><br><sub>Contributor</sub></td>
+    <td align="center"><a href="https://github.com/LIziak112"><img src="https://avatars.githubusercontent.com/u/129184753?v=4&s=80" width="80" height="80" alt="LIziak112"><br><strong>LIziak112</strong></a><br><sub>Contributor</sub></td>
+    <td align="center"><a href="https://github.com/Frant1cc"><img src="https://avatars.githubusercontent.com/u/159453313?v=4&s=80" width="80" height="80" alt="Frant1cc"><br><strong>Frant1cc</strong></a><br><sub>Contributor</sub></td>
+    <td align="center"><a href="https://github.com/evan188199-tech"><img src="https://avatars.githubusercontent.com/u/238371241?v=4&s=80" width="80" height="80" alt="evan188199-tech"><br><strong>evan188199-tech</strong></a><br><sub>Contributor</sub></td>
+    <td align="center"><a href="https://github.com/Antonio-Faure"><img src="https://avatars.githubusercontent.com/u/209759495?v=4&s=80" width="80" height="80" alt="Antonio-Faure"><br><strong>Antonio-Faure</strong></a><br><sub>Contributor</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><a href="https://github.com/rudycelekli"><img src="https://avatars.githubusercontent.com/u/47457359?v=4&s=80" width="80" height="80" alt="rudycelekli"><br><strong>rudycelekli</strong></a><br><sub>Contributor</sub></td>
+    <td align="center"><a href="https://github.com/stefanielizeth73-art"><img src="https://avatars.githubusercontent.com/u/240744009?v=4&s=80" width="80" height="80" alt="stefanielizeth73-art"><br><strong>stefanielizeth73-art</strong></a><br><sub>Contributor</sub></td>
+    <td align="center"><a href="https://github.com/lytanjie"><img src="https://avatars.githubusercontent.com/u/18165762?v=4&s=80" width="80" height="80" alt="lytanjie"><br><strong>lytanjie</strong></a><br><sub>Contributor</sub></td>
+    <td align="center"><a href="https://github.com/MohammadHijjawi97"><img src="https://avatars.githubusercontent.com/u/51020382?v=4&s=80" width="80" height="80" alt="MohammadHijjawi97"><br><strong>MohammadHijjawi97</strong></a><br><sub>Contributor</sub></td>
   </tr>
 </table>
 

@@ -36,6 +36,15 @@ test("bounds an absurd range instead of expanding it", () => {
   assert.ok(found[0].locators.length <= 41);
 });
 
+test("ignores range bounds that no longer advance as safe integers", () => {
+  // Past 2^53, `n += 1` stops moving; the old loop never terminated.
+  assert.deepEqual(
+    findLocatorCitations("[p.10000000000000000-10000000000000001]"),
+    [],
+  );
+  assert.deepEqual(findLocatorCitations("[p.9007199254740992]"), []);
+});
+
 test("ignores brackets that are not locator citations", () => {
   for (const input of [
     "[12]",
@@ -228,6 +237,7 @@ test("locatorFromHref only accepts the reader's own anchors", () => {
   assert.equal(locatorFromHref(`${LOCATOR_HREF_PREFIX}0`), null);
   assert.equal(locatorFromHref(`${LOCATOR_HREF_PREFIX}abc`), null);
   assert.equal(locatorFromHref(null), null);
+  assert.equal(locatorFromHref(`${LOCATOR_HREF_PREFIX}9007199254740992`), null);
   assert.equal(locatorFromHref(undefined), null);
 });
 
@@ -433,9 +443,53 @@ test("a marker with no nearby phrase still renders as a marker", () => {
   );
 });
 
+test("leaves locator citations inside math and URLs literal", () => {
+  for (const input of ["$[p.12]$", "https://x/[p.12]"]) {
+    assert.equal(linkifyLocatorCitations(input), input);
+  }
+});
+
 test("absorption is still idempotent", () => {
   const once = linkifyLocatorCitations(
     "It is on page 3 of the document [p.3].",
   );
   assert.equal(linkifyLocatorCitations(once), once);
+});
+
+test("discarded list entries cannot reappear as links to unverified pages", () => {
+  for (const invalid of ["9007199254740992", "4-9007199254740992", "9007199254740992-4"]) {
+    assert.equal(
+      linkifyLocatorCitations(`[p.3,${invalid}]`, { allowedLocators: [3], maxLocator: 10 }),
+      "[p.3](#dt-locator-3)",
+    );
+  }
+});
+
+test("keeps citations between currency amounts linkable", () => {
+  const text = "The quote is $5 ([p.12]) or $10 for two.";
+  assert.equal(findLocatorCitations(text).length, 1);
+  assert.equal(
+    linkifyLocatorCitations(text),
+    `The quote is $5 ([p.12](${LOCATOR_HREF_PREFIX}12)) or $10 for two.`,
+  );
+});
+
+test("still masks citations inside maths spans", () => {
+  assert.equal(
+    linkifyLocatorCitations("Formula $x + [p.12]$ and [p.3]."),
+    `Formula $x + [p.12]$ and [p.3](${LOCATOR_HREF_PREFIX}3).`,
+  );
+  assert.equal(
+    linkifyLocatorCitations("Display $$[p.12]$$ and \\([p.13]\\) and [p.3]."),
+    `Display $$[p.12]$$ and \\([p.13]\\) and [p.3](${LOCATOR_HREF_PREFIX}3).`,
+  );
+});
+
+test("keeps citations between math delimiters written as separate code spans linkable", () => {
+  const text = "Write `\\(` before [p.12] and `\\)` after.";
+  assert.equal(findLocatorCitations(text).length, 1);
+  assert.equal(
+    linkifyLocatorCitations(text),
+    `Write \`\\(\` before [p.12](${LOCATOR_HREF_PREFIX}12) and \`\\)\` after.`,
+  );
 });

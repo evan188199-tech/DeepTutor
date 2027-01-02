@@ -7,7 +7,12 @@ import pytest
 
 from deeptutor.api.routers import co_writer
 from deeptutor.capabilities.notes.capability import NotesCapability
-from deeptutor.capabilities.notes.tools import NoteReadTool, NoteSuggestTool
+from deeptutor.capabilities.notes.tools import (
+    NoteReadTool,
+    NoteSuggestTool,
+    SearchNotesTool,
+    WriteNoteTool,
+)
 from deeptutor.co_writer.storage import CoWriterStorage
 from deeptutor.notes.review import due_cards, grade_card
 from tests.notes.test_block_pages import Paths, block
@@ -248,15 +253,21 @@ def test_companion_actions_see_the_page_and_generation_stays_server_side(storage
     assert capability.note_action_context("") == ""
     # The chat loop is told which block to fill; the learner's message is not.
     extension = NotesCapability()
+    # It rides in the current user message, so the cached system prompt stays
+    # the same whichever block is being generated.
     context = SimpleNamespace(
-        metadata={"note_document_id": page.id, "note_generation": {"block_id": "a", "kind": "quiz"}}
+        metadata={
+            "note_document_id": page.id,
+            "note_generation": {"block_id": "a", "kind": "quiz"},
+        },
+        language="en",
     )
-    block_text = extension.system_block(context, language="en", prompts={}).content
-    assert "learning block a (kind quiz)" in block_text
-    plain = SimpleNamespace(metadata={"note_document_id": page.id})
+    assert "learning block a (kind quiz)" in extension.pre_loop_seed(context)
     assert (
-        "learning block a" not in extension.system_block(plain, language="en", prompts={}).content
+        "learning block a" not in extension.system_block(context, language="en", prompts={}).content
     )
+    plain = SimpleNamespace(metadata={"note_document_id": page.id}, language="en")
+    assert extension.pre_loop_seed(plain) == ""
 
 
 def test_threads_anchor_conversations_to_a_line(client, storage, monkeypatch):
@@ -304,8 +315,11 @@ def test_threads_anchor_conversations_to_a_line(client, storage, monkeypatch):
     assert moved["block_id"] == "b" and moved["quote"] == "Hel"
     # The model is told which line the conversation is about.
     context = SimpleNamespace(metadata={"note_document_id": page["id"]}, session_id="s1")
-    text = NotesCapability().system_block(context, language="en", prompts={}).content
+    # The anchor is per-conversation data: a runtime snapshot, not system text.
+    notes = NotesCapability()
+    text = notes.runtime_snapshot(context, language="en", prompts={}).content
     assert 'opened at block a of the page: "Hello"' in text and 'selected: "Hel"' in text
+    assert "opened at block" not in notes.system_block(context, language="en", prompts={}).content
     assert "opened at block" in capability.note_action_context(page["id"], session_id="s2")
     assert "opened at block" not in capability.note_action_context(page["id"], session_id="x")
     assert client.delete(f"{root}/missing").status_code == 404
@@ -364,3 +378,52 @@ def test_generated_results_file_on_their_block(storage, monkeypatch):
         explanation="",
     )
     assert len(list_proposals(storage, page.id)) == 1
+
+
+@pytest.mark.asyncio
+async def test_written_page_comes_with_a_link_the_model_can_paste(storage, monkeypatch):
+    import deeptutor.capabilities.notes.tools as tools
+
+    monkeypatch.setattr(tools, "get_co_writer_storage", lambda: storage)
+    result = await WriteNoteTool().execute(title="Photosynthesis", content="Plants make sugar.")
+    payload = json.loads(result.content)
+    assert payload["url"] == f"/co-writer/{payload['id']}"
+    # Root-relative and ready to paste, so it cannot be turned into a host.
+    assert payload["link"] == f"[Photosynthesis](/co-writer/{payload['id']})"
+    assert storage.load_document(payload["id"]).title == "Photosynthesis"
+
+
+@pytest.mark.asyncio
+async def test_link_label_cannot_break_out_of_the_markdown_link(storage, monkeypatch):
+    import deeptutor.capabilities.notes.tools as tools
+
+    monkeypatch.setattr(tools, "get_co_writer_storage", lambda: storage)
+    result = await WriteNoteTool().execute(title=r"A [b](http://x.test) \ c", content="Body")
+    link = json.loads(result.content)["link"]
+    assert link.startswith(r"[A \[b\](http://x.test) \\ c](/co-writer/")
+    assert link.endswith(")") and link.count("](/co-writer/") == 1
+
+
+@pytest.mark.asyncio
+async def test_link_label_cannot_inject_html(storage, monkeypatch):
+    import deeptutor.capabilities.notes.tools as tools
+
+    monkeypatch.setattr(tools, "get_co_writer_storage", lambda: storage)
+    result = await WriteNoteTool().execute(
+        title='</a><a href="https://evil.test">x', content="Body"
+    )
+    link = json.loads(result.content)["link"]
+    # The page renders raw HTML once it sees a tag, so no bare angle bracket may survive.
+    assert link.startswith(r'[\</a\>\<a href="https://evil.test"\>x](/co-writer/')
+    assert "<" not in link.replace(r"\<", "") and ">" not in link.replace(r"\>", "")
+
+
+@pytest.mark.asyncio
+async def test_search_results_carry_the_same_link(storage, monkeypatch):
+    import deeptutor.capabilities.notes.tools as tools
+
+    monkeypatch.setattr(tools, "get_co_writer_storage", lambda: storage)
+    page = storage.create_document(title="Calvin cycle", content="Fixes carbon dioxide")
+    found = json.loads((await SearchNotesTool().execute(query="carbon")).content)
+    assert found[0]["id"] == page.id
+    assert found[0]["link"] == f"[Calvin cycle](/co-writer/{page.id})"

@@ -64,6 +64,33 @@ class RAGService:
             self._pipelines[provider] = get_pipeline(name=provider, kb_base_dir=self.kb_base_dir)
         return self._pipelines[provider]
 
+    async def _search_pipeline(self, pipeline: Any, provider: str, **query: Any) -> Dict[str, Any]:
+        """Run one retrieval. A hosted knowledge base counts as a call in the usage ledger.
+
+        Tencent IMA bills its cloud credential; the other hosted services are
+        ones the operator runs themselves.
+        """
+        from .factory import HOSTED_RETRIEVAL_PROVIDERS, IMA_PROVIDER
+
+        if provider not in HOSTED_RETRIEVAL_PROVIDERS:
+            return await pipeline.search(**query)
+        from deeptutor.services.llm.service_usage import ServiceMeasurement
+
+        meter = ServiceMeasurement(
+            "vector_store", provider=provider, billing="api" if provider == IMA_PROVIDER else "free"
+        )
+        try:
+            result = await pipeline.search(**query)
+        except BaseException:
+            meter.finish(status="failed")
+            raise
+        meter.finish(
+            status="failed"
+            if result.get("error_type") or result.get("needs_reindex")
+            else "completed"
+        )
+        return result
+
     @with_kb_embedding
     async def initialize(self, kb_name: str, file_paths: List[str], **kwargs) -> bool:
         return await self._index(kb_name, file_paths, "initialize", kwargs)
@@ -94,8 +121,7 @@ class RAGService:
             receipt_callback = kwargs.get("indexed_file_callback")
 
             def indexed(paths):
-                for path in paths:
-                    run.document(Path(path), "completed")
+                run.documents([Path(path) for path in paths], "completed")
                 if receipt_callback:
                     receipt_callback(paths)
 
@@ -130,6 +156,7 @@ class RAGService:
         kb_name: str,
         event_sink=None,
         rewrite: bool | None = None,
+        record_memory: bool = True,
         **kwargs,
     ) -> Dict[str, Any]:
         provider = self._resolve_provider(kb_name)
@@ -147,6 +174,21 @@ class RAGService:
                 "sources": [],
                 "provider": provider,
                 "error_type": "reasoning_as_retrieval_required",
+            }
+
+        pipeline = self._get_pipeline(provider)
+        if (
+            kwargs.get("document_keys") is not None
+            and getattr(pipeline, "supports_document_scope", False) is not True
+        ):
+            return {
+                "query": query,
+                "answer": "This backend cannot restrict retrieval to selected documents. "
+                "Use a knowledge base with document-scoped retrieval support.",
+                "content": "",
+                "sources": [],
+                "provider": provider,
+                "error_type": "document_scope_unsupported",
             }
 
         # Query rewrite layer (fail-open). ``maybe_rewrite`` reads runtime
@@ -177,7 +219,6 @@ class RAGService:
             )
 
             self.logger.info(f"Searching KB '{kb_name}' with query: {query[:50]}...")
-            pipeline = self._get_pipeline(provider)
 
             await self._emit_tool_event(
                 event_sink,
@@ -186,7 +227,9 @@ class RAGService:
                 {"provider": provider, "trace_layer": "summary"},
             )
 
-            result = await pipeline.search(query=effective_query, kb_name=kb_name, **kwargs)
+            result = await self._search_pipeline(
+                pipeline, provider, query=effective_query, kb_name=kb_name, **kwargs
+            )
 
             if "query" not in result:
                 result["query"] = query
@@ -229,24 +272,24 @@ class RAGService:
             )
 
             # L1 memory trace — best-effort, never blocks the search path.
-            try:
-                from deeptutor.services.memory import get_memory_store
-                from deeptutor.services.memory.trace import TraceEvent
+            if record_memory:
+                try:
+                    from deeptutor.services.memory import get_memory_store
+                    from deeptutor.services.memory.trace import TraceEvent
 
-                await get_memory_store().emit(
-                    TraceEvent.new(
-                        "kb",
-                        "query",
-                        {
-                            "query": query,
-                            "kb_name": kb_name,
-                            "answer_chars": len(answer),
-                        },
+                    await get_memory_store().emit(
+                        TraceEvent.new(
+                            "kb",
+                            "query",
+                            {
+                                "query": query,
+                                "kb_name": kb_name,
+                                "answer_chars": len(answer),
+                            },
+                        )
                     )
-                )
-            except Exception:
-                pass
-
+                except Exception:
+                    pass
             return result
 
     async def _emit_tool_event(

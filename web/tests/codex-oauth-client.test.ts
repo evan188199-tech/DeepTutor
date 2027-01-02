@@ -647,3 +647,53 @@ test("Logging out clears remote authorization guidance after success", () => {
       logout.indexOf("setLoginStart(null)"),
   );
 });
+
+test("personal Codex enabled levels do not overwrite the fixed task default", async () => {
+  let payload: unknown;
+  await setCodexReasoningEffort(
+    "gpt-5.6-sol",
+    ["low", "high"],
+    async (_input, init) => {
+      payload = JSON.parse(String(init?.body));
+      return Response.json(status({ connection: "connected" }));
+    },
+  );
+  assert.deepEqual(payload, {
+    model: "gpt-5.6-sol",
+    enabled_reasoning_efforts: ["low", "high"],
+  });
+});
+
+test("Codex OAuth card renders catalog sync metadata and retryable background error", () => {
+  const source = readFileSync(CODEX_CARD, "utf8");
+  const connectedStatus = status({
+    connection: "connected",
+    model_count: 3,
+    catalog_fetched_at: 1_760_000_000,
+    catalog_client_version: "0.171.0",
+    catalog_version_source: "npm",
+    catalog_last_attempt_at: 1_760_000_000,
+    catalog_last_error_code: "catalog_unavailable",
+    catalog_next_refresh_at: 1_760_604_800,
+  });
+
+  assert.equal(connectedStatus.catalog_client_version, "0.171.0");
+  assert.equal(connectedStatus.catalog_version_source, "npm");
+  assert.match(source, /codex\.oauth\.catalogSyncMeta/);
+  assert.match(source, /status\?\.catalog_last_error_code/);
+});
+
+test("personal Codex can clear a background default without clearing enabled levels", async () => {
+  const settings = { reasoning_effort: null, enabled_reasoning_efforts: ["high"] };
+  await setCodexReasoningEffort("gpt-5", settings, async (_input, init) => {
+    assert.deepEqual(JSON.parse(String(init?.body)), { model: "gpt-5", ...settings });
+    return Response.json(status({ connection: "connected" }));
+  });
+});
+
+test("editing only Codex levels omits the previous background default", async () => {
+  await setCodexReasoningEffort("gpt-5", { enabled_reasoning_efforts: [] }, async (_input, init) => {
+    assert.deepEqual(JSON.parse(String(init?.body)), { model: "gpt-5", enabled_reasoning_efforts: [] });
+    return Response.json(status({ connection: "connected" }));
+  });
+});

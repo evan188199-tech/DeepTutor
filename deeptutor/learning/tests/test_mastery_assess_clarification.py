@@ -18,6 +18,13 @@ EXPLANATION = (
 CLARIFICATION = "The variance grows with t, so x_T is close to pure noise."
 
 
+def _graded(item: dict) -> str:
+    """The text the judge graded; several replies arrive as ordered turns (#3539)."""
+    if "learner_turns" in item:
+        return "\n\n".join(turn["text"] for turn in item["learner_turns"])
+    return item["answer"]
+
+
 @pytest.fixture
 def path_id(tmp_path, monkeypatch):
     def _init(self, root_arg=None):
@@ -34,7 +41,7 @@ def judged(monkeypatch):
     answers: list[str] = []
 
     async def judge(_config, items):
-        answers.extend(item["answer"] for item in items)
+        answers.extend(_graded(item) for item in items)
         verdict = (
             semantic_assessment.Verdict(
                 result="ungraded", confidence=0.4, feedback="Say how the variance changes."
@@ -99,7 +106,7 @@ async def test_a_retried_clarification_turn_does_not_append_twice(path_id, monke
     answers: list[str] = []
 
     async def judge(_config, items):
-        answers.extend(item["answer"] for item in items)
+        answers.extend(_graded(item) for item in items)
         verdict = semantic_assessment.Verdict(
             result="ungraded", confidence=0.4, feedback="Still unclear."
         )
@@ -124,3 +131,32 @@ async def test_another_session_or_a_finished_assessment_starts_fresh(path_id, ju
 
     await _assess(path_id, kp, CLARIFICATION, turn="t3")
     assert judged[2] == CLARIFICATION
+
+
+@pytest.mark.asyncio
+async def test_failed_assessment_retains_explanation_without_grading_or_duplicate_retry(
+    path_id, monkeypatch
+):
+    from deeptutor.learning.service import LearningService, MasteryInteractionError
+
+    kp = await _build(path_id)
+    answers = []
+
+    async def judge(_config, items):
+        answers.append(_graded(items[0]))
+        if len(answers) <= 2:
+            raise semantic_assessment.AssessmentUnavailable("Provider timed out")
+        return {
+            kp: semantic_assessment.Verdict(result="correct", confidence=0.95, feedback="Complete")
+        }
+
+    monkeypatch.setattr(semantic_assessment, "judge_answers", judge)
+    service = LearningService()
+    for _ in range(2):
+        with pytest.raises(MasteryInteractionError, match="timed out"):
+            await service.assess_qualitative_semantic(
+                path_id, kp, learner_answer=EXPLANATION, session_id="s1", turn_id="t1"
+            )
+    assert not LearningStore().load(path_id).learning_evidence
+    await _assess(path_id, kp, CLARIFICATION, turn="t2")
+    assert answers == [EXPLANATION, EXPLANATION, EXPLANATION + "\n\n" + CLARIFICATION]

@@ -4,12 +4,13 @@ from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from fastapi.testclient import TestClient
 import pytest
 
 from tests.api.test_workspace_router import workspace_api as workspace_api
+from tests.symlink_support import symlink_or_skip
 
 
 @pytest.fixture
@@ -55,6 +56,37 @@ def test_preview_cleanup_and_playback_preserve_final_files(render_api):
     assert (turn / "artifacts/movie.mp4").read_bytes() == b"final video"
     assert client.get(item.url).content == b"final video"
     assert client.get(item.url + "/render-storage").json()["cache_files"] == 0
+
+
+def test_desktop_file_metadata_uses_the_original_and_keeps_the_snapshot(render_api, monkeypatch):
+    from deeptutor.api import desktop_files
+
+    client, service, _, _, _ = render_api
+    binding = service.current_binding(ensure_output=True)
+    original = binding.root / "outputs" / "学习 笔记.md"
+    original.write_text("# Notes", encoding="utf-8")
+    item = service.publish(binding, [{"path": service.relative_path(binding, original)}])[0]
+    url = urlsplit(item.url).path
+    header = "x-deeptutor-local-file"
+    key_header = "x-deeptutor-desktop-file-key"
+    key = {key_header: "desktop-test-key"}
+    monkeypatch.setattr(desktop_files, "_DESKTOP_FILE_KEY", "desktop-test-key")
+
+    assert header not in client.head(url).headers
+    assert header not in client.head(url, headers={key_header: "wrong"}).headers
+    assert header not in client.get(url, headers=key).headers
+    response = client.head(url, headers=key)
+    assert unquote(response.headers[header]) == str(original)
+    assert response.headers["cache-control"] == "private, no-store"
+    browser_view = client.get(url, params={"view": "browser"})
+    assert browser_view.headers["content-type"].startswith("text/plain")
+    assert browser_view.text == "# Notes"
+
+    original.unlink()
+    response = client.head(url, headers=key)
+    assert response.status_code == 200
+    assert header not in response.headers
+    assert client.get(url).text == "# Notes"
 
 
 def test_cleanup_refuses_changed_preview(render_api):
@@ -103,13 +135,13 @@ def test_symlinks_never_delete_the_target(render_api, tmp_path: Path, position: 
     sentinel.write_text("keep")
     preview = client.get(item.url + "/render-storage").json()
     if position == "child":
-        (turn / "media/link").symlink_to(outside, target_is_directory=True)
+        symlink_or_skip(turn / "media/link", outside, target_is_directory=True)
     elif position == "media":
         (turn / "media").rename(turn / "original-media")
-        (turn / "media").symlink_to(outside, target_is_directory=True)
+        symlink_or_skip(turn / "media", outside, target_is_directory=True)
     else:
         (turn / "artifacts").rename(turn / "original-artifacts")
-        (turn / "artifacts").symlink_to(turn / "original-artifacts", target_is_directory=True)
+        symlink_or_skip(turn / "artifacts", turn / "original-artifacts", target_is_directory=True)
     assert client.get(item.url + "/render-storage").status_code == 404
     assert (
         client.post(
@@ -262,7 +294,7 @@ def test_chat_output_actions_reject_other_paths(chat_output_api):
 def test_chat_output_reveal_requires_local_browser(chat_output_api, monkeypatch):
     from deeptutor.api.routers import render_storage
 
-    client, _, item, _ = chat_output_api
+    client, _, item, output = chat_output_api
     run = Mock()
     monkeypatch.setattr(render_storage.subprocess, "run", run)
     monkeypatch.setattr(render_storage.sys, "platform", "darwin")
@@ -272,8 +304,7 @@ def test_chat_output_reveal_requires_local_browser(chat_output_api, monkeypatch)
         item.url + "/reveal-generated-output", headers={"origin": "http://localhost:3782"}
     )
     assert response.status_code == 200
-    assert run.call_args.args[0][:2] == ["open", "-R"]
-    assert run.call_args.args[0][-1].endswith("/gap-lock.html")
+    assert run.call_args.args[0] == ["open", "-R", str(output)]
 
 
 def test_chat_output_actions_reject_symlinked_paths(chat_output_api, tmp_path: Path):
@@ -281,6 +312,72 @@ def test_chat_output_actions_reject_symlinked_paths(chat_output_api, tmp_path: P
     external = tmp_path / "outside.html"
     external.write_text("leave intact")
     output.unlink()
-    output.symlink_to(external)
+    symlink_or_skip(output, external)
     assert client.get(item.url + "/file-storage").status_code == 404
     assert external.read_text() == "leave intact"
+
+
+@pytest.fixture
+def visualize_render_api(workspace_api, monkeypatch: pytest.MonkeyPatch):
+    """Same layout as the render fixture, but under the current ``visualize``
+    capability directory instead of its historical ``math_animator`` name."""
+    from deeptutor.api.routers import render_storage
+    from deeptutor.services import session
+
+    client, service = workspace_api
+    monkeypatch.setattr(render_storage, "get_content_workspace_service", lambda: service)
+    store = SimpleNamespace(list_nonterminal_turns=AsyncMock(return_value=[]))
+    monkeypatch.setattr(session, "get_session_store", lambda: store)
+    binding = service.current_binding(ensure_output=True)
+    turn = binding.root / "outputs/visualize/session/turn"
+    artifact = turn / "artifacts/movie.mp4"
+    artifact.parent.mkdir(parents=True)
+    artifact.write_bytes(b"final video")
+    cache = turn / "media/videos/partial_movie_files/segment.mp4"
+    cache.parent.mkdir(parents=True)
+    cache.write_bytes(b"temporary render")
+    item = service.publish(binding, [{"path": service.relative_path(binding, artifact)}])[0]
+    item = replace(item, url=urlsplit(item.url).path)
+    return client, service, item, turn
+
+
+def test_visualize_artifacts_support_render_cleanup(visualize_render_api):
+    """Regression: renders moved from ``math_animator`` to ``visualize``; the
+    storage preview kept matching only the old directory name and answered 404
+    for every newly generated video."""
+    client, _, item, turn = visualize_render_api
+    preview = client.get(item.url + "/render-storage")
+    assert preview.status_code == 200, preview.json()
+    assert preview.json()["file_path"] == str(turn / "artifacts/movie.mp4")
+    assert preview.json()["cache_bytes"] == len(b"temporary render")
+    assert preview.json()["cache_files"] == 1
+
+    cleaned = client.post(
+        item.url + "/clean-render-cache", json={"fingerprint": preview.json()["fingerprint"]}
+    )
+    assert cleaned.status_code == 200
+    assert not (turn / "media").exists()
+    assert (turn / "artifacts/movie.mp4").read_bytes() == b"final video"
+
+
+def test_render_cleanup_still_rejects_unknown_capability_dirs(workspace_api, monkeypatch):
+    """The allowlist must stay closed: a chat output shaped like a render dir
+    (six parts, ``artifacts`` in place) must not reach the media sweep."""
+    from deeptutor.api.routers import render_storage
+    from deeptutor.services import session
+
+    client, service = workspace_api
+    monkeypatch.setattr(render_storage, "get_content_workspace_service", lambda: service)
+    store = SimpleNamespace(list_nonterminal_turns=AsyncMock(return_value=[]))
+    monkeypatch.setattr(session, "get_session_store", lambda: store)
+    binding = service.current_binding(ensure_output=True)
+    turn = binding.root / "outputs/chat/session/turn"
+    artifact = turn / "artifacts/report.md"
+    artifact.parent.mkdir(parents=True)
+    artifact.write_text("chat output")
+    item = service.publish(binding, [{"path": service.relative_path(binding, artifact)}])[0]
+    item = replace(item, url=urlsplit(item.url).path)
+
+    preview = client.get(item.url + "/render-storage")
+    assert preview.status_code == 404
+    assert "render artifacts" in preview.json()["detail"]

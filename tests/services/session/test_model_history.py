@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
+import re
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -66,7 +67,7 @@ def test_replay_preserves_exact_protocol_without_duplicating_the_display_rows():
     assert source[-1]["metadata"] == {}
 
 
-def test_replay_replaces_only_marked_runtime_snapshots_and_keeps_dialogue():
+def test_replay_preserves_all_runtime_snapshots_and_dialogue_in_order():
     first = turn_record()
     first["messages"].insert(
         0,
@@ -88,8 +89,7 @@ def test_replay_replaces_only_marked_runtime_snapshots_and_keeps_dialogue():
     original = rows(first) + rows(second, start=3)
     before = deepcopy(original)
     result = replay_history(original)
-    assert sum(m.get("_context_snapshot") == "memory" for m in result) == 1
-    assert result[4]["content"] == "new runtime state"
+    assert result == first["messages"] + second["messages"]
     assert sum(m.get("content") == "Original answer" for m in result) == 2
     assert original == before
 
@@ -108,6 +108,22 @@ def test_legacy_mastery_suffix_is_removed_but_literal_user_quote_is_preserved():
     assert replay_history(source)[0]["content"] == record["messages"][0]["content"]
 
 
+def test_tagged_mastery_status_snapshot_replays_byte_for_byte():
+    """Issue #2922: the legacy suffix cleanup must not blank a separate snapshot."""
+    import json
+
+    from deeptutor.services.session.model_history import _MASTERY_SNAPSHOT_NOTICE
+
+    snapshot = {
+        "role": "user",
+        "content": _MASTERY_SNAPSHOT_NOTICE + json.dumps({"path_id": "p", "map": {}}),
+        "_context_snapshot": "mastery_status_snapshot",
+    }
+    record = turn_record()
+    record["messages"].insert(0, dict(snapshot))
+    assert replay_history(rows(record))[0] == snapshot
+
+
 def test_invalid_or_incomplete_protocol_uses_display_history():
     record = turn_record()
     record["messages"].pop(2)
@@ -118,6 +134,71 @@ def test_invalid_or_incomplete_protocol_uses_display_history():
     ]
     record["version"] = 99
     assert normalize_model_turn(record) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("text", ["Check this.", ""])
+async def test_interrupted_turn_replays_inline_answer_from_saved_request(tmp_path, text):
+    from deeptutor.services.session.answer_attachments import with_answers
+    from deeptutor.services.session.sqlite_store import SQLiteSessionStore
+
+    card = {
+        "type": "answer",
+        "extracted_text": '{"question_id":"q1","question":"2 + 2?","answer":"4"}',
+    }
+    attachments = [card, {**card, "type": "file"}]
+    store = SQLiteSessionStore(db_path=tmp_path / "history.db")
+    sid = (await store.create_session())["id"]
+    user_id = await store.add_message(
+        sid,
+        "user",
+        text,
+        attachments=attachments,
+        metadata={"request_snapshot": {"attachments": attachments}},
+    )
+    leaf = await store.add_message(sid, "assistant", "Turn interrupted.", parent_message_id=user_id)
+
+    saved = await store.get_messages_for_context(sid, leaf_message_id=leaf)
+    before = deepcopy(saved)
+    expected = with_answers(text, [{"question_id": "q1", "question": "2 + 2?", "answer": "4"}])
+    assert replay_history(saved) == [
+        {"role": "user", "content": expected},
+        {"role": "assistant", "content": "Turn interrupted."},
+    ]
+    assert saved == before
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "invalid", [{"role": {}}, {"role": []}, {"tool_calls": {}}, {"tool_calls": ""}]
+)
+async def test_malformed_model_turn_falls_back_to_display_rows_after_restart(tmp_path, invalid):
+    from deeptutor.services.session.sqlite_store import SQLiteSessionStore
+
+    path = tmp_path / "history.db"
+    store = SQLiteSessionStore(db_path=path)
+    sid = (await store.create_session())["id"]
+    root = await store.add_message(sid, "user", "Question")
+    record = turn_record()
+    record["messages"][-1].update(invalid)
+    leaf = await store.add_message(
+        sid,
+        "assistant",
+        "Displayed answer",
+        parent_message_id=root,
+        metadata={"model_turn": record},
+    )
+
+    built = await ContextBuilder(SQLiteSessionStore(db_path=path)).build(
+        session_id=sid,
+        leaf_message_id=leaf,
+        llm_config=SimpleNamespace(model="gpt-test", context_window=128000, max_tokens=4096),
+    )
+    assert built.model_history == [
+        {"role": "user", "content": "Question"},
+        {"role": "assistant", "content": "Displayed answer"},
+    ]
+    assert built.previous_model_turn is None
 
 
 def test_interruption_closes_unfinished_calls_without_claiming_success():
@@ -142,6 +223,131 @@ def test_model_switch_keeps_tool_evidence_but_drops_provider_private_state():
     assert "_provider_response_state" not in switched[1]
     assert switched[1]["tool_calls"] == same[1]["tool_calls"]
     assert switched[2]["content"] == "tool evidence"
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("call_1|provider-item", "call_1"),
+        ("call_1|fc_123", "call_1"),
+        ("call_1|", "call_1"),
+        ("call_1", "call_1"),
+        ("", ""),
+        (None, None),
+        (42, 42),
+    ],
+)
+def test_portable_tool_call_id_removes_only_the_provider_item_id(value, expected):
+    from deeptutor.services.session.provider_response_state import portable_tool_call_id
+
+    assert portable_tool_call_id(value) == expected
+
+
+def test_same_route_replay_preserves_compound_tool_call_ids():
+    record = turn_record()
+    record["messages"][1]["tool_calls"][0]["id"] = "call_1|provider-item"
+    record["messages"][2]["tool_call_id"] = "call_1|provider-item"
+    source = rows(record)
+    before = deepcopy(source)
+
+    replayed = replay_history(source, route=record["route"])
+
+    assert replayed[1]["tool_calls"][0]["id"] == "call_1|provider-item"
+    assert replayed[2]["tool_call_id"] == "call_1|provider-item"
+    assert source == before
+
+
+@pytest.mark.parametrize(
+    ("source_route", "target_route"),
+    [
+        (
+            {"provider": "deepseek", "model": "deepseek-test"},
+            {"provider": "openai", "model": "gpt-test"},
+        ),
+        (
+            {"provider": "openai", "model": "gpt-test"},
+            {"provider": "deepseek", "model": "deepseek-test"},
+        ),
+        (
+            {"provider": "openai", "model": "gpt-test"},
+            {"provider": "openai", "model": "gpt-other"},
+        ),
+        (
+            {"provider": "openai", "model": "gpt-test"},
+            {"provider": "anthropic", "model": "claude-test"},
+        ),
+    ],
+)
+def test_route_switch_replays_portable_paired_tool_call_ids(source_route, target_route):
+    from deeptutor.services.llm.provider_core.anthropic_provider import AnthropicProvider
+    from deeptutor.services.llm.provider_core.openai_responses.converters import convert_messages
+
+    record = turn_record()
+    record["route"] = source_route
+    second_round = deepcopy(record["messages"][1:3])
+    record["messages"][1]["tool_calls"][0]["id"] = "call_1|provider-item-1"
+    record["messages"][2]["tool_call_id"] = "call_1|provider-item-1"
+    second_round[0]["tool_calls"][0]["id"] = "call_2|fc_previous_2"
+    second_round[1]["tool_call_id"] = "call_2|fc_previous_2"
+    record["messages"][3:3] = second_round
+    source = rows(record)
+    before = deepcopy(source)
+
+    replayed = replay_history(source, route=target_route)
+
+    call_ids = [call["id"] for msg in replayed for call in msg.get("tool_calls", [])]
+    result_ids = [msg["tool_call_id"] for msg in replayed if msg["role"] == "tool"]
+    assert call_ids == result_ids == ["call_1", "call_2"]
+    assert all("|" not in call_id for call_id in call_ids)
+    assert normalize_model_turn({"version": 1, "messages": replayed}) is not None
+    assert source == before
+
+    _, response_items = convert_messages(replayed)
+    response_calls = [item for item in response_items if item.get("type") == "function_call"]
+    response_results = [
+        item for item in response_items if item.get("type") == "function_call_output"
+    ]
+    assert [item["id"] for item in response_calls] == ["fc_1", "fc_3"]
+    assert [item["call_id"] for item in response_calls] == ["call_1", "call_2"]
+    assert [item["call_id"] for item in response_results] == ["call_1", "call_2"]
+
+    provider = object.__new__(AnthropicProvider)
+    _, anthropic_messages = provider._convert_messages(replayed)
+    blocks = [
+        block
+        for msg in anthropic_messages
+        if isinstance(msg["content"], list)
+        for block in msg["content"]
+    ]
+    tool_uses = [block for block in blocks if block["type"] == "tool_use"]
+    tool_results = [block for block in blocks if block["type"] == "tool_result"]
+    assert [block["id"] for block in tool_uses] == ["call_1", "call_2"]
+    assert [block["tool_use_id"] for block in tool_results] == ["call_1", "call_2"]
+    assert all(re.fullmatch(r"[a-zA-Z0-9_-]+", block["id"]) for block in tool_uses)
+
+
+def test_route_switch_keeps_parallel_responses_tool_call_item_ids_unique():
+    from deeptutor.services.llm.provider_core.openai_responses.converters import convert_messages
+
+    record = turn_record()
+    first_call = record["messages"][1]["tool_calls"][0]
+    first_call["id"] = "call_1|fc_previous_1"
+    second_call = deepcopy(first_call)
+    second_call["id"] = "call_2|fc_previous_2"
+    record["messages"][1]["tool_calls"].append(second_call)
+    record["messages"][2]["tool_call_id"] = first_call["id"]
+    record["messages"].insert(
+        3, {"role": "tool", "tool_call_id": second_call["id"], "content": "second evidence"}
+    )
+
+    replayed = replay_history(rows(record), route={"provider": "openai", "model": "gpt-other"})
+    _, items = convert_messages(replayed)
+    calls = [item for item in items if item.get("type") == "function_call"]
+    results = [item for item in items if item.get("type") == "function_call_output"]
+
+    assert [item["id"] for item in calls] == ["fc_1", "fc_1_1"]
+    assert [item["call_id"] for item in calls] == ["call_1", "call_2"]
+    assert [item["call_id"] for item in results] == ["call_1", "call_2"]
 
 
 def test_image_and_resolved_user_reply_survive_the_private_history_projection():
@@ -435,3 +641,36 @@ def test_legacy_display_history_drops_only_completed_thinking():
     replayed = replay_history(source)
     assert replayed[0]["_provider_response_state"] == {"reasoning_content": "portable"}
     assert source == before
+
+
+def test_plain_turn_is_copied_without_a_json_round_trip(monkeypatch):
+    # Stored turns hold the whole request of a long session and are grouped
+    # several times per build; re-encoding them starved the event loop.
+    from deeptutor.services.session import model_history
+
+    def fail(*_args, **_kwargs):
+        raise AssertionError("plain JSON turns must not be re-encoded")
+
+    monkeypatch.setattr(model_history.json, "dumps", fail)
+    record = turn_record("x" * 100_000)
+    normalized = normalize_model_turn(record)
+    assert normalized is not None
+    assert normalized["messages"][2]["content"] == "x" * 100_000
+    normalized["messages"][1]["tool_calls"][0]["function"]["name"] = "changed"
+    normalized["tools"][0]["function"]["parameters"]["type"] = "changed"
+    assert record == turn_record("x" * 100_000)
+
+
+def test_non_plain_json_turn_keeps_round_trip_semantics():
+    nan = turn_record()
+    nan["tools"][0]["function"]["parameters"]["default"] = float("nan")
+    assert normalize_model_turn(nan) is None
+    opaque = turn_record()
+    opaque["route"]["extra"] = object()
+    assert normalize_model_turn(opaque) is None
+    cyclic = turn_record()
+    cyclic["tools"][0]["function"]["parameters"]["self"] = cyclic["tools"]
+    assert normalize_model_turn(cyclic) is None
+    tupled = turn_record()
+    tupled["tools"][0]["function"]["parameters"]["required"] = ("key",)
+    assert normalize_model_turn(tupled)["tools"][0]["function"]["parameters"]["required"] == ["key"]

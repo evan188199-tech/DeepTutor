@@ -158,9 +158,16 @@ def test_admin_creates_group_and_lead_manages_its_roster(mu_isolated_root, monke
     assert listed.status_code == 200
     assert [g["id"] for g in listed.json()["groups"]] == [group_id]
 
+    path = f"/api/multi-user/groups/{group_id}/members"
+    assert (
+        client.put(
+            path, headers=_auth("lead-token"), json={"member_user_ids": [users["member"]["id"]]}
+        ).status_code
+        == 403
+    )
     updated = client.put(
-        f"/api/multi-user/groups/{group_id}/members",
-        headers=_auth("lead-token"),
+        path,
+        headers=_auth("root-token"),
         json={"member_user_ids": [users["member"]["id"]]},
     )
     assert updated.status_code == 200
@@ -208,7 +215,7 @@ def test_only_the_lead_or_an_admin_may_change_the_roster(mu_isolated_root, monke
     # The member is inside the group, but that grants no authority over it.
     client.put(
         f"/api/multi-user/groups/{group_id}/members",
-        headers=_auth("lead-token"),
+        headers=_auth("root-token"),
         json={"member_user_ids": [users["member"]["id"]]},
     )
     by_member = client.put(
@@ -219,7 +226,7 @@ def test_only_the_lead_or_an_admin_may_change_the_roster(mu_isolated_root, monke
     assert by_member.status_code == 403
 
 
-def test_lead_resets_a_member_password_but_never_an_admin(mu_isolated_root, monkeypatch):
+def test_only_admin_can_reset_a_member_password(mu_isolated_root, monkeypatch):
     from deeptutor.multi_user.identity import get_user
 
     client, users = _client(mu_isolated_root, monkeypatch)
@@ -240,7 +247,16 @@ def test_lead_resets_a_member_password_but_never_an_admin(mu_isolated_root, monk
         headers=_auth("lead-token"),
         json={"new_password": "brand-new-pass"},
     )
-    assert reset.status_code == 200
+    assert reset.status_code == 403
+    assert get_user("member")["hash"] == before
+    assert (
+        client.put(
+            f"/api/multi-user/groups/{group_id}/members/member/password",
+            headers=_auth("root-token"),
+            json={"new_password": "brand-new-pass"},
+        ).status_code
+        == 200
+    )
     assert get_user("member")["hash"] != before
 
     # An admin account is not a group member, and must stay out of reach.

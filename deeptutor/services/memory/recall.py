@@ -117,6 +117,11 @@ def _clamp_limit(limit: int | None) -> int:
     return min(int(limit), _MAX_LIMIT)
 
 
+def recency_key(hit: RecallHit) -> datetime:
+    """Compare activity by instant across UTC offsets, with undated hits last."""
+    return _parse_ts(hit.ts) or datetime.min.replace(tzinfo=timezone.utc)
+
+
 def _newest_first(hits: list[RecallHit]) -> list[RecallHit]:
     """Sort newest first, dropping repeats of the same label on the same surface.
 
@@ -124,7 +129,7 @@ def _newest_first(hits: list[RecallHit]) -> list[RecallHit]:
     is one thing the learner is working on — not five. Keeping the duplicates
     would let a single topic crowd out everything else downstream.
     """
-    hits.sort(key=lambda hit: hit.ts, reverse=True)
+    hits.sort(key=recency_key, reverse=True)
     seen: set[tuple[str, str]] = set()
     deduped: list[RecallHit] = []
     for hit in hits:
@@ -188,11 +193,11 @@ def recent(
 
 # ── What was asked (trace) ───────────────────────────────────────────────
 
-# The trace kinds that carry a learner-authored question. Knowledge-base
-# queries are the only ones today: the other emitters record system-side facts
-# (a stated preference, a partner turn), not something the learner typed as a
-# question.
-_QUERY_KINDS: dict[Surface, str] = {"kb": "query"}
+# The trace kinds that carry a learner-authored question: knowledge-base
+# searches and ordinary chat turns. The other emitters record system-side
+# facts (a stated preference, a partner turn), not something the learner typed
+# as a question.
+_QUERY_KINDS: dict[Surface, str] = {"chat": "query", "kb": "query"}
 
 
 def recent_queries(
@@ -234,4 +239,4 @@ def recent_queries(
     return _newest_first(hits)[: _clamp_limit(limit)]
 
 
-__all__ = ["RecallHit", "days_ago", "recent", "recent_queries"]
+__all__ = ["RecallHit", "days_ago", "recent", "recent_queries", "recency_key"]

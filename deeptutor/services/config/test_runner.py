@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 from dataclasses import dataclass, field
 import json
 import threading
@@ -9,7 +10,10 @@ import time
 from typing import Any
 from uuid import uuid4
 
-from .context_window_detection import detect_context_window
+from deeptutor.services.model_selection.reasoning_detection import detect_reasoning_levels
+
+from .catalog_windows import persist_diagnostic_window
+from .context_window_detection import ContextWindowDetectionResult, detect_context_window
 from .embedding_endpoint import redact_embedding_endpoint_for_display
 from .model_catalog import get_model_catalog_service, redact_catalog_secrets
 from .provider_runtime import (
@@ -91,15 +95,31 @@ class ConfigTestRunner:
         with self._lock:
             self._runs[run.id] = run
         resolved = catalog or get_model_catalog_service().load()
-        thread = threading.Thread(target=self._run_sync, args=(run, resolved), daemon=True)
+        # Propagate the caller's request context (e.g. the authenticated
+        # user) into the worker thread; owner-scoped lookups inside the
+        # test run resolve credentials for whoever triggered the test.
+        ctx = contextvars.copy_context()
+        thread = threading.Thread(target=ctx.run, args=(self._run_sync, run, resolved), daemon=True)
         thread.start()
         return run
 
-    def get(self, run_id: str) -> TestRun:
-        return self._runs[run_id]
+    def get(self, run_id: str) -> TestRun | None:
+        """Return the run, or ``None`` when the id is unknown or already gone.
 
-    def cancel(self, run_id: str) -> None:
-        self.get(run_id).cancelled = True
+        Runs live in memory only, so a restarted server (or a stale event
+        stream after the page reloaded) hands the API an id it has never
+        seen. Callers decide how to answer that; the lookup itself must not
+        raise.
+        """
+        return self._runs.get(run_id)
+
+    def cancel(self, run_id: str) -> bool:
+        """Mark a run as cancelled; ``False`` when the id is unknown."""
+        run = self._runs.get(run_id)
+        if run is None:
+            return False
+        run.cancelled = True
+        return True
 
     def _run_sync(self, run: TestRun, catalog: dict[str, Any]) -> None:
         try:
@@ -122,8 +142,15 @@ class ConfigTestRunner:
                     model=model,
                 )
 
+            result_fields = {}
             if service == "llm":
-                asyncio.run(self._test_llm(run, catalog))
+                detection = asyncio.run(self._test_llm(run, catalog))
+                if not run.cancelled and detection is not None and detection.source == "metadata":
+                    # A diagnostic draft may name an inactive, saved model. The
+                    # compare-and-set never applies draft settings or selects it.
+                    result_fields["context_window_saved"] = persist_diagnostic_window(
+                        get_model_catalog_service(), catalog, detection
+                    )
             elif service == "task":
                 asyncio.run(self._test_task(run, catalog))
             elif service == "embedding":
@@ -146,7 +173,7 @@ class ConfigTestRunner:
                     "stt": "Speech endpoint responded to a silent connection probe. Recognition quality was not tested.",
                     "videogen": "Video task submitted. Generation and playback were not verified.",
                 }.get(service, f"{service.upper()} test completed successfully.")
-                run.emit("completed", message)
+                run.emit("completed", message, **result_fields)
         except Exception as exc:
             run.status = "failed"
             run.emit("failed", str(exc))
@@ -219,7 +246,9 @@ class ConfigTestRunner:
             "model_known": model_known,
         }
 
-    async def _test_llm(self, run: TestRun, catalog: dict[str, Any]) -> None:
+    async def _test_llm(
+        self, run: TestRun, catalog: dict[str, Any]
+    ) -> ContextWindowDetectionResult | None:
         from deeptutor.services.llm import get_token_limit_kwargs
         from deeptutor.services.llm.config import LLMConfig
         from deeptutor.services.llm.factory import complete_with_config
@@ -244,6 +273,24 @@ class ConfigTestRunner:
             "info", f"Resolved model `{llm_config.model}` with binding `{llm_config.binding}`."
         )
         run.emit("info", f"Request target: {llm_config.base_url}")
+        if run.cancelled:
+            return None
+        model = get_model_catalog_service().get_active_model(catalog, run.service)
+        reasoning = await detect_reasoning_levels(llm_config, model)
+        run.emit(
+            "reasoning_levels",
+            "Read explicit reasoning-level metadata."
+            if reasoning.levels is not None
+            else "Reasoning levels could not be determined from model metadata.",
+            levels=reasoning.levels,
+            selectable_levels=reasoning.selectable_levels,
+            recommended_levels=reasoning.recommended_levels,
+            source=reasoning.source,
+            detected_at=reasoning.detected_at,
+        )
+        if run.cancelled:
+            return None
+
         # Reasoning models spend part of the budget on internal thinking;
         # too tight a cap makes them return empty content. Configurable
         # via diagnostics.llm_probe.max_tokens in agents.yaml.
@@ -285,7 +332,7 @@ class ConfigTestRunner:
         run.emit(
             "context_window",
             (
-                f"Context capacity unknown; conservative budget {detection.context_window} tokens."
+                "Deployment capacity unavailable. Using the agent context setting."
                 if detection.source == "default"
                 else f"Detected context window {detection.context_window} tokens ({detection.source})."
             ),
@@ -294,10 +341,7 @@ class ConfigTestRunner:
             detail=detection.detail,
             detected_at=detection.detected_at,
         )
-        run.emit(
-            "info",
-            "Context window detection is available in Settings and was not written automatically.",
-        )
+        return detection
 
     async def _test_task(self, run: TestRun, catalog: dict[str, Any]) -> None:
         from deeptutor.services.model_selection.tasks import task_service_configured
@@ -610,13 +654,13 @@ class ConfigTestRunner:
         run.emit("info", f"Request target: {resolved.base_url}")
         run.emit(
             "info",
-            "Submitting a probe task to validate endpoint + auth + model. "
-            "The render is not awaited (it is slow and billable).",
+            "Checking endpoint, key and model. Providers without a free check start one "
+            "short video, which is billed like any other; its result is not awaited.",
         )
         task_id = await probe_video("A short test clip of a calm ocean wave.", catalog=catalog)
         run.emit(
             "response",
-            "Video task accepted — connection is valid.",
+            "The provider accepted the request — connection is valid.",
             task_id=task_id,
         )
 

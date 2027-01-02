@@ -33,10 +33,12 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 import hashlib
+import json
 import logging
 import re
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
+from weakref import WeakValueDictionary
 
 import httpx
 
@@ -50,7 +52,17 @@ from deeptutor.services.mcp.config import (
 logger = logging.getLogger(__name__)
 
 _CONNECT_TIMEOUT_S = 15
+_HTTP_CONNECT_TIMEOUT_S = 10.0
+_HTTP_DEFAULT_TIMEOUT_S = 60.0
+_SSE_DEFAULT_READ_TIMEOUT_S = 300.0
+_TRANSPORT_READ_HEADROOM_S = 5.0
 _NAME_SANITIZE_RE = re.compile(r"[^a-zA-Z0-9_-]")
+
+
+def _transport_read_timeout(tool_timeout: int, *, minimum: float) -> float:
+    """Return the HTTP idle read timeout for a server's configured ``tool_timeout``."""
+    return max(minimum, float(tool_timeout) + _TRANSPORT_READ_HEADROOM_S)
+
 
 #: Owner key for the deployment's servers from the admin ``mcp.json``.
 #: Connections are keyed by ``(owner, server_name)`` so a
@@ -78,6 +90,79 @@ _SCOPE_IDLE_TTL_S = 900.0
 
 class ConnectionLost(RuntimeError):
     """A server's connection task ended while one of its tools was in flight."""
+
+
+async def _list_server_tools(session: Any) -> list[Any]:
+    """Collect every tools/list page before publishing the server's tools."""
+    from mcp.types import PaginatedRequestParams
+
+    tools: list[Any] = []
+    seen_cursors: set[str] = set()
+    listing = await session.list_tools()
+    while True:
+        tools.extend(listing.tools)
+        cursor = listing.nextCursor
+        if not cursor:
+            return tools
+        if cursor in seen_cursors:
+            raise ValueError("MCP server returned a repeated tools/list cursor")
+        seen_cursors.add(cursor)
+        listing = await session.list_tools(params=PaginatedRequestParams(cursor=cursor))
+
+
+@dataclass(frozen=True, slots=True)
+class _MCPCallOutcome:
+    """Typed result of one MCP tool invocation before adapter/string projection."""
+
+    content: str
+    success: bool = True
+    is_error: bool = False
+    #: The server's ``structuredContent``, kept apart from the display text.
+    data: Any = None
+
+
+def _coerce_call_outcome(raw: "_MCPCallOutcome | str") -> _MCPCallOutcome:
+    """Accept plain strings from tests or subclasses that stub transport calls."""
+    if isinstance(raw, _MCPCallOutcome):
+        return raw
+    return _MCPCallOutcome(content=str(raw), success=True)
+
+
+def _block_has_text(block: Any, types: Any) -> bool:
+    """Whether *block* carries meaningful textual content (not a placeholder)."""
+    if isinstance(block, types.TextContent):
+        return bool(block.text.strip())
+    if isinstance(block, types.EmbeddedResource):
+        resource = getattr(block, "resource", None)
+        if isinstance(resource, types.TextResourceContents):
+            return bool(resource.text.strip())
+    return False
+
+
+def _render_content_block(block: Any, types: Any) -> str:
+    """Render one MCP content block without serializing binary payloads."""
+    if isinstance(block, types.TextContent):
+        return block.text
+    if isinstance(block, types.ImageContent):
+        return "[MCP image omitted]"
+    if isinstance(block, types.AudioContent):
+        return "[MCP audio omitted]"
+    if isinstance(block, types.EmbeddedResource):
+        resource = getattr(block, "resource", None)
+        if isinstance(resource, types.TextResourceContents):
+            return resource.text
+        if isinstance(resource, types.BlobResourceContents):
+            return "[MCP binary resource omitted]"
+        return str(block)
+    if isinstance(block, types.ResourceLink):
+        uri_text = str(block.uri)
+        is_data_uri = uri_text.lower().startswith("data:")
+        label = block.title or block.name or ("data URI" if is_data_uri else uri_text)
+        detail = f" — {block.description}" if block.description else ""
+        if is_data_uri:
+            return f"[MCP resource: {label} (data URI omitted)]{detail}"
+        return f"[MCP resource: {label} ({uri_text})]{detail}"
+    return str(block)
 
 
 def _connection_lost_result(server_name: str, exc: BaseException) -> str:
@@ -130,6 +215,10 @@ class MCPToolAdapter(BaseTool):
         self._tool_timeout = tool_timeout
 
     @property
+    def original_name(self) -> str:
+        return self._original_name
+
+    @property
     def owner(self) -> str:
         return self._owner
 
@@ -156,7 +245,7 @@ class MCPToolAdapter(BaseTool):
         # notifications during a long call, and that is the only thing a reader
         # has to look at while a five-minute render or crawl is running.
         event_sink = kwargs.pop("event_sink", None)
-        text = await self._manager.call_tool(
+        outcome = await self._manager.call_tool_result(
             self._owner,
             self._server_name,
             self._original_name,
@@ -164,12 +253,16 @@ class MCPToolAdapter(BaseTool):
             timeout=self._tool_timeout,
             on_progress=_progress_reporter(event_sink, self._server_name) if event_sink else None,
         )
+        metadata: dict[str, Any] = {
+            "mcp_server": self._server_name,
+            "mcp_tool": self._original_name,
+        }
+        if outcome.is_error:
+            metadata["mcp_is_error"] = True
         return ToolResult(
-            content=text,
-            metadata={
-                "mcp_server": self._server_name,
-                "mcp_tool": self._original_name,
-            },
+            content=outcome.content,
+            metadata=metadata,
+            success=outcome.success,
         )
 
 
@@ -243,11 +336,14 @@ class MCPConnectionManager:
 
     def __init__(self) -> None:
         self._connections: dict[tuple[str, str], _ServerConnection] = {}
-        # One lock per owner: a cold connect for one owner must not serialise
-        # every other owner's turn behind it.
-        self._locks: dict[str, asyncio.Lock] = {}
+        # Holders and waiters keep their owner's lock alive across eviction.
+        # Once no operation references it, the cache need not retain it.
+        self._locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
         # Monotonic time each owner scope was last used, for idle eviction.
         self._scope_used: dict[str, float] = {}
+        # Active call_tool_result executions per owner; protects live calls from
+        # lazy cold eviction without blocking explicit reload or shutdown paths.
+        self._inflight_calls: dict[str, int] = {}
         self._started = False
 
     def _lock_for(self, owner: str) -> asyncio.Lock:
@@ -256,6 +352,13 @@ class MCPConnectionManager:
             lock = asyncio.Lock()
             self._locks[owner] = lock
         return lock
+
+    def _inflight_counts(self) -> dict[str, int]:
+        counts: dict[str, int] | None = getattr(self, "_inflight_calls", None)
+        if counts is None:
+            counts = {}
+            self._inflight_calls = counts
+        return counts
 
     # ── public lifecycle ───────────────────────────────────────────────
 
@@ -282,7 +385,10 @@ class MCPConnectionManager:
             self._started = True
 
     async def shutdown(self) -> None:
-        for owner in list(self._locks) or [SHARED_OWNER]:
+        # A live connection can outlast the last operation using its lock.
+        owners = set(self._locks)
+        owners.update(owner for owner, _name in self._connections)
+        for owner in owners or {SHARED_OWNER}:
             async with self._lock_for(owner):
                 for key, conn in list(self._connections.items()):
                     if key[0] != owner:
@@ -343,26 +449,41 @@ class MCPConnectionManager:
         reasoned about across the app's lifespan for no extra benefit.
         """
         now = asyncio.get_running_loop().time()
-        cold = [
-            owner
-            for owner, used in self._scope_used.items()
-            if owner != keep and now - used > _SCOPE_IDLE_TTL_S
-        ]
-        if len(self._scope_used) > _MAX_OWNER_SCOPES:
-            ranked = sorted(
-                (owner for owner in self._scope_used if owner != keep),
-                key=lambda owner: self._scope_used[owner],
-            )
-            cold.extend(ranked[: len(self._scope_used) - _MAX_OWNER_SCOPES])
-        for owner in dict.fromkeys(cold):
+        inflight = self._inflight_counts()
+        candidates = sorted(
+            ((owner, used) for owner, used in self._scope_used.items() if owner != keep),
+            key=lambda item: item[1],
+        )
+        for owner, last_used in candidates:
+            is_idle_snapshot = now - last_used > _SCOPE_IDLE_TTL_S
+            if not is_idle_snapshot and len(self._scope_used) <= _MAX_OWNER_SCOPES:
+                break
+            if self._scope_used.get(owner) != last_used or inflight.get(owner, 0) > 0:
+                continue
             async with self._lock_for(owner):
-                for key, conn in list(self._connections.items()):
-                    if key[0] != owner:
-                        continue
-                    await self._disconnect(conn)
-                    self._connections.pop(key, None)
-            self._scope_used.pop(owner, None)
-            self._locks.pop(owner, None)
+                # Re-check under the lock: a turn, reload, concurrent eviction,
+                # or newly started tool call can change eligibility while we wait.
+                current_used = self._scope_used.get(owner)
+                if current_used is None or current_used != last_used:
+                    continue
+                if inflight.get(owner, 0) > 0:
+                    continue
+                check_now = asyncio.get_running_loop().time()
+                is_idle = check_now - current_used > _SCOPE_IDLE_TTL_S
+                over_capacity = len(self._scope_used) > _MAX_OWNER_SCOPES
+                if not is_idle and not over_capacity:
+                    continue
+                evicted = [
+                    self._connections.pop(key) for key in list(self._connections) if key[0] == owner
+                ]
+                self._scope_used.pop(owner, None)
+                try:
+                    for conn in evicted:
+                        await self._disconnect(conn)
+                finally:
+                    for conn in evicted:
+                        if conn.status != "disabled":
+                            conn.shutdown.set()
 
     async def _retry_failed(self, owner: str) -> None:
         """Reconnect this owner's failed servers whose backoff has expired.
@@ -430,24 +551,69 @@ class MCPConnectionManager:
         timeout: int,
         on_progress: "ProgressCallback | None" = None,
     ) -> str:
-        """Invoke a tool on a connected server; one retry on transient errors."""
+        """Invoke a tool on a connected server; one retry on transient errors.
+
+        Preserves the historical ``str`` return contract; callers that need
+        typed success/error semantics (such as :class:`MCPToolAdapter`) use
+        :meth:`call_tool_result`.
+        """
+        outcome = await self.call_tool_result(
+            owner,
+            server_name,
+            tool_name,
+            arguments,
+            timeout=timeout,
+            on_progress=on_progress,
+        )
+        return outcome.content
+
+    async def call_tool_result(
+        self,
+        owner: str,
+        server_name: str,
+        tool_name: str,
+        arguments: dict[str, Any],
+        *,
+        timeout: int,
+        on_progress: "ProgressCallback | None" = None,
+        expected_url: str | None = None,
+    ) -> _MCPCallOutcome:
+        """Invoke a tool on a connected server and preserve success/error semantics."""
         conn = self._connections.get((owner, server_name))
         if conn is None or conn.session is None or conn.status != "connected":
-            return f"(MCP server {server_name!r} is not connected)"
+            return _MCPCallOutcome(
+                content=f"(MCP server {server_name!r} is not connected)",
+                success=False,
+            )
+        if expected_url is not None and conn.config.url != expected_url:
+            return _MCPCallOutcome(content="(MCP server configuration changed)", success=False)
         if not conn.config.tool_allowed(tool_name, wrapped_tool_name(server_name, tool_name)):
-            return "(MCP tool is no longer enabled; no tool was invoked)"
+            return _MCPCallOutcome(
+                content="(MCP tool is no longer enabled; no tool was invoked)",
+                success=False,
+            )
         if owner != SHARED_OWNER and conn.config.allow_private_network:
             from deeptutor.services.mcp.network import approved_private_origin
 
             if approved_private_origin(conn.config.url) is None:
-                return "(Private-network MCP origin approval was revoked; no tool was invoked)"
+                return _MCPCallOutcome(
+                    content="(Private-network MCP origin approval was revoked; no tool was invoked)",
+                    success=False,
+                )
+        inflight = self._inflight_counts()
+        inflight[owner] = inflight.get(owner, 0) + 1
         try:
-            return await self._call_watching_connection(
-                conn, tool_name, arguments, timeout, on_progress
+            return _coerce_call_outcome(
+                await self._call_watching_connection(
+                    conn, tool_name, arguments, timeout, on_progress
+                )
             )
         except ConnectionLost as exc:
             logger.warning("MCP tool %s/%s lost its connection: %s", server_name, tool_name, exc)
-            return _connection_lost_result(server_name, exc)
+            return _MCPCallOutcome(
+                content=_connection_lost_result(server_name, exc),
+                success=False,
+            )
         except _TRANSIENT_ERRORS:
             logger.warning(
                 "MCP tool %s/%s hit a transient transport error; retrying once",
@@ -458,25 +624,56 @@ class MCPConnectionManager:
                 # Watched like the first attempt. A retry is if anything *more*
                 # likely to meet a dead transport, which is exactly the failure
                 # this reports as itself rather than as a timeout.
-                return await self._call_watching_connection(
-                    conn, tool_name, arguments, timeout, on_progress
+                return _coerce_call_outcome(
+                    await self._call_watching_connection(
+                        conn, tool_name, arguments, timeout, on_progress
+                    )
                 )
             except ConnectionLost as exc:
-                return _connection_lost_result(server_name, exc)
+                return _MCPCallOutcome(
+                    content=_connection_lost_result(server_name, exc),
+                    success=False,
+                )
+            except asyncio.CancelledError:
+                task = asyncio.current_task()
+                if task is not None and task.cancelling() > 0:
+                    raise
+                return _MCPCallOutcome(
+                    content="(MCP tool call was cancelled)",
+                    success=False,
+                )
             except Exception as exc:
-                return f"(MCP tool call failed after retry: {type(exc).__name__})"
+                return _MCPCallOutcome(
+                    content=f"(MCP tool call failed after retry: {type(exc).__name__})",
+                    success=False,
+                )
         except asyncio.TimeoutError:
-            return f"(MCP tool call timed out after {timeout}s)"
+            return _MCPCallOutcome(
+                content=f"(MCP tool call timed out after {timeout}s)",
+                success=False,
+            )
         except asyncio.CancelledError:
             # The MCP SDK's anyio scopes can leak CancelledError on internal
             # failures; re-raise only when our own task was cancelled.
             task = asyncio.current_task()
             if task is not None and task.cancelling() > 0:
                 raise
-            return "(MCP tool call was cancelled)"
+            return _MCPCallOutcome(
+                content="(MCP tool call was cancelled)",
+                success=False,
+            )
         except Exception as exc:
             logger.exception("MCP tool %s/%s failed", server_name, tool_name)
-            return f"(MCP tool call failed: {type(exc).__name__}: {exc})"
+            return _MCPCallOutcome(
+                content=f"(MCP tool call failed: {type(exc).__name__}: {_redact_urls(str(exc))})",
+                success=False,
+            )
+        finally:
+            remaining = inflight.get(owner, 0) - 1
+            if remaining > 0:
+                inflight[owner] = remaining
+            else:
+                inflight.pop(owner, None)
 
     async def _call_watching_connection(
         self,
@@ -485,7 +682,7 @@ class MCPConnectionManager:
         arguments: dict[str, Any],
         timeout: int,
         on_progress: "ProgressCallback | None" = None,
-    ) -> str:
+    ) -> _MCPCallOutcome:
         """Run one call, abandoning it as soon as the connection task dies.
 
         A transport-level failure on the POST that carries the call — an HTTP
@@ -522,7 +719,7 @@ class MCPConnectionManager:
         raise ConnectionLost(conn.error or "the connection task ended")
 
     @staticmethod
-    async def _abandon(call: "asyncio.Task[str]", conn: _ServerConnection) -> None:
+    async def _abandon(call: "asyncio.Task[_MCPCallOutcome]", conn: _ServerConnection) -> None:
         """Cancel an in-flight call and absorb whatever it ends up raising.
 
         Absorbing is the point: nobody is waiting on this result any more, and
@@ -548,7 +745,7 @@ class MCPConnectionManager:
         arguments: dict[str, Any],
         timeout: int,
         on_progress: "ProgressCallback | None" = None,
-    ) -> str:
+    ) -> _MCPCallOutcome:
         from mcp import types
 
         result = await asyncio.wait_for(
@@ -562,20 +759,24 @@ class MCPConnectionManager:
             ),
             timeout=timeout,
         )
-        parts: list[str] = []
-        for block in result.content:
-            if isinstance(block, types.TextContent):
-                parts.append(block.text)
-            elif isinstance(block, types.ImageContent):
-                parts.append("[MCP image omitted]")
-            else:
-                parts.append(str(block))
-        return "\n".join(parts) or "(no output)"
+        has_text = any(_block_has_text(block, types) for block in result.content)
+        parts: list[str] = [_render_content_block(block, types) for block in result.content]
+        structured = getattr(result, "structuredContent", None)
+        if structured is not None and not has_text:
+            parts.append(json.dumps(structured, ensure_ascii=False, default=str))
+        text = "\n".join(part for part in parts if part)
+        is_error = bool(getattr(result, "isError", False))
+        return _MCPCallOutcome(
+            content=text or "(no output)",
+            success=not is_error,
+            is_error=is_error,
+            data=structured,
+        )
 
     # ── connection internals ───────────────────────────────────────────
 
     @classmethod
-    def _signature(cls, cfg: MCPServerConfig, owner: str) -> str:
+    def _signature(cls, cfg: MCPServerConfig, owner: str, server_name: str = "") -> str:
         """``cfg``'s connection fingerprint, sensitive to its resolved secrets.
 
         :meth:`MCPServerConfig.connection_signature` fingerprints the *stored*
@@ -592,6 +793,10 @@ class MCPConnectionManager:
         does not invalidate — and drop — every live session.
         """
         base = cfg.connection_signature()
+        if cfg.auth == "oauth":
+            from deeptutor.services.mcp.oauth import authorization_revision
+
+            base = f"{base}#oauth:{authorization_revision(owner, server_name)}"
         if _SECRET_REFERENCE_MARKER not in base:
             # Nothing to resolve, so nothing can change behind the diff. Worth
             # checking first: this runs for every live connection on every
@@ -616,7 +821,10 @@ class MCPConnectionManager:
             if key[0] != owner:
                 continue
             cfg = desired.get(key[1])
-            if cfg is None or self._signature(cfg, owner) != self._connections[key].signature:
+            if (
+                cfg is None
+                or self._signature(cfg, owner, key[1]) != self._connections[key].signature
+            ):
                 await self._disconnect(self._connections.pop(key))
         # Connect new/changed servers concurrently.
         pending = [
@@ -638,13 +846,14 @@ class MCPConnectionManager:
         conn = _ServerConnection(
             name=name,
             config=cfg,
-            signature=self._signature(cfg, owner),
+            signature=self._signature(cfg, owner, name),
             owner=owner,
             retry_delay=retry_delay,
         )
         self._connections[(owner, name)] = conn
         ready: asyncio.Future = asyncio.get_running_loop().create_future()
-        conn.task = asyncio.create_task(self._run_server(conn, ready), name=f"mcp-server-{name}")
+        task = asyncio.create_task(self._run_server(conn, ready), name=f"mcp-server-{name}")
+        conn.task = task
         try:
             await asyncio.wait_for(ready, timeout=_CONNECT_TIMEOUT_S)
             conn.status = "connected"
@@ -655,6 +864,11 @@ class MCPConnectionManager:
         except asyncio.TimeoutError:
             self._mark_failed(conn, f"connect timed out after {_CONNECT_TIMEOUT_S}s")
             logger.error("MCP server %r: %s", name, conn.error)
+        except asyncio.CancelledError:
+            key = (owner, name)
+            if self._connections.get(key) is conn:
+                del self._connections[key]
+            raise
         except Exception as exc:
             # Unwrapped, same as the probe: this string is what the store shows
             # under a server's row, and "unhandled errors in a TaskGroup" tells
@@ -667,6 +881,11 @@ class MCPConnectionManager:
                 # has consented yet.
                 conn.status = "needs_auth"
             logger.error("MCP server %r failed to connect: %s", name, conn.error)
+        finally:
+            if ready.cancelled():
+                # A timeout or cancelled caller ends discovery. The owning
+                # task still closes its own MCP session and transport.
+                task.cancel()
 
     def _mark_failed(self, conn: _ServerConnection, error: str) -> None:
         """Record a connect failure and schedule the next attempt."""
@@ -694,7 +913,9 @@ class MCPConnectionManager:
                 )
                 session = await stack.enter_async_context(ClientSession(read, write))
                 await session.initialize()
-                listing = await session.list_tools()
+                tool_definitions = await _list_server_tools(session)
+                if ready.cancelled():
+                    return
                 adapters = [
                     MCPToolAdapter(
                         manager=self,
@@ -705,7 +926,7 @@ class MCPConnectionManager:
                         input_schema=tool_def.inputSchema,
                         tool_timeout=conn.config.tool_timeout,
                     )
-                    for tool_def in listing.tools
+                    for tool_def in tool_definitions
                     if conn.config.tool_allowed(
                         tool_def.name, wrapped_tool_name(conn.name, tool_def.name)
                     )
@@ -715,7 +936,12 @@ class MCPConnectionManager:
                 if not ready.done():
                     ready.set_result(None)
                 await conn.shutdown.wait()
+        except asyncio.CancelledError:
+            if not ready.cancelled():
+                raise
         except Exception as exc:
+            if ready.cancelled():
+                return
             if not ready.done():
                 ready.set_exception(exc)
             else:
@@ -868,18 +1094,31 @@ class MCPConnectionManager:
                 )
 
             read, write = await stack.enter_async_context(
-                sse_client(cfg.url, httpx_client_factory=httpx_client_factory)
+                sse_client(
+                    cfg.url,
+                    sse_read_timeout=_transport_read_timeout(
+                        cfg.tool_timeout, minimum=_SSE_DEFAULT_READ_TIMEOUT_S
+                    ),
+                    httpx_client_factory=httpx_client_factory,
+                )
             )
             return read, write
         if transport == "streamableHttp":
             # Explicit client so the transport doesn't inherit httpx's 5s
-            # default timeout and preempt the per-tool timeout.
+            # default timeout, while preserving non-read timeouts and giving
+            # long-running tools additional idle read headroom.
             http_client = await stack.enter_async_context(
                 httpx.AsyncClient(
                     headers=cfg.headers or None,
                     follow_redirects=follow_redirects,
                     event_hooks={"request": [network_guard]},
-                    timeout=httpx.Timeout(60.0, connect=10.0),
+                    timeout=httpx.Timeout(
+                        _HTTP_DEFAULT_TIMEOUT_S,
+                        connect=_HTTP_CONNECT_TIMEOUT_S,
+                        read=_transport_read_timeout(
+                            cfg.tool_timeout, minimum=_HTTP_DEFAULT_TIMEOUT_S
+                        ),
+                    ),
                     auth=oauth_auth,
                 )
             )
@@ -939,13 +1178,18 @@ async def probe_server(
     *,
     timeout: int = _CONNECT_TIMEOUT_S,
     owner: str = SHARED_OWNER,
+    server_name: str = "",
 ) -> dict[str, Any]:
     """One-off connect + list_tools for a Test button.
 
     Opens and closes its own connection; never touches the live manager. Pass
     the *owner* so the probe runs under the same address policy, redirect rule,
     and stored credentials the real connection would use — a Test that is more
-    permissive than the connection it previews is worse than no Test.
+    permissive than the connection it previews is worse than no Test. Pass the
+    *server_name* for the same reason where it matters: an OAuth-backed
+    server's grant is stored per name, so the probe has to address the store
+    under the name the connection would, or an authorized server tests as if
+    nobody had ever consented to it.
     """
     from contextlib import AsyncExitStack
 
@@ -958,11 +1202,13 @@ async def probe_server(
         # covered by the type gate.
         tools: list[dict[str, str]] = []
         async with AsyncExitStack() as stack:
-            read, write = await MCPConnectionManager._open_transport(stack, cfg, owner=owner)
+            read, write = await MCPConnectionManager._open_transport(
+                stack, cfg, owner=owner, server_name=server_name
+            )
             session = await stack.enter_async_context(ClientSession(read, write))
             await session.initialize()
-            listing = await session.list_tools()
-            tools = [{"name": t.name, "description": t.description or ""} for t in listing.tools]
+            tool_definitions = await _list_server_tools(session)
+            tools = [{"name": t.name, "description": t.description or ""} for t in tool_definitions]
         return tools
 
     try:
@@ -1017,15 +1263,15 @@ def _redact_urls(text: str) -> str:
             url, trailing = url[:-1], url[-1] + trailing
         try:
             parts = urlsplit(url)
+            hostname = parts.hostname or ""
+            port = parts.port
+            netloc = f"{hostname}:{port}" if port is not None else hostname
+            if parts.username:
+                netloc = f"***@{netloc}"
+            query = "***" if parts.query else ""
+            return urlunsplit((parts.scheme, netloc, parts.path, query, "")) + trailing
         except ValueError:
-            return match.group(0)
-        netloc = parts.hostname or ""
-        if parts.port:
-            netloc = f"{netloc}:{parts.port}"
-        if parts.username:
-            netloc = f"***@{netloc}"
-        query = "***" if parts.query else ""
-        return urlunsplit((parts.scheme, netloc, parts.path, query, "")) + trailing
+            return "[redacted URL]" + trailing
 
     return _URL_IN_TEXT_RE.sub(_redact, text)
 

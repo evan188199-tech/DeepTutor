@@ -23,6 +23,23 @@ from deeptutor.services.llm.provider_core.base import LLMResponse, ToolCallReque
 from deeptutor.services.llm.request_compat import is_transient_transport_error
 
 
+@pytest.mark.parametrize(
+    "kwargs,expected",
+    [
+        ({}, None),
+        ({"reasoning_effort": ""}, None),
+        ({"reasoning_effort": "none"}, "none"),
+        ({"extra_body": {"reasoning_effort": "low"}}, "low"),
+        ({"extra_body": {"reasoning": {"effort": "max"}}}, "max"),
+        ({"extra_body": {"enable_thinking": True}}, "high"),
+        ({"model": "MiniMax-M3", "extra_body": {"thinking": {"type": "adaptive"}}}, "high"),
+        ({"extra_body": {"thinking": {"type": "enabled"}}}, None),
+    ],
+)
+def test_runtime_effort_tracks_request_overrides(kwargs, expected):
+    assert agentic_client.request_reasoning_effort(kwargs, object(), "high") == expected
+
+
 def test_agentic_kwargs_leave_deepseek_flash_thinking_to_the_provider() -> None:
     """Flash is no longer switched off — see ``_THINKING_DISABLED_BY_DEFAULT_MODELS``."""
     kwargs = build_completion_kwargs(
@@ -296,10 +313,11 @@ async def test_provider_stream_does_not_retry_a_permanent_error() -> None:
 
 
 @pytest.mark.parametrize("binding", ["moonshot", "openai", "custom"])
-def test_agentic_kwargs_drop_temperature_for_bare_kimi_k3(binding: str) -> None:
+@pytest.mark.parametrize("model", ["k3", "k3.1-pro", "k3.1-pro-highspeed"])
+def test_agentic_kwargs_drop_temperature_for_bare_kimi_k3(binding: str, model: str) -> None:
     kwargs = build_completion_kwargs(
         temperature=0.2,
-        model="k3",
+        model=model,
         max_tokens=256,
         binding=binding,
     )
@@ -641,8 +659,13 @@ def test_registered_cloud_openai_compat_providers_enable_native_tools() -> None:
         "y_api",
         "onomeo",
         "runcrate",
+        "fluence",
         "llmtr",
         "cloudgpu",
+        "sidehop",
+        "standardcompute",
+        "opencode_go",
+        "opencode_zen",
         "edenai",
         "novita",
         "volcengine_coding_plan",
@@ -830,3 +853,316 @@ async def test_provider_stream_reports_signed_thinking_blocks() -> None:
 
     final = chunks[-1].choices[0]
     assert final.provider_specific_fields["thinking_blocks"] == blocks
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("with_tools", "provider_reason", "expected_reason"),
+    [
+        (True, "length", "length"),
+        (True, "max_tokens", "max_tokens"),
+        (True, "max_output_tokens", "max_output_tokens"),
+        (True, "content_filter", "content_filter"),
+        (True, "context_length_exceeded", "context_length_exceeded"),
+        (True, "stop", "tool_calls"),
+        (True, "tool_calls", "tool_calls"),
+        (True, None, "tool_calls"),
+        (True, "", "tool_calls"),
+        (False, "length", "length"),
+        (False, "stop", "stop"),
+        (False, None, "stop"),
+    ],
+)
+async def test_provider_adapter_preserves_explicit_finish_reasons(
+    with_tools: bool,
+    provider_reason: str | None,
+    expected_reason: str,
+) -> None:
+    tool_calls = (
+        [ToolCallRequest(id="call_1", name="write_note", arguments={"text": "half"})]
+        if with_tools
+        else []
+    )
+
+    class FakeProvider:
+        async def chat(self, **_kwargs):
+            return LLMResponse(
+                content=None if with_tools else "partial",
+                tool_calls=tool_calls,
+                finish_reason=provider_reason,
+            )
+
+        async def chat_stream(self, **_kwargs):
+            return LLMResponse(
+                content=None if with_tools else "partial",
+                tool_calls=tool_calls,
+                finish_reason=provider_reason,
+            )
+
+    client = _ProviderOpenAIAdapter(FakeProvider())
+
+    completion = await client.chat.completions.create(
+        model="test-model",
+        messages=[{"role": "user", "content": "hi"}],
+        stream=False,
+    )
+    assert completion.choices[0].finish_reason == expected_reason
+
+    stream = await client.chat.completions.create(
+        model="test-model",
+        messages=[{"role": "user", "content": "hi"}],
+        stream=True,
+    )
+    chunks = [chunk async for chunk in stream]
+    assert chunks[-1].choices[0].finish_reason == expected_reason
+
+
+@pytest.mark.asyncio
+async def test_provider_adapter_non_streaming_preserves_error_finish_reason_with_tool_calls() -> (
+    None
+):
+    class ErrorProvider:
+        async def chat(self, **_kwargs):
+            return LLMResponse(
+                content="Error calling LLM: upstream failure",
+                tool_calls=[ToolCallRequest(id="call_1", name="write_note", arguments={})],
+                finish_reason="error",
+            )
+
+    client = _ProviderOpenAIAdapter(ErrorProvider())
+    completion = await client.chat.completions.create(
+        model="test-model",
+        messages=[{"role": "user", "content": "hi"}],
+        stream=False,
+    )
+    assert completion.choices[0].finish_reason == "error"
+
+
+@pytest.mark.asyncio
+async def test_anthropic_max_tokens_with_tool_use_preserves_length_through_adapter() -> None:
+    from deeptutor.services.llm import finish_was_truncated
+    from deeptutor.services.llm.provider_core.anthropic_provider import AnthropicProvider
+
+    raw_message = SimpleNamespace(
+        content=[
+            SimpleNamespace(
+                type="tool_use",
+                id="toolu_cut",
+                name="write_note",
+                input={"text": "half"},
+            )
+        ],
+        stop_reason="max_tokens",
+        usage=SimpleNamespace(input_tokens=10, output_tokens=64),
+    )
+
+    class ParsedAnthropicProvider:
+        async def chat_stream(self, **_kwargs):
+            return AnthropicProvider._parse_response(raw_message)
+
+    stream = await _ProviderOpenAIAdapter(ParsedAnthropicProvider()).chat.completions.create(
+        model="claude-sonnet-4-6",
+        messages=[{"role": "user", "content": "save note"}],
+        stream=True,
+    )
+    chunks = [chunk async for chunk in stream]
+    final_reason = chunks[-1].choices[0].finish_reason
+    assert final_reason == "length"
+    assert finish_was_truncated(final_reason) is True
+
+
+@pytest.mark.asyncio
+async def test_responses_incomplete_with_repaired_tool_call_preserves_length_through_adapter() -> (
+    None
+):
+    from deeptutor.services.llm import finish_was_truncated
+    from deeptutor.services.llm.provider_core.openai_responses.parsing import consume_sdk_stream
+
+    events = [
+        SimpleNamespace(
+            type="response.output_item.added",
+            item=SimpleNamespace(
+                type="function_call",
+                id="fc_1",
+                call_id="call_1",
+                name="write_note",
+                arguments="",
+            ),
+        ),
+        SimpleNamespace(
+            type="response.function_call_arguments.delta",
+            call_id="call_1",
+            item_id="fc_1",
+            delta='{"text":"half',
+        ),
+        SimpleNamespace(
+            type="response.output_item.done",
+            item=SimpleNamespace(
+                type="function_call",
+                id="fc_1",
+                call_id="call_1",
+                name="write_note",
+                arguments='{"text":"half',
+            ),
+        ),
+        SimpleNamespace(
+            type="response.incomplete",
+            response=SimpleNamespace(
+                status="incomplete",
+                incomplete_details=SimpleNamespace(reason="max_output_tokens"),
+                usage=SimpleNamespace(input_tokens=12, output_tokens=64, total_tokens=76),
+            ),
+        ),
+    ]
+
+    async def _sdk_events():
+        for event in events:
+            yield event
+
+    class ResponsesStreamProvider:
+        async def chat_stream(self, **_kwargs):
+            content, tool_calls, finish_reason, usage, reasoning = await consume_sdk_stream(
+                _sdk_events()
+            )
+            return LLMResponse(
+                content=content or None,
+                tool_calls=tool_calls,
+                finish_reason=finish_reason,
+                usage=usage,
+                reasoning_content=reasoning,
+            )
+
+    stream = await _ProviderOpenAIAdapter(ResponsesStreamProvider()).chat.completions.create(
+        model="gpt-5",
+        messages=[{"role": "user", "content": "save note"}],
+        stream=True,
+    )
+    chunks = [chunk async for chunk in stream]
+    final_reason = chunks[-1].choices[0].finish_reason
+    assert final_reason == "length"
+    assert finish_was_truncated(final_reason) is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("rotating", [False, True])
+async def test_native_pool_keeps_efforts_local_without_extra_transports(monkeypatch, rotating):
+    from dataclasses import replace
+
+    await agentic_client.close_agentic_client_pool()
+    seen = []
+    closed = []
+
+    from deeptutor.services.llm.provider_core.anthropic_provider import AnthropicProvider
+
+    class Provider(AnthropicProvider):
+        def __init__(self):
+            pass
+
+        async def chat(self, **kwargs):
+            seen.append(kwargs["reasoning_effort"])
+            return LLMResponse(content="OK")
+
+        async def aclose(self):
+            closed.append(True)
+
+    provider = Provider()
+    monkeypatch.setattr(
+        agentic_client,
+        "_build_openai_client",
+        lambda config, **kwargs: (
+            agentic_client._KeyRotatingClient(
+                agentic_client.KeyPool(["a", "b"]),
+                {key: _ProviderOpenAIAdapter(Provider()) for key in ("a", "b")},
+            )
+            if rotating
+            else _ProviderOpenAIAdapter(provider)
+        ),
+    )
+    monkeypatch.setattr(
+        agentic_client, "load_system_settings", lambda: {"disable_ssl_verify": False}
+    )
+    config = LLMClientConfig(binding="anthropic", model="demo", api_key="fixture", base_url=None)
+    high = build_openai_client(replace(config, reasoning_effort="high"))
+    auto = build_openai_client(replace(config, reasoning_effort=""))
+    low = build_openai_client(replace(config, reasoning_effort="low"))
+    try:
+        assert agentic_client.agentic_client_pool_size() == 1
+        assert not closed
+        for client in (high, auto, low, high):
+            await client.chat.completions.create(messages=[{"role": "user", "content": "Test"}])
+        from deeptutor.services.llm.request_compat import without_reasoning_effort
+
+        request = {"tools": [{"type": "function"}], "reasoning_effort": "high"}
+        retry = without_reasoning_effort(request, client=high)
+        assert retry and retry["tools"] == request["tools"]
+        assert without_reasoning_effort(retry, client=high) is None
+        await high.chat.completions.create(**retry)
+        await high.chat.completions.create(**request)
+        assert seen == ["high", "", "low", "high", "", "high"]
+        assert without_reasoning_effort({"tools": request["tools"]}, client=high) == retry
+    finally:
+        await agentic_client.close_agentic_client_pool()
+    assert closed == [True] * (2 if rotating else 1)
+
+
+@pytest.mark.asyncio
+async def test_responses_preserves_turn_effort_across_binary_chat_mapping(monkeypatch):
+    from dataclasses import replace
+
+    from deeptutor.services.llm.provider_core import OpenAICompatProvider
+
+    seen = []
+
+    async def capture(self, **kwargs):
+        assert "enable_thinking" not in (kwargs.get("extra_body") or {})
+        seen.append(kwargs.get("reasoning_effort"))
+        return LLMResponse(content="ok")
+
+    monkeypatch.setattr(OpenAICompatProvider, "chat", capture)
+    config = LLMClientConfig(
+        binding="custom",
+        model="qwen3-test",
+        api_key="fixture",
+        base_url="https://example.test/v1",
+        wire_api="responses",
+    )
+    try:
+        for level in ("low", "medium", "high", ""):
+            client = build_openai_client(replace(config, reasoning_effort=level))
+            kwargs = build_completion_kwargs(
+                temperature=0.5,
+                max_tokens=64,
+                model=config.model,
+                binding=config.binding,
+                reasoning_effort=level,
+            )
+            await client.chat.completions.create(model=config.model, messages=[], **kwargs)
+        assert seen == ["low", "medium", "high", ""]
+    finally:
+        await agentic_client.close_agentic_client_pool()
+
+
+@pytest.mark.parametrize(
+    "binding,model", [("custom", "qwen3-test"), ("openrouter", "z-ai/glm-5.4")]
+)
+def test_responses_repair_keeps_per_call_effort(binding, model):
+    from deeptutor.agents.question.pipeline import QuestionPipeline
+    from deeptutor.agents.research.pipeline import ResearchPipeline
+
+    step = SimpleNamespace(
+        binding=binding,
+        model=model,
+        reasoning_effort="high",
+        _temperature=0.5,
+        client_config=LLMClientConfig(
+            binding=binding,
+            model=model,
+            api_key="fixture",
+            base_url="https://example.test",
+            wire_api="responses",
+        ),
+    )
+    for pipeline in (QuestionPipeline, ResearchPipeline):
+        request = pipeline._completion_kwargs(step, 64, "low")
+        assert request.get("reasoning_effort") == "low"
+        assert "extra_body" not in request

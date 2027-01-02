@@ -21,8 +21,47 @@ describe('notebook migration and generated content', () => {
     expect(blocks.find(b => b.type === 'math')?.props.formula).toBe('y = x^2')
     expect(blocks.find(b => b.type === 'learning')?.props.markdown).toContain('st=>start: Start')
   })
+  it('keeps sequence fences as legacy diagrams', () => {
+    const blocks = parseNoteMarkdown('```sequence\nA->B: hi\n```', parse)
+    expect(blocks).toHaveLength(1)
+    expect(blocks[0].type).toBe('learning')
+    expect(blocks[0].props.kind).toBe('legacy_diagram')
+    expect(blocks[0].props.markdown).toContain('A->B: hi')
+  })
   it('keeps unfinished math input as ordinary text', () => {
     expect(parseNoteMarkdown('$$\nunclosed', parse)[0].type).toBe('paragraph')
+  })
+  it('converts inline math inside table cells', () => {
+    const tableParse = (): NoteBlock[] => [
+      {
+        id: 'table',
+        type: 'table',
+        props: {},
+        content: {
+          type: 'tableContent',
+          rows: [
+            {
+              cells: [
+                {
+                  type: 'tableCell',
+                  content: [
+                    { type: 'text', text: '$P(A\\mid B)=\\dfrac{P(AB)}{P(B)}$', styles: {} },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      },
+    ]
+    const blocks = parseNoteMarkdown('table', tableParse)
+    const table = blocks[0].content as {
+      rows: Array<{ cells: Array<{ content: Array<{ type: string; props?: { formula?: string } }> }> }>
+    }
+    const cell = table.rows[0].cells[0].content
+    expect(cell).toHaveLength(1)
+    expect(cell[0].type).toBe('inlineMath')
+    expect(cell[0].props?.formula).toBe('P(A\\mid B)=\\dfrac{P(AB)}{P(B)}')
   })
   it('persists question payloads without the chat quiz provider', () => {
     const result = resultLearningBlock({

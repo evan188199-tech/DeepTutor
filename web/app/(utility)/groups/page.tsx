@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { KeyRound, Trash2, UserPlus, Users } from "lucide-react";
+import { useAuthStatus } from "@/hooks/useAuthStatus";
 import { useTranslation } from "react-i18next";
 import {
   createGroupMember,
@@ -52,6 +53,7 @@ export default function GroupsPage() {
   const [newUsername, setNewUsername] = useState("");
   const [newPassword, setNewPassword] = useState("");
 
+  const { isAdmin } = useAuthStatus();
   const [passwordTarget, setPasswordTarget] = useState<string | null>(null);
   const [passwordValue, setPasswordValue] = useState("");
 
@@ -348,7 +350,7 @@ export default function GroupsPage() {
                             >
                               {t("Edit access")}
                             </button>
-                            <button
+                            {isAdmin && (<button
                               type="button"
                               className={buttonClass}
                               onClick={() => {
@@ -358,7 +360,7 @@ export default function GroupsPage() {
                             >
                               <KeyRound size={14} />
                               {t("Reset password")}
-                            </button>
+                            </button>)}
                             <button
                               type="button"
                               className={buttonClass}

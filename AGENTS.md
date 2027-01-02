@@ -79,6 +79,10 @@ Multi-stage pipelines that own the turn:
 | `mastery_path`   | responding (Guided Learning — chat loop + mastery tools, gated per topic type) |
 | `immersive_reading` | responding (document- or timestamp-grounded media reading loop) |
 | `video_lesson`   | code_generation → render_check → render_output (Remotion lesson played live in the browser, with TTS narration) |
+| `audio_overview` | retrieving → script_writing → voice_generation → publishing (grounded two-voice audio overview + transcript from a knowledge base) |
+
+Capabilities are declared per module in `deeptutor/modules/manifests/*.json`
+(`capabilities` key); update this table when a manifest adds or renames one.
 
 All capabilities converge on `emit_capability_result()` in
 `deeptutor/agents/_shared/capability_result.py` so every turn emits the same envelope
@@ -120,7 +124,7 @@ deeptutor start                   # backend + frontend together
 Examples beyond core require their owning modules; use `deeptutor module list`
 to inspect installed/enabled/ready states and `deeptutor plugin list` to discover
 registered capabilities and tools. Source Web startup also needs Node.js 22 LTS
-and `npm ci --legacy-peer-deps` in `web/`. CLI-only source users can skip frontend
+and `npm ci` in `web/`. CLI-only source users can skip frontend
 setup, but still need the full Python dependencies. Follow
 [Agent Setup](docs-for-dev/AGENT_SETUP.md) for credentials and verification.
 
@@ -174,3 +178,13 @@ wheel environments also support `module install/uninstall`. Upgrading a legacy
 `deeptutor-cli` installation requires uninstalling it before installing the new
 packages, preserving the same `DEEPTUTOR_HOME`; see the setup guide. Validate
 with `python -m pip check`, `deeptutor module list`, and the setup readiness checks.
+
+## Desktop Release Requirement
+
+Starting with the release after v1.7.1, publish the Intel Mac (`macos-x64`)
+DMG together with the Apple Silicon (`macos-arm64`) DMG and Windows installer
+and portable ZIP for every version. Wait for the Desktop Release workflow,
+including `verify-release`, and verify the downloads on the actual GitHub
+Release before reporting completion. If any platform fails, fix and rerun it;
+do not silently omit Intel Mac or treat a partial desktop release as complete.
+See `apps/desktop/README.md` for the build and publication flow.

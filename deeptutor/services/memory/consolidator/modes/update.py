@@ -44,6 +44,7 @@ from deeptutor.services.memory.consolidator.modes._runtime import (
     today_iso,
     write_doc_checkpoint,
 )
+from deeptutor.services.memory.consolidator.parse import extract_json_object
 from deeptutor.services.memory.consolidator.references import (
     ExtractedFact,
     refs_in_span_l2,
@@ -152,7 +153,12 @@ async def _run_update_l2(
         snap.read_snapshot(surface),
         key=lambda e: (e.ts or "", e.id),
     )
-    seen = meta.seen_entity_refs
+    l2_path = paths.l2_file(surface)
+    # The meta file can outlive the document (manual cleanup, an interrupted
+    # write, a restored workspace). If the document is gone, every entity is
+    # new again; otherwise "seen" would suppress the rebuild forever and the
+    # overview would keep showing exists=False.
+    seen = meta.seen_entity_refs if l2_path.exists() else set()
     new_entities = [e for e in all_entities if f"{surface}:{e.id}" not in seen]
     seen_now = {f"{surface}:{e.id}" for e in all_entities}
 
@@ -209,12 +215,13 @@ async def _run_update_l2(
 
     prompt = load_prompt("update_l2", language)
     focus, sections = surface_focus(language, surface)
-    l2_path = paths.l2_file(surface)
     doc = load_doc(l2_path, default_title=f"{surface} memory")
 
     facts_added = 0
     refs_dropped = 0
     new_entry_ids: list[str] = []
+    failed_chunks: list[int] = []
+    unprocessed_refs: set[str] = set()
 
     for chunk in chunks:
         await emit(
@@ -259,7 +266,16 @@ async def _run_update_l2(
             chunk_index=chunk.index,
             label="update",
         )
-        facts = _parse_facts(raw)
+        facts = _parse_facts_or_none(raw)
+        if facts is None:
+            failed_chunks.append(chunk.index + 1)
+            unprocessed_refs.update(allowed)
+            logger.warning(
+                "memory update L2/%s chunk %d failed (empty response or invalid JSON)",
+                surface,
+                chunk.index + 1,
+            )
+            continue
 
         kept_in_chunk: list[ExtractedFact] = []
         for fact in facts:
@@ -309,7 +325,15 @@ async def _run_update_l2(
             },
         )
 
-    save_l2_meta(surface, seen_entity_refs=seen_now)
+    # Commit seen ids for successfully extracted chunks only; failed chunks
+    # stay new so the next update retries them instead of dropping them forever.
+    save_l2_meta(surface, seen_entity_refs=seen_now - unprocessed_refs)
+    if failed_chunks:
+        raise RuntimeError(
+            f"Memory update failed for {len(failed_chunks)}/{len(chunks)} chunk(s) "
+            f"of L2 {surface} (chunks {failed_chunks}): empty response or invalid JSON. "
+            "Unprocessed inputs were not marked as seen and can be retried."
+        )
 
     await emit(
         on_event,
@@ -443,6 +467,7 @@ async def _run_update_l3(
     facts_added = 0
     refs_dropped = 0
     new_entry_ids: list[str] = []
+    failed_chunks: list[int] = []
 
     for chunk in chunks:
         await emit(
@@ -490,7 +515,15 @@ async def _run_update_l3(
             chunk_index=chunk.index,
             label="update",
         )
-        facts = _parse_facts(raw)
+        facts = _parse_facts_or_none(raw)
+        if facts is None:
+            failed_chunks.append(chunk.index + 1)
+            logger.warning(
+                "memory update L3/%s chunk %d failed (empty response or invalid JSON)",
+                slot,
+                chunk.index + 1,
+            )
+            continue
 
         kept_in_chunk: list[ExtractedFact] = []
         for fact in facts:
@@ -540,6 +573,14 @@ async def _run_update_l3(
             },
         )
 
+    # Only advance L3 meta when every chunk was parsed successfully; otherwise
+    # the failed chunks' L2 entries would never be offered again.
+    if failed_chunks:
+        raise RuntimeError(
+            f"Memory update failed for {len(failed_chunks)}/{len(chunks)} chunk(s) "
+            f"of L3 {slot} (chunks {failed_chunks}): empty response or invalid JSON. "
+            "L2 entries were not marked as seen and can be retried."
+        )
     save_l3_meta(slot, seen_l2_entry_ids=seen_now)
     await emit(
         on_event,
@@ -591,18 +632,28 @@ async def _run_update_l3(
 
 def _parse_facts(raw: str) -> list[ExtractedFact]:
     """Tolerant JSON parse → list[ExtractedFact]. Empty on any failure."""
+    return _parse_facts_or_none(raw) or []
+
+
+def _parse_facts_or_none(raw: str) -> list[ExtractedFact] | None:
+    """Parse extracted facts, or return ``None`` on failure.
+
+    ``[]`` means the model returned a valid JSON object with no facts; ``None``
+    means the LLM call failed or its output had no usable JSON payload, which
+    must not be treated as "nothing new to learn" for seen-id tracking.
+    """
     if not raw:
-        return []
-    snippet = _extract_json_object(raw)
+        return None
+    snippet = extract_json_object(raw, key="facts")
     if snippet is None:
-        return []
+        return None
     try:
         data = json.loads(snippet)
     except json.JSONDecodeError:
-        return []
+        return None
     items = data.get("facts") if isinstance(data, dict) else None
     if not isinstance(items, list):
-        return []
+        return None
     out: list[ExtractedFact] = []
     for item in items:
         if not isinstance(item, dict):
@@ -615,22 +666,6 @@ def _parse_facts(raw: str) -> list[ExtractedFact]:
             continue
         out.append(ExtractedFact(text=text, refs=refs, section=section))
     return out
-
-
-def _extract_json_object(raw: str) -> str | None:
-    text = raw.strip()
-    if text.startswith("```"):
-        text = text.split("\n", 1)[1] if "\n" in text else text
-        if text.rstrip().endswith("```"):
-            text = text.rstrip()[:-3]
-    start = text.find("{")
-    if start == -1:
-        return None
-    try:
-        _parsed, end = json.JSONDecoder().raw_decode(text[start:])
-    except json.JSONDecodeError:
-        return None
-    return text[start : start + end]
 
 
 def _append_facts_to_doc(

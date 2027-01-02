@@ -20,11 +20,41 @@ from deeptutor.api.contracts.turn_protocol import (
     ClientCommand,
     StartTurnCommand,
 )
+from deeptutor.services.model_selection.llm import composer_reasoning
+from deeptutor.services.session.protocol import (
+    ActiveTurnConflict,
+    NoLlmAccess,
+    ResearchOutlineRejected,
+)
 from deeptutor.services.workspace.models import WorkspaceError
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
 _CLIENT_COMMAND_ADAPTER = TypeAdapter(ClientCommand)
+
+
+def _refused_start_details(msg: dict[str, Any], exc: Exception) -> dict[str, str] | None:
+    """Name the refused request, so a client need not guess which one it was.
+
+    Refusal is not proof that nothing started: work after admission can fail
+    too. A client without a user row to look for retires the ID to find out.
+    """
+    submission_id = str(msg.get("client_submission_id") or "")
+    if not submission_id:
+        return None
+    details = {
+        "submission_id": submission_id,
+        "rejection_reason": "",
+        "blocking_turn_id": "",
+        "blocking_submission_id": "",
+    }
+    if isinstance(exc, (ActiveTurnConflict, ResearchOutlineRejected)):
+        details.update(
+            rejection_reason=exc.rejection_reason,
+            blocking_turn_id=exc.turn_id,
+            blocking_submission_id=exc.blocking_submission_id,
+        )
+    return details
 
 
 def _clean_answers(value: Any) -> list[dict[str, Any]] | None:
@@ -79,9 +109,11 @@ async def unified_websocket(ws: WebSocket) -> None:
         session_id: str = "",
         turn_id: str = "",
         retryable: bool = False,
+        details: dict[str, str] | None = None,
     ) -> None:
         await safe_send(
             {
+                **(details or {}),
                 "type": "protocol_error",
                 "error_code": error_code,
                 "message": message,
@@ -99,6 +131,7 @@ async def unified_websocket(ws: WebSocket) -> None:
         turn_id: str = "",
         retryable: bool = False,
         terminal: bool = False,
+        details: dict[str, str] | None = None,
     ) -> None:
         await send_protocol_error(
             content,
@@ -106,6 +139,7 @@ async def unified_websocket(ws: WebSocket) -> None:
             session_id=session_id,
             turn_id=turn_id,
             retryable=retryable or terminal,
+            details=details,
         )
 
     async def send_command_ack(
@@ -176,6 +210,7 @@ async def unified_websocket(ws: WebSocket) -> None:
         await stop_subscription(key)
         subscription_tasks[key] = asyncio.create_task(_forward())
 
+    reasoning_token = composer_reasoning.set(True)
     try:
         while not closed:
             raw = await ws.receive_text()
@@ -226,12 +261,21 @@ async def unified_websocket(ws: WebSocket) -> None:
                             if key not in {"type", "protocol_version"}
                         }
                     )
+                except NoLlmAccess as exc:
+                    await send_protocol_error(
+                        str(exc),
+                        error_code="no_llm_access",
+                        session_id=str(msg.get("session_id") or ""),
+                        details=_refused_start_details(msg, exc),
+                    )
+                    continue
                 except (RuntimeError, WorkspaceError) as exc:
                     await send_error(
                         str(exc),
                         error_code="start_turn_rejected",
                         session_id=str(msg.get("session_id") or ""),
                         terminal=True,
+                        details=_refused_start_details(msg, exc),
                     )
                     continue
                 await subscribe_turn(turn["id"])
@@ -381,6 +425,7 @@ async def unified_websocket(ws: WebSocket) -> None:
         logger.error("Unified WS error: %s", exc, exc_info=True)
         await send_error(str(exc), error_code="internal_error", retryable=True)
     finally:
+        composer_reasoning.reset(reasoning_token)
         closed = True
         for key in list(subscription_tasks):
             await stop_subscription(key)

@@ -25,8 +25,11 @@ import {
   reasoningEffortOptions,
   reasoningEffortOptionsFromSupportedLevels,
 } from "@/lib/reasoning-effort";
+import { modelEndpoint } from "@/lib/provider-registry";
+import ReasoningLevelSettings from "./ReasoningLevelSettings";
 import { CodexOAuthCard } from "./CodexOAuthCard";
 import { CodeBuddyAuthCard } from "./CodeBuddyAuthCard";
+import { GitHubCopilotAuthCard } from "./GitHubCopilotAuthCard";
 import {
   isBoundManagedCodexProfile,
   isCodexOAuthProfile,
@@ -60,7 +63,6 @@ import Tooltip from "@/shared/ui/Tooltip";
 import { searchProviderFields } from "./search-providers";
 import {
   activeProfileDetail,
-  formatContextWindowSource,
   inputClass,
   selectClass,
   selectOptionClass,
@@ -126,7 +128,6 @@ export function ServiceConfigEditor({
     updateProfileField: setProfileField,
     updateModelField: setModelField,
     updateModelBoolField: setModelBoolField,
-    updateContextWindowField: setContextWindowField,
     updateReasoningEffort: setReasoningEffort,
     updateModelCapability: setModelCapability,
     setToast,
@@ -157,6 +158,9 @@ export function ServiceConfigEditor({
     openedProfile?.models.find((item) => item.id === inUseModelId) ??
     openedProfile?.models[0] ??
     null;
+  const linkedModel = activeProfile && activeModel && service === "llm"
+    ? modelEndpoint(draft, service, activeProfile, activeModel)
+    : undefined;
   const linkedConnection = draft.connections?.find(
     (connection) => connection.id === openedProfile?.connection_id,
   );
@@ -240,16 +244,20 @@ export function ServiceConfigEditor({
       ),
     [setModelBoolField, activeProfile?.id, activeModel?.id],
   );
-  const updateContextWindowField = useCallback(
-    (value: string) =>
-      setContextWindowField(value, activeProfile?.id, activeModel?.id),
-    [setContextWindowField, activeProfile?.id, activeModel?.id],
-  );
   const updateReasoningEffort = useCallback(
     (value: string) =>
       setReasoningEffort(value, activeProfile?.id, activeModel?.id),
     [setReasoningEffort, activeProfile?.id, activeModel?.id],
   );
+  const updateReasoningLevels = (levels: string[]) => {
+    if (!activeProfile || !activeModel) return;
+    mutateCatalog((next) => {
+      const model = next.services[service].profiles
+        .find((profile) => profile.id === activeProfile.id)
+        ?.models.find((item) => item.id === activeModel.id);
+      if (model) model.enabled_reasoning_efforts = levels;
+    });
+  };
   const updateModelCapability = useCallback(
     (key: ModelCapabilityKey, value: boolean | null) =>
       setModelCapability(
@@ -378,7 +386,9 @@ export function ServiceConfigEditor({
     const binding = connection?.binding ?? activeProfile.binding ?? "";
     const baseUrl = connection?.base_url ?? activeProfile.base_url ?? "";
     const apiKey = connection?.api_key ?? activeProfile.api_key ?? "";
-    if (!binding || (!CLI_LOGIN_BINDINGS.has(binding) && !baseUrl.trim()))
+    const isUrlOptionalBinding =
+      CLI_LOGIN_BINDINGS.has(binding) || binding === "github_copilot";
+    if (!binding || (!isUrlOptionalBinding && !baseUrl.trim()))
       return;
 
     const profileId = activeProfile.id;
@@ -407,6 +417,7 @@ export function ServiceConfigEditor({
       }
       const payload = (await response.json()) as {
         models?: Array<{ id: string; name?: string }>;
+        source?: string;
       };
       const fetched = payload.models || [];
       if (fetched.length === 0) throw new Error(t("No models returned"));
@@ -455,7 +466,22 @@ export function ServiceConfigEditor({
           target.active_model_id = profile.models[0]?.id ?? null;
         }
       });
-      setToast(t("Synced {{count}} models", { count: fetched.length }));
+      const toastMessage =
+        payload.source === "fallback"
+          ? t(
+              "Synced {{count}} fallback models (live SDK/CLI catalog unavailable)",
+              { count: fetched.length },
+            )
+          : payload.source === "sdk"
+            ? t("Synced {{count}} models from SDK", { count: fetched.length })
+            : payload.source === "cli"
+              ? t("Synced {{count}} models from CLI", { count: fetched.length })
+              : payload.source === "cache"
+                ? t("Synced {{count}} models from local CLI cache", {
+                    count: fetched.length,
+                  })
+                : t("Synced {{count}} models", { count: fetched.length });
+      setToast(toastMessage);
     } catch (error) {
       setToast(error instanceof Error ? error.message : String(error));
     } finally {
@@ -723,10 +749,18 @@ export function ServiceConfigEditor({
                               });
                             }
                           }}
+                          onCopilotAuthenticated={() =>
+                            void syncProviderModels({
+                              binding: "github_copilot",
+                              base_url: "",
+                              api_key: "",
+                            })
+                          }
                         />
 
                         {service !== "search" &&
                           !isCodexOAuth &&
+                          openedProfile.binding !== "github_copilot" &&
                           !CLI_LOGIN_BINDINGS.has(
                             openedProfile.binding ?? "",
                           ) && (
@@ -768,10 +802,13 @@ export function ServiceConfigEditor({
                               })}
                               action={
                                 <span className="flex items-center gap-2">
-                                  {service === "llm" &&
-                                    CLI_LOGIN_BINDINGS.has(
-                                      openedProfile.binding ?? "",
-                                    ) && (
+                                  {LLM_SHAPED.has(service) &&
+                                    ((service === "llm" &&
+                                      CLI_LOGIN_BINDINGS.has(
+                                        openedProfile.binding ?? "",
+                                      )) ||
+                                      openedProfile.binding ===
+                                        "github_copilot") && (
                                       <CardAction
                                         onClick={() =>
                                           void syncProviderModels()
@@ -915,7 +952,7 @@ export function ServiceConfigEditor({
                                             e.target.value,
                                           )
                                         }
-                                        placeholder="gpt-4o"
+                                        placeholder="gpt-6-luna"
                                       />
                                     </div>
                                   )}
@@ -935,78 +972,13 @@ export function ServiceConfigEditor({
                                     </summary>
                                     <div className="grid gap-4 pt-3 sm:grid-cols-2">
                                       {service === "llm" && (
-                                        <>
-                                          {!isCodexOAuth && (
-                                            <>
-                                              <div>
-                                                <div className="mb-1.5 text-[12px] text-[var(--muted-foreground)]">
-                                                  {t("Context Window")}
-                                                </div>
-                                                <input
-                                                  className={inputClass}
-                                                  inputMode="numeric"
-                                                  value={
-                                                    activeModel.context_window ||
-                                                    ""
-                                                  }
-                                                  onChange={(e) =>
-                                                    updateContextWindowField(
-                                                      e.target.value,
-                                                    )
-                                                  }
-                                                  placeholder="65536"
-                                                />
-                                                <ContextWindowMeta
-                                                  model={activeModel}
-                                                />
-                                              </div>
-                                            </>
-                                          )}
-                                          {reasoningOptions.length > 0 && (
-                                            <div>
-                                              <div className="mb-1.5 text-[12px] text-[var(--muted-foreground)]">
-                                                {t("Reasoning effort")}
-                                              </div>
-                                              <div className="relative">
-                                                <select
-                                                  className={selectClass}
-                                                  value={
-                                                    activeModel.reasoning_effort ||
-                                                    ""
-                                                  }
-                                                  onChange={(event) =>
-                                                    updateReasoningEffort(
-                                                      event.target.value,
-                                                    )
-                                                  }
-                                                >
-                                                  {reasoningOptions.map(
-                                                    (option) => (
-                                                      <option
-                                                        className={
-                                                          selectOptionClass
-                                                        }
-                                                        key={
-                                                          option.value ||
-                                                          "auto"
-                                                        }
-                                                        value={option.value}
-                                                      >
-                                                        {t(option.label)}
-                                                      </option>
-                                                    ),
-                                                  )}
-                                                </select>
-                                                <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--muted-foreground)]" />
-                                              </div>
-                                              <p className="mt-1.5 text-[11px] leading-relaxed text-[var(--muted-foreground)]">
-                                                {t(
-                                                  "Sets this model's default reasoning depth. Auto leaves the choice to the provider.",
-                                                )}
-                                              </p>
-                                            </div>
-                                          )}
-                                        </>
+                                        <ReasoningLevelSettings
+                                          protocol={linkedModel?.protocol}
+                                          binding={linkedModel?.binding}
+                                          onDefaultChange={updateReasoningEffort}
+                                          model={activeModel}
+                                          onLevelsChange={updateReasoningLevels}
+                                        />
                                       )}
                                       {LLM_SHAPED.has(service) &&
                                         !isCodexOAuth && (
@@ -1212,6 +1184,13 @@ export function ServiceConfigEditor({
                                               />
                                             </div>
                                           </div>
+                                          <GenerationTimeoutField
+                                            service="imagegen"
+                                            activeModel={activeModel}
+                                            updateModelField={
+                                              updateModelField
+                                            }
+                                          />
                                         </>
                                       )}
                                       {service === "videogen" && (
@@ -1278,6 +1257,13 @@ export function ServiceConfigEditor({
                                               />
                                             </div>
                                           </div>
+                                          <GenerationTimeoutField
+                                            service="videogen"
+                                            activeModel={activeModel}
+                                            updateModelField={
+                                              updateModelField
+                                            }
+                                          />
                                         </>
                                       )}
                                     </div>
@@ -1393,32 +1379,50 @@ function formatDimensionBadge(value: string | number | undefined): string {
   return `${parsed}d`;
 }
 
-function formatIsoLocal(value: string | undefined): string {
-  if (!value) return "";
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) return value;
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return (
-    `${parsed.getFullYear()}-${pad(parsed.getMonth() + 1)}-${pad(parsed.getDate())} ` +
-    `${pad(parsed.getHours())}:${pad(parsed.getMinutes())}`
-  );
-}
+// Bounds for the per-model generation request timeout override (mirrors
+// GENERATION_REQUEST_TIMEOUT_MIN/MAX in services/generation_http.py).
+const MIN_GENERATION_REQUEST_TIMEOUT = 10;
+const MAX_GENERATION_REQUEST_TIMEOUT = 3600;
 
-function ContextWindowMeta({ model }: { model: CatalogModel }) {
+function GenerationTimeoutField({
+  service,
+  activeModel,
+  updateModelField,
+}: {
+  service: "imagegen" | "videogen";
+  activeModel: CatalogModel;
+  updateModelField: (
+    svc: "imagegen" | "videogen",
+    field: keyof CatalogModel,
+    value: string,
+  ) => void;
+}) {
   const { t } = useTranslation();
-  if (!model.context_window) return null;
-  const source = formatContextWindowSource(model.context_window_source, t);
-  const updatedAt = formatIsoLocal(model.context_window_detected_at);
+  const defaultSeconds = service === "imagegen" ? 120 : 60;
   return (
-    <div className="mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-[var(--muted-foreground)]">
-      <span>{t("Source")}:</span>
-      <span className="text-[var(--foreground)]/80">{source}</span>
-      {updatedAt && (
-        <>
-          <span className="text-[var(--muted-foreground)]/40">·</span>
-          <span title={model.context_window_detected_at}>{updatedAt}</span>
-        </>
-      )}
+    <div>
+      <div className="mb-1.5 text-[12px] text-[var(--muted-foreground)]">
+        {t("Request timeout (seconds)")}
+      </div>
+      <input
+        className={inputClass}
+        type="number"
+        inputMode="numeric"
+        min={MIN_GENERATION_REQUEST_TIMEOUT}
+        max={MAX_GENERATION_REQUEST_TIMEOUT}
+        step={1}
+        value={activeModel.request_timeout ?? ""}
+        onChange={(e) =>
+          updateModelField(service, "request_timeout", e.target.value)
+        }
+        placeholder={String(defaultSeconds)}
+      />
+      <p className="mt-1.5 text-[11px] text-[var(--muted-foreground)]">
+        {t(
+          "10–3600 seconds. Leave blank for {{default}} seconds. Raise this for slow self-hosted backends.",
+          { default: defaultSeconds },
+        )}
+      </p>
     </div>
   );
 }
@@ -1434,6 +1438,7 @@ function ProfileFields({
   searchProviderMissingKey,
   supportedSearchProviderNames,
   onProviderChanged,
+  onCopilotAuthenticated,
 }: {
   service: ServiceName;
   profile: CatalogProfile;
@@ -1448,6 +1453,7 @@ function ProfileFields({
     provider: ProviderOption,
     previousProvider: string,
   ) => void;
+  onCopilotAuthenticated?: () => void;
 }) {
   const { t } = useTranslation();
   const {
@@ -1508,6 +1514,8 @@ function ProfileFields({
   );
   const isCodeBuddyAuth =
     service === "llm" && providerValue === "codebuddy";
+  const isGitHubCopilotAuth =
+    LLM_SHAPED.has(service) && providerValue === "github_copilot";
   const isCliLogin =
     service === "llm" && CLI_LOGIN_BINDINGS.has(providerValue);
   const apiFormats = LLM_SHAPED.has(service)
@@ -1537,7 +1545,7 @@ function ProfileFields({
   };
 
   const fields =
-    isCodexOAuth || isCliLogin
+    isCodexOAuth || isCliLogin || isGitHubCopilotAuth
       ? { apiKey: false, baseUrl: false, baseUrlRequired: false }
       : service === "search"
         ? searchProviderFields(profile.provider, providerOption)
@@ -1609,7 +1617,7 @@ function ProfileFields({
               if (renamed !== profile.name) {
                 updateProfileField(service, "name", renamed);
               }
-              if (CLI_LOGIN_BINDINGS.has(val)) {
+              if (CLI_LOGIN_BINDINGS.has(val) || val === "github_copilot") {
                 updateProfileField(service, "base_url", "");
                 updateProfileField(service, "api_key", "");
               } else if (match?.base_url) {
@@ -1697,6 +1705,11 @@ function ProfileFields({
           <CodeBuddyAuthCard />
         </div>
       )}
+      {isGitHubCopilotAuth && (
+        <div className="sm:col-span-2">
+          <GitHubCopilotAuthCard onAuthenticated={onCopilotAuthenticated} />
+        </div>
+      )}
       {linkedConnection && (
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-lg border border-[var(--border)] bg-[var(--muted)]/25 px-3 py-2.5 sm:col-span-2">
           <span className="text-[11.5px] text-[var(--muted-foreground)]">
@@ -1755,7 +1768,7 @@ function ProfileFields({
           </div>
         </div>
       )}
-      {!isCodexOAuth && !isCliLogin && (
+      {!isCodexOAuth && !isCliLogin && !isGitHubCopilotAuth && (
         <details
           key={providerValue}
           open={showConnectionOptions}
