@@ -7697,5 +7697,7 @@
   "Send this question, reference and your answer to your AI tutor. Only your rating saves a review.": "Envie a pergunta, a resposta de referência e a sua resposta ao tutor de IA. Apenas a sua avaliação salva a revisão.",
   "Feedback unavailable. You can still rate your recall.": "Comentários indisponíveis. Ainda é possível avaliar o que você lembra.",
   "bankImport.restoreResults": "Banco de perguntas com resultados",
-  "bankImport.restoreHint": "Restaure respostas, notas, estado de resolução e datas de uma exportação do DeepTutor. As notas existentes são mantidas e as revisões são reagendadas."
+  "bankImport.restoreHint": "Restaure respostas, notas, estado de resolução e datas de uma exportação do DeepTutor. As notas existentes são mantidas e as revisões são reagendadas.",
+  "Insert result {{result}}": "Inserir resultado {{result}}",
+  "Copy result {{result}}": "Copiar resultado {{result}}"
 }
