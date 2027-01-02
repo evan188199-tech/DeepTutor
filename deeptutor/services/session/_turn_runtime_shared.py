@@ -1501,6 +1501,7 @@ class _TurnExecution:
     # when the turn is admitted (see deeptutor.learning.answer_images).
     mastery_card_answer_images: list[dict[str, str]] = field(default_factory=list)
     replace_assistant_message_id: int | str | None = None
+    protected_pocketbase: bool = False
 
 
 # Compatibility for saved requests and clients using passage-based tutoring.

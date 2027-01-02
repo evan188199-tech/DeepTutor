@@ -1876,6 +1876,8 @@
   "Theme, learning text, and code blocks": "테마, 학습 텍스트, 코드 블록",
   "Ports, browser API base, and CORS": "포트, 브라우저 API 기본 주소, CORS",
   "System, general and custom workspaces, root folder and storage migration": "시스템·일반·사용자 지정 작업 공간, 루트 폴더, 저장소 이전",
+  "resources.verifiedOnlyCoverage": "소유권이 확인된 리소스만 표시하고 집계합니다. 확인되지 않은 이전 기록은 포함되지 않습니다.",
+  "resources.emptyVerified": "아직 소유권이 확인된 리소스가 없습니다.",
   "Language, embedding, search, voice, and generation models": "언어, 임베딩, 검색, 음성, 생성 모델",
   "Document parsing engine": "문서 분석 엔진",
   "Tools, capabilities, and attachments": "도구, 기능, 첨부 파일",
