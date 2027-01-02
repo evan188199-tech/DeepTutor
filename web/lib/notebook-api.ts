@@ -243,6 +243,7 @@ export interface NotebookEntry {
   ai_judgment?: string;
   /** Structured AI-judge verdict; parse with ``parseQuizVerdict``. */
   ai_verdict?: unknown;
+  quiz_attempt_id?: string | null;
   created_at: number;
   updated_at: number;
   categories?: NotebookCategory[];
@@ -268,10 +269,11 @@ export type AssessmentSource =
   | "immersive_reading"
   | "book"
   | "partner_chat"
+  | "manual"
   | "import";
 
 export type QuestionOriginType =
-  "conversation" | "external_import" | "document_analysis";
+  "conversation" | "external_import" | "document_analysis" | "manual";
 
 export type AssessmentType = "quiz" | "focus_check" | "qualitative" | "review";
 
@@ -429,6 +431,7 @@ export async function updateNotebookEntry(
     followup_session_id?: string;
     ai_judgment?: string;
     ai_verdict?: QuizVerdict;
+    quiz_attempt_id?: string;
     is_correct?: boolean;
     result?: AssessmentResult;
     resolved?: boolean;
@@ -474,6 +477,7 @@ export async function upsertNotebookEntry(data: {
    * leave any stored images untouched; pass an empty array to clear them.
    */
   user_answer_images?: NotebookAnswerImageUpload[];
+  start_quiz_attempt?: boolean;
   is_correct?: boolean;
   source?: AssessmentSource;
   material_id?: string;

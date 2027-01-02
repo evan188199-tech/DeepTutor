@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator, Callable
 import contextlib
-import hashlib
 import inspect
 import json
 import logging
@@ -14,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 from deeptutor.core.stream import StreamEvent, StreamEventType
 from deeptutor.services.session.protocol import SessionStoreProtocol
-from deeptutor.services.session.scope import store_scope
+from deeptutor.services.session.scope import coordination_scope
 
 from .._turn_runtime_shared import (
     _coerce_bool,
@@ -52,10 +51,7 @@ class TurnLifecycle:
 
             turn_engine = get_turn_engine()
         self.turn_engine = turn_engine
-        scope_digest = hashlib.sha256(
-            store_scope(self.store).cache_key.encode("utf-8")
-        ).hexdigest()[:16]
-        self._coordination_scope = scope_digest
+        self._coordination_scope = coordination_scope(self.store)
         self._lock = asyncio.Lock()
         self._executions: dict[str, _TurnExecution] = {}
         self._accepting_turns = True
@@ -71,6 +67,9 @@ class TurnLifecycle:
         # frontend sends the v2 ``ask_user`` shape.
         self._inboxes: dict[str, TurnInbox] = {}
         self._reply_queues: dict[str, asyncio.Queue[dict[str, Any] | None]] = {}
+        self._warming: dict[str, asyncio.Task[None]] = {}
+        self._background: set[asyncio.Task[None]] = set()
+        self._condensing: dict[str, asyncio.Task[None]] = {}
 
     async def close(self, *, drain_timeout_seconds: float = 0.0) -> None:
         """Stop accepting work and deterministically release runtime resources."""
@@ -103,6 +102,9 @@ class TurnLifecycle:
             await asyncio.gather(*tasks, return_exceptions=True)
         async with self._lock:
             self._executions.clear()
+        stop_background = getattr(self, "_stop_background", None)
+        if stop_background is not None:
+            await stop_background()
 
         close_store = getattr(self.store, "close", None)
         if callable(close_store):
@@ -203,6 +205,7 @@ class TurnLifecycle:
         *,
         failure_code: str = "",
         retryable: bool = False,
+        branch_choices: dict[str, int | str] | None = None,
     ) -> bool:
         # A turn parked on ``ask_user`` sits at ``waiting_input``, and the
         # waiter's ``finally`` fires its restore to ``running`` through
@@ -226,6 +229,7 @@ class TurnLifecycle:
                 error=error,
                 failure_code=failure_code,
                 retryable=retryable,
+                **({"branch_choices": branch_choices} if branch_choices else {}),
             ):
                 return True
         return False

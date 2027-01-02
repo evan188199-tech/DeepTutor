@@ -3,14 +3,19 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime
 import logging
 import sys
+import time
 from typing import Any
 import uuid
 
-from deeptutor.services.cron.service import CronJob
+from deeptutor.services.cron.service import CHAT_TURN_BUSY, CronJob
 
 logger = logging.getLogger(__name__)
+
+# A one-shot reminder sent this long after its time says that it is late.
+_LATE_AFTER_MS = 5 * 60_000
 
 
 async def execute_job(job: CronJob) -> tuple[str, str | None]:
@@ -20,9 +25,23 @@ async def execute_job(job: CronJob) -> tuple[str, str | None]:
     nothing reached the user) or ``error`` (running it again could repeat
     something, or cannot help). The scheduler may retry the middle two.
     """
+    if job.state.missed_on_restart and job.owner.kind != "chat":
+        return "error", "missed partner job requires manual action"
     if job.owner.kind == "partner":
         return await _execute_partner_job(job)
     return await _execute_chat_job(job)
+
+
+def _late_note(job: CronJob) -> str:
+    due = job.schedule.at_ms if job.schedule.kind == "at" else None
+    if not due or time.time() * 1000 - due < _LATE_AFTER_MS:
+        return ""
+    when = datetime.fromtimestamp(due / 1000).astimezone().strftime("%Y-%m-%d %H:%M (UTC%z)")
+    return (
+        f"\n\nThis reminder is late: it was due at {when}. Tell the user that it is late "
+        "and when it was due. If doing what it asks no longer makes sense, say so "
+        "instead of doing it."
+    )
 
 
 def _reminder_prompt(job: CronJob) -> str:
@@ -31,6 +50,7 @@ def _reminder_prompt(job: CronJob) -> str:
         "as a brief and natural message in their language. Speak directly to them; "
         "do not narrate scheduler status or mention internal job ids.\n\n"
         f"Reminder: {job.message}"
+        f"{_late_note(job)}"
     )
 
 
@@ -134,20 +154,29 @@ async def _execute_partner_job(job: CronJob) -> tuple[str, str | None]:
 async def _execute_chat_job(job: CronJob) -> tuple[str, str | None]:
     """Run one chat turn in the owner's scope and append the exchange to the
     originating session, so the result is waiting in their chat history."""
-    from deeptutor.multi_user.models import CurrentUser
+    from deeptutor.multi_user.models import LOCAL_ADMIN_ID, CurrentUser
     from deeptutor.multi_user.paths import local_admin_user, scope_for_user, user_context
+    from deeptutor.services.auth import POCKETBASE_ENABLED, _load_users
     from deeptutor.services.workspace.context import resolve_workspace_scope, workspace_context
     from deeptutor.services.workspace.models import WorkspaceError
 
-    if job.owner.is_admin:
+    if job.owner.user_id in {"", LOCAL_ADMIN_ID} and job.owner.is_admin:
         user = local_admin_user()
     else:
-        user = CurrentUser(
-            id=job.owner.user_id,
-            username=job.owner.user_id,
-            role="user",
-            scope=scope_for_user(job.owner.user_id, is_admin=False),
+        record = next(
+            (
+                (username, record)
+                for username, record in _load_users().items()
+                if record.get("id") == job.owner.user_id and not record.get("disabled")
+            ),
+            None,
         )
+        if record is None and not POCKETBASE_ENABLED:
+            return "error", "account no longer exists"
+        username, account = record or (job.owner.user_id, {})
+        role = account.get("role", "user")
+        user_scope = scope_for_user(job.owner.user_id, is_admin=role == "admin")
+        user = CurrentUser(id=job.owner.user_id, username=username, role=role, scope=user_scope)
 
     prompt = _reminder_prompt(job)
     with user_context(user):
@@ -165,13 +194,37 @@ async def _run_chat_turn(job: CronJob, prompt: str) -> tuple[str, str | None]:
     from deeptutor.core.stream import StreamEventType
     from deeptutor.runtime.turn_engine import get_turn_engine
     from deeptutor.services.session import get_sqlite_session_store
+    from deeptutor.services.session.message_branches import visible_branch
 
     store = get_sqlite_session_store()
     session = await store.get_session(job.owner.session_id)
     if session is None:
         return "error", "session no longer exists"
 
-    history = await store.get_messages_for_context(job.owner.session_id)
+    messages = await store.get_messages(job.owner.session_id)
+    metadata: dict[str, Any] = {"cron_job_id": job.id}
+    occurrence = job.state.pending_occurrence_at_ms or job.state.next_run_at_ms
+    if occurrence is not None:
+        metadata["cron_due_at_ms"] = occurrence
+        if any(
+            row["role"] == "assistant"
+            and all(
+                (row.get("metadata") or {}).get(key) == value for key, value in metadata.items()
+            )
+            for row in messages
+        ):
+            return "ok", None
+    history = visible_branch(messages, session.get("preferences") or {})
+    if job.state.missed_on_restart:
+        # Use the existing idempotent store path, without a model or tool call.
+        due = job.schedule.at_ms or occurrence or 0
+        when = datetime.fromtimestamp(due / 1000).astimezone().strftime("%Y-%m-%d %H:%M %z")
+        text = (
+            f"错过了原定于 {when} 的提醒。未执行任何操作。"
+            if job.owner.language.lower().startswith("zh")
+            else f"Missed reminder scheduled for {when}. No action was taken."
+        )
+        return await _deliver_chat_reminder(store, job, history, job.message, text, metadata, True)
     context = UnifiedContext(
         session_id=job.owner.session_id,
         user_message=prompt,
@@ -214,21 +267,31 @@ async def _run_chat_turn(job: CronJob, prompt: str) -> tuple[str, str | None]:
         reason = errors[-1] if errors else "turn produced no answer"
         return ("undelivered" if can_rerun else "error"), reason
 
-    await store.add_message(
-        session_id=job.owner.session_id,
-        role="user",
-        content=prompt,
-        capability="chat",
-        metadata={"cron_job_id": job.id},
+    return await _deliver_chat_reminder(
+        store, job, history, prompt, final_text, metadata, can_rerun
     )
-    await store.add_message(
-        session_id=job.owner.session_id,
-        role="assistant",
-        content=final_text,
-        capability="chat",
-        metadata={"cron_job_id": job.id},
-    )
-    await _maybe_send_desktop_notification(job, final_text)
+
+
+async def _deliver_chat_reminder(
+    store, job, history, prompt, final_text, metadata, can_rerun
+) -> tuple[str, str | None]:
+    try:
+        delivery = await store.append_chat_reminder(
+            job.owner.session_id,
+            history[-1]["id"] if history else None,
+            prompt,
+            final_text,
+            metadata,
+        )
+    except Exception as exc:
+        logger.exception("Could not save chat reminder %s", job.id)
+        return ("undelivered" if can_rerun else "error"), str(exc)
+    if delivery == "missing":
+        return "error", "session or reminder branch no longer exists"
+    if delivery == "busy":
+        return ("undelivered" if can_rerun else "error"), CHAT_TURN_BUSY
+    if delivery == "saved":
+        await _maybe_send_desktop_notification(job, final_text)
     return "ok", None
 
 
