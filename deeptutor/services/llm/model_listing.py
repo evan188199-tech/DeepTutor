@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import SplitResult, urlsplit, urlunsplit
 
 import aiohttp
@@ -110,6 +110,9 @@ def plan_listing(
     if _on(host, "modelflare.dev"):
         # Asked this way, each row also says whether it is a text, image or video model.
         return Listing(at("/v1/models"), {"scope": "authorized"})
+    if host == "opencode.ai" and path in {"/inference/openai/v1", "/inference/go/openai/v1"}:
+        # Model discovery is shared across the gateway's wire protocols.
+        return Listing(at(path.removesuffix("/openai/v1") + "/v1/models"), {})
     if _on(host, "novita.ai"):
         return Listing(at("/openai/v1/models"), {}, fallback=at("/openai/models"))
     if _on(host, "requesty.ai"):
@@ -208,7 +211,7 @@ def _is_offered(row: dict[str, Any]) -> bool:
 
 def _next_page(
     payload: Any, params: dict[str, str | int], consumed: int, listing: Listing
-) -> dict[str, str | int] | None | bool:
+) -> dict[str, str | int] | None | Literal[False]:
     """Parameters of the next page, ``None`` at the end, ``False`` when it is lost."""
     if not isinstance(payload, dict):
         return None

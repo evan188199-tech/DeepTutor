@@ -3,7 +3,11 @@ import { sourceModuleInventory } from './fixtures/modules'
 
 const SESSION = 'tray-overlap'
 
-async function openConversation(page: Page, layout: 'classic' | 'modern' = 'modern') {
+async function openConversation(
+  page: Page,
+  layout: 'classic' | 'modern' = 'modern',
+  reply = 'What is the pH of the solution?\n\n[[answer:q1]]\n\nExplain why it is buffered.\n\n[[answer:q2]]'
+) {
   await page.addInitScript(layout => {
     localStorage.setItem('deeptutor.ui-layout', layout)
     localStorage.setItem('deeptutor-language', 'en')
@@ -43,8 +47,7 @@ async function openConversation(page: Page, layout: 'classic' | 'modern' = 'mode
             id: 2,
             session_id: SESSION,
             role: 'assistant',
-            content:
-              'What is the pH of the solution?\n\n[[answer:q1]]\n\nExplain why it is buffered.\n\n[[answer:q2]]',
+            content: reply,
             capability: 'chat',
             events: [],
             attachments: [],
@@ -155,13 +158,49 @@ test('an inline answer card attaches to the next message', async ({ page }) => {
   await page.screenshot({ path: test.info().outputPath('inline-answer-after.png') })
 })
 
+test('following and removing a draft answer keeps the composer docked in a long math chat', async ({ page }) => {
+  await page.setViewportSize({ width: 635, height: 707 })
+  await openConversation(
+    page,
+    'modern',
+    'Find the roots.\n\n[[answer:q1]]' + '\n\n$$x^2 + 3x + 2 = 0$$'.repeat(24)
+  )
+  const card = page.locator('[data-answer-question="q1"]')
+  const composer = page.locator('.dt-composer-surface')
+  const bottom = () => composer.evaluate(el => el.getBoundingClientRect().bottom)
+  await expect(page.locator('[data-chat-scroll-root] .katex-mathml')).toHaveCount(24)
+  await card.getByRole('textbox', { name: 'Your answer' }).fill('-1 and -2')
+  await card.getByRole('button', { name: 'Attach', exact: true }).click()
+  const draft = composer.locator('[id^="answer-draft-"]')
+  await expect(draft).toBeVisible()
+  const before = await bottom()
+
+  await card.getByRole('button', { name: /-1 and -2/ }).click()
+  await expect(draft).toHaveClass(/inline-answer-flash/)
+  await expect(draft).not.toHaveClass(/inline-answer-flash/)
+  await draft.getByRole('button', { name: 'Remove' }).click()
+  await expect(draft).toHaveCount(0)
+  await page.screenshot({ path: test.info().outputPath('inline-answer-removed.png') })
+  expect(await bottom()).toBeCloseTo(before, 0)
+})
+
 test('upward tray menus keep their final option reachable above the composer', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await openConversation(page)
   // Older container-query implementations impose layout containment, which
   // creates a stacking context. Exercise it on current CI browsers too.
-  await page.locator('.dt-composer-tray').evaluate(tray => {
+  const tray = page.locator('.dt-composer-tray')
+  await expect(tray).toHaveAttribute('data-position', 'above')
+  const [trayBox, surfaceBox] = await Promise.all([
+    tray.boundingBox(),
+    page.locator('.dt-composer-surface').boundingBox(),
+  ])
+  expect(trayBox).not.toBeNull()
+  expect(surfaceBox).not.toBeNull()
+  expect(trayBox!.y).toBeLessThan(surfaceBox!.y)
+
+  await tray.evaluate(tray => {
     ;(tray as HTMLElement).style.contain = 'layout'
   })
   const trigger = page.locator('.dt-tray-button').filter({ hasText: 'Mode' })
