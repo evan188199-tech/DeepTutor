@@ -115,7 +115,7 @@
       "sha256": "f5f07e46ac5de06bfbb4a1a87d20db9c4325d9fd92cc4a15ee4295d57a46da55"
     },
     "settings.py": {
-      "sha256": "9a23ba60ecdab51ad512105d67414c6908390e79a9ead6b391527c287e09309f"
+      "sha256": "16bc0514a318922e8ffc201f14337add7b461c8855ffaa8a6811efed78be25b0"
     },
     "skills.py": {
       "sha256": "e77c9a0b48f83db2f0003ca45b4651ddb5a4a24f70f5d7aadefa828ea99559eb"
@@ -4239,6 +4239,30 @@
         "kind": "http",
         "methods": [
           "POST"
+        ]
+      },
+      {
+        "path": "/providers/personal",
+        "name": "list_personal_providers",
+        "kind": "http",
+        "methods": [
+          "GET"
+        ]
+      },
+      {
+        "path": "/providers/personal/{provider_id}",
+        "name": "save_personal_provider",
+        "kind": "http",
+        "methods": [
+          "PUT"
+        ]
+      },
+      {
+        "path": "/providers/personal/{provider_id}",
+        "name": "delete_personal_provider",
+        "kind": "http",
+        "methods": [
+          "DELETE"
         ]
       },
       {

@@ -4,6 +4,8 @@ This does not bind existing records or enable ownership-based reads. The caller
 must supply an authenticated client and coordinate schema changes externally.
 """
 
+from typing import Any
+
 _RELATIONS = (
     ("messages", "session_ref", "sessions"),
     ("turns", "session_ref", "sessions"),
@@ -54,7 +56,7 @@ def add_ownership_relations(client) -> None:
     pending = []
     for name, field_name, parent in _RELATIONS:
         record = records[name]
-        field = {
+        field: dict[str, Any] = {
             "name": field_name,
             "type": "relation",
             "required": False,
