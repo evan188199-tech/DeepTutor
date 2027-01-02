@@ -271,8 +271,9 @@ def parse_relation_sides(lhs_tex: str, rhs_tex: str) -> ParseOutcome:
         ]
     # Ambiguity 3: ``\\sin x e^x`` is sin(x e^x) or sin(x) e^x.
     for label, v_lhs, v_rhs in list(tex_variants):
-        closed = tuple(
-            _close_function_arguments(side, before_exponential=True) for side in (v_lhs, v_rhs)
+        closed = (
+            _close_function_arguments(v_lhs, before_exponential=True),
+            _close_function_arguments(v_rhs, before_exponential=True),
         )
         if closed != (v_lhs, v_rhs):
             tex_variants.append((f"{label}+closed_argument", *closed))
