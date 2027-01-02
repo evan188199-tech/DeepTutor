@@ -1,5 +1,6 @@
 "use client";
 
+import ReasoningLevelSettings from "./ReasoningLevelSettings";
 import { scrollToSettingsElement } from "@/features/settings/navigation/settings-scroll";
 import Tooltip from "@/shared/ui/Tooltip";
 import { stageRegistryAction, type RegistryEdit } from "@/lib/provider-registry";
@@ -13,11 +14,13 @@ import ProviderIcon from "@/components/common/ProviderIcon";
 import {
   useSettings,
   type CatalogModel,
+  type CatalogProfile,
   type ServiceName,
 } from "@/features/settings/store/SettingsStore";
 import {
   flattenModels,
   modelProvider,
+  modelEndpoint,
   providerProbeInput,
   updateProvider,
   SERVICE_TITLES,
@@ -28,6 +31,7 @@ import { clearWindow } from "@/lib/context-window-settings";
 import { voiceModelOptions } from "@/lib/voice-settings";
 import { sourceBaseUrl } from "@/lib/provider-catalog";
 import { AddModelPanel } from "./AddModelPanel";
+import { DiscoveredModelsSync } from "./DiscoveredModelsSync";
 import { ModelConnection } from "./ModelConnection";
 import { VoiceDiscoveryField } from "./VoiceDiscoveryField";
 import { VoiceModelFields } from "./VoiceModelFields";
@@ -51,6 +55,14 @@ import {
   workspaceCardClass,
 } from "./WorkspaceShell";
 
+// Protocol labels keyed by the backend api_format value, mirroring
+// ServiceConfigEditor so both editors name the same format the same way.
+const PROTOCOL_LABELS: Record<string, string> = {
+  auto: "Auto (recommended)",
+  openai_chat: "OpenAI Chat Completions",
+  openai_responses: "OpenAI Responses",
+  anthropic: "Anthropic Messages",
+};
 type ModelPage = "llm" | "embedding" | "search" | "voice" | "multimodal";
 const PAGE_SERVICES: Record<ModelPage, ServiceName[]> = {
   llm: ["llm", "task"],
@@ -422,12 +434,12 @@ function ModelEditor({
   const stage = (edit: RegistryEdit) =>
     mutateCatalog((next) => stageRegistryAction(next, edit));
   const { service, profile, model } = row;
-  const provider = modelProvider(draft, service, profile, model);
+  const { provider, binding: speechProvider, usesProfileProvider, protocol } =
+    modelEndpoint(draft, service, profile, model);
   const engine =
     service === "search"
       ? searchEngine(profile, provider, providers.search, uiLanguage)
       : undefined;
-  const speechProvider = (provider?.source.service_overrides?.[service]?.enabled && provider.source.service_overrides[service]?.binding) || model?.provider_ref?.binding || profile.provider_ref?.binding || provider?.provider || profile.binding || "custom";
   const speechOptions = providers[service]?.find(p => p.value === speechProvider)?.voice_options;
   const speechPreset = voiceModelOptions(speechOptions, model?.model ?? "");
   const [listed, setListed] = useState<{
@@ -493,6 +505,37 @@ function ModelEditor({
         (p) => p.id === profile.id,
       );
       if (target) Object.assign(target, { [field]: value });
+    });
+  const protocolOption =
+    providers[service]?.find((p) => p.value === provider?.provider) ??
+    providers.llm?.find((p) => p.value === provider?.provider);
+  const protocolFormats = protocolOption?.api_formats ?? [];
+  const showProtocol =
+    (service === "llm" || service === "task") &&
+    Boolean(model) &&
+    !managed &&
+    usesProfileProvider &&
+    protocolFormats.length > 1;
+  const profileProtocol = profile.api_format || "auto";
+  const inheritedProtocol =
+    provider?.source.api_format ||
+    protocolOption?.default_api_format ||
+    "auto";
+  const effectiveProtocol = protocol === "auto" ? inheritedProtocol : protocol;
+  const updateProfileProtocol = (value: string) =>
+    mutateCatalog((next) => {
+      const target = next.services[service].profiles.find(
+        (p) => p.id === profile.id,
+      );
+      if (!target) return;
+      target.api_format = value as CatalogProfile["api_format"];
+      // Keep wire_api in step the way the backend normalization will.
+      target.wire_api =
+        value === "openai_responses"
+          ? "responses"
+          : value === "openai_chat"
+            ? "chat_completions"
+            : "auto";
     });
   const list = (listed && listed.provider === provider?.id
       ? listed.models : provider?.source.discovery?.models || [])
@@ -572,6 +615,68 @@ function ModelEditor({
               />
             </div>
           )}
+          {showProtocol && (
+            <div className="space-y-2">
+              <label className="block space-y-1.5 text-[13px] font-medium">
+                <span className="block">{t("API format")}</span>
+                <select
+                  aria-label={t("API format")}
+                  className={selectClass}
+                  value={profileProtocol}
+                  onChange={(e) => updateProfileProtocol(e.target.value)}
+                >
+                  <option value="auto">
+                    {t("Inherit from provider ({{format}})", {
+                      format: t(
+                        PROTOCOL_LABELS[inheritedProtocol] ??
+                          inheritedProtocol,
+                      ),
+                    })}
+                  </option>
+                  {protocolFormats
+                    .filter((format) => format !== "auto")
+                    .map((format) => (
+                      <option key={format} value={format}>
+                        {t(PROTOCOL_LABELS[format] ?? format)}
+                      </option>
+                    ))}
+                  {profileProtocol !== "auto" &&
+                    !protocolFormats.includes(profileProtocol) && (
+                      <option value={profileProtocol}>
+                        {t(
+                          PROTOCOL_LABELS[profileProtocol] ?? profileProtocol,
+                        )}
+                      </option>
+                    )}
+                </select>
+              </label>
+              <p className="text-[13px] leading-relaxed text-[var(--muted-foreground)]">
+                {profileProtocol !== "auto"
+                  ? t(
+                      "Effective protocol: {{format}}, set on this profile.",
+                      {
+                        format: t(
+                          PROTOCOL_LABELS[effectiveProtocol] ??
+                            effectiveProtocol,
+                        ),
+                      },
+                    )
+                  : t(
+                      "Effective protocol: {{format}}, inherited from the provider.",
+                      {
+                        format: t(
+                          PROTOCOL_LABELS[effectiveProtocol] ??
+                            effectiveProtocol,
+                        ),
+                      },
+                    )}{" "}
+                {profile.models.length > 1 &&
+                  t("Applies to all {{count}} models in this profile.", {
+                    count: profile.models.length,
+                  })}
+              </p>
+            </div>
+          )}
           {service === "search" && (
             <p className="text-[13px] leading-relaxed text-[var(--muted-foreground)]">
               {t(
@@ -593,13 +698,14 @@ function ModelEditor({
               }
             }}
           />
+          <DiscoveredModelsSync service={service} profile={profile} provider={provider} />
           </details>
         )}
         {service === "tts" && model && <VoiceDiscoveryField profileId={profile.id} modelId={model.id} value={model.voice || ""} update={value => update("voice", value)} disabled={managed} />}
         {model && (service === "tts" || service === "stt") ? (
           <VoiceModelFields service={service} provider={speechProvider} model={model}
             options={speechOptions} preset={speechPreset} update={update} disabled={managed} />
-        ) : model && <ModelParameters service={service} model={model} update={update} managed={managed} />}
+        ) : model && <ModelParameters protocol={effectiveProtocol} binding={speechProvider} service={service} model={model} update={update} managed={managed} />}
         {service === "tts" && model ? <VoicePreviewPanel profileId={profile.id} modelId={model.id} maxChars={Math.min(500, speechPreset?.max_input_chars ?? 500)} /> : (service === "search" || service === "stt" || service === "imagegen" || service === "videogen") ? <ServicePreviewPanel service={service} profile={profile} model={model} /> : <ModelTestPanel service={service} profile={profile} model={model} />}
         {(service === "search" || service === "imagegen" || service === "videogen") && <p className="text-[13px] leading-relaxed text-[var(--muted-foreground)]">
           {t("settings.serviceConfig.tools")} {" "}
@@ -641,6 +747,8 @@ function ModelEditor({
 }
 
 function ModelParameters({
+  protocol,
+  binding,
   service,
   model,
   update,
@@ -650,6 +758,8 @@ function ModelParameters({
   model: CatalogModel;
   update: (field: keyof CatalogModel, value: unknown) => void;
   managed: boolean;
+  protocol: string;
+  binding: string;
 }) {
   const { t } = useTranslation();
   const language = service === "llm" || service === "task";
@@ -685,37 +795,47 @@ function ModelParameters({
       {language && (
         <div className="space-y-4">
           <div className="max-w-md">
-            <div className="space-y-1.5">
-              <p className="flex min-h-5 items-center text-[13px] font-medium">
-                {t("Reasoning effort")}
-              </p>
-              <select
-                aria-label={t("Reasoning effort")}
-                className={selectClass}
-                value={model.reasoning_effort || ""}
-                onChange={(e) => update("reasoning_effort", e.target.value)}
-              >
-                <option value="">{t("Default")}</option>
-                {[
-                  ...new Set([
-                    ...(model.codex_supported_reasoning_levels || [
-                      "none",
-                      "minimal",
-                      "low",
-                      "medium",
-                      "high",
-                      "xhigh",
-                      "max",
+            {service === "task" ? (
+              <div className="space-y-1.5">
+                <p className="flex min-h-5 items-center text-[13px] font-medium">
+                  {t("Reasoning effort")}
+                </p>
+                <select
+                  aria-label={t("Reasoning effort")}
+                  className={selectClass}
+                  value={model.reasoning_effort || ""}
+                  onChange={(e) => update("reasoning_effort", e.target.value)}
+                >
+                  <option value="">{t("Default")}</option>
+                  {[
+                    ...new Set([
+                      ...(model.codex_supported_reasoning_levels || [
+                        "none",
+                        "minimal",
+                        "low",
+                        "medium",
+                        "high",
+                        "xhigh",
+                        "max",
+                      ]),
+                      ...(model.reasoning_effort ? [model.reasoning_effort] : []),
                     ]),
-                    ...(model.reasoning_effort ? [model.reasoning_effort] : []),
-                  ]),
-                ].map((v) => (
-                  <option key={v} value={v}>
-                    {v}
-                  </option>
-                ))}
-              </select>
-            </div>
+                  ].map((v) => (
+                    <option key={v} value={v}>
+                      {v}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : (
+              <ReasoningLevelSettings
+                protocol={protocol}
+                binding={binding}
+                model={model}
+                onDefaultChange={(value) => update("reasoning_effort", value)}
+                onLevelsChange={(levels) => update("enabled_reasoning_efforts", levels)}
+              />
+            )}
           </div>
           <details className={`p-3.5 ${subPanelClass}`}>
             <summary className="cursor-pointer select-none rounded text-[13px] font-medium marker:text-[var(--muted-foreground)]">

@@ -14,7 +14,7 @@ Open **Settings** from the gear icon at the bottom of the left sidebar (or from 
 
 | Group | Sections | What it controls |
 | --- | --- | --- |
-| **Personal** | **General**, **Workspace**, **Data migration**, **Appearance**, **Usage statistics** | UI and linked model output language, subject workspaces and storage migration, interface layout (`New` / `Previous` / `Classic`), themes, reading typography, math/code display, and model usage activity. |
+| **Personal** | **General**, **Workspace**, **Data migration**, **Appearance**, **Usage statistics** | UI and linked model output language, subject workspaces and storage migration, interface layout (`New` / `Previous` / `Classic`), themes, reading typography, math/code display, and usage statistics for model calls and other metered calls. |
 | **Models & services** | **Quick setup**, **Model configuration**, **Language models**, **Embedding models**, **Search**, **Voice**, **Multimodal generation** | 3-stage setup wizard and saved provider connections (with **DeepTutor** first), default/background/fallback models, global context window, harness limits, vendor search and web fetch, unified TTS + STT, and unified image + video generation. |
 | **Learning & conversation** | **Conversation**, **Attachments**, **Video Learning**, **Learner profile**, **Learning progress**, **Guardian**, **Memory** | Empty-chat starting points, upload caps (admin), YouTube/Invidious playback (admin), learner profile and guardian controls, reading & learning progress overview (`/settings/progress`), and memory consolidator tuning. |
 | **Features & integrations** | **Tools**, **Partners & agents**, **Knowledge & documents** | Eight user-toggleable built-in tools, 11 subagent connectors, and eight document parsing engines plus the image description model. |
@@ -44,6 +44,14 @@ The workspace policy is an upper bound. Selecting skills or MCP services in a co
 
 A Partner can bind an owner workspace to share its current materials. Manage those materials in the workspace's Resources; configure the Partner's identity, channels, and model from Partners. See [Partners](/docs/channels/).
 
+## Move data to another computer
+
+**Settings → Personal → Data migration** exports selected workspace data as a ZIP. To bring that ZIP to another computer, open the same page there and use **Import from ZIP**: pick the file, wait for the upload and check, review what it contains, name the new workspace, and select **Import**. The import always creates a new workspace owned by the signed-in account; existing workspaces are never changed.
+
+The ZIP is checked before anything is written: every file must match the export manifest, unsafe paths and damaged databases are rejected, and files the manifest does not list are ignored. Archives up to 1 GiB (4 GiB unpacked) are accepted.
+
+This version imports conversations with their attachments, generated outputs, and presented files. Other exported data, such as notebooks, mastery, books, and knowledge bases, is listed as **not imported**. The whole import is refused when a conversation uses a knowledge base, has an unfinished answer, or references a missing attachment, when the ZIP comes from a newer DeepTutor or uses PocketBase, or when this server stores conversations in PocketBase. If an import is interrupted, **Recover migration** under **Recent operations** removes the partially created workspace.
+
 ## Appearance and General
 
 **Settings → Appearance** (`/settings/appearance`) controls the **Interface layout** switcher (**New** Focus layout by default, **Previous**, or **Classic**—also accessible from **Account Menu → Help and documentation**), five built-in themes (**System**, **Default**, **Cream**, **Dark**, and **Glass**, each with a live preview tile), learning text scale and spacing, math rendering in user messages, and **Code blocks** (syntax theme, line numbers, and wrapping).
@@ -52,11 +60,17 @@ The two language toggles live on **Settings → General** (`/settings/general`) 
 
 ![Appearance settings](/screenshots/dev/appearance.png)
 
+### Usage statistics
+
+**Usage statistics** (`/settings/usage`) totals what this account used during the chosen year, per day and per model. Besides model tokens, it lists the other calls DeepTutor makes that can cost money: embeddings, web searches, generated images and videos, speech synthesis and transcription, content moderation, and queries to hosted knowledge bases. Each is counted per call, with what the provider reported (tokens, items, characters, images) and how it is paid for: API key, subscription, local or free.
+
+The figures are measured locally from DeepTutor's own calls. They are not the provider's invoice, and calls that plugins, MCP servers or CLI apps make on their own are not counted. The ledger under `data/user/usage.sqlite3` holds identifiers and counts only, never prompts, keys or replies.
+
 ## Models & services
 
 The **Models & services** group covers every model provider and media capability across seven pages:
 
-- **Quick setup** (`/settings/quick-setup`) — absorbs the previous Connections view. Run the 3-stage wizard (**Provider → Connect → Models**) or manage saved provider connections from the service summary row (**DeepTutor** is listed first alongside ModelGo and SiliconFlow). Enter a vendor key once and reuse it across every service that vendor serves.
+- **Quick setup** (`/settings/quick-setup`) — absorbs the previous Connections view. Run the 3-stage wizard (**Provider → Connect → Models**) or manage saved provider connections from the service summary row (**DeepTutor** is listed first alongside ModelGo, Modelflare, and SiliconFlow). Enter a vendor key once and reuse it across every service that vendor serves.
 - **Model configuration** (`/settings/model-config`) — consolidates default selections, background task overrides, fallback chains, chat context limits, harness limits, and per-feature settings (see below).
 - **Language models** (`/settings/llm`) and **Embedding models** (`/settings/embedding`) — master–detail profiles and model catalogs; credential edits trigger model discovery for bulk import, with automatic detection or manual overrides for tools, images, JSON, and reasoning.
 - **Search** (`/settings/search`) — selects the active web search engine, reuses vendor search endpoints from saved chat connections, supports DeepSeek V4 native search, and configures the web fetch backend.
@@ -119,6 +133,8 @@ MCP servers are **not** here: each account manages its own from **Account Menu �
 Open **Settings → Model configuration → Chat → Agent context window**. The default is **131,072 tokens**. The value applies to the next turn, across providers and model switches. You can connect a model without entering its context length. When provider metadata or the built-in model list gives a smaller capacity, Chat uses the smaller limit for that request and keeps your setting. For an unknown deployment with no metadata, choose a window your server can accept.
 
 The window covers input **and** output. Chat targets about 35% for earlier conversation (up to 131,072 tokens). It summarizes older exchanges and keeps recent messages in full when possible. Before each model call, the agent accounts for instructions, tools, history, attachments and the current request. It keeps a 10% safety margin, reserves room for the reply, and shortens older tool results under pressure. If the required input cannot fit, shorten it or remove attachments.
+
+If the last exchange still exceeds the history limit, the Python chat engine reports `history_budget_exceeded` before generating an answer. It keeps the saved messages intact. Start a new chat or shorten the oversized exchange. Increasing the model context window alone may leave the history limit unchanged.
 
 Open **Context window** by the composer to check estimated input, reserved output and free space. Estimates can change after the provider reports usage. In an idle, ordinary chat, **View summary** shows the summary for the selected branch. **Compact history** asks the selected model to summarize older messages, which can incur model charges. It keeps the latest exchange and the original conversation. Editing or deleting an earlier message can invalidate a summary.
 

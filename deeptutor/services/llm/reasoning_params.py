@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from deeptutor.core.reasoning_efforts import normalize_reasoning_effort
+from deeptutor.core.reasoning_efforts import VALID_REASONING_EFFORTS, normalize_reasoning_effort
 from deeptutor.services.llm.thinking_levels import nearest_level, vendor_levels
 
 #: Reasoning level to ask for on a second attempt, after a first one spent its
@@ -62,6 +62,13 @@ _MINIMAL_NOT_OFF_PATTERNS: dict[str, tuple[str, ...]] = {
 _NONE_OFF_MINIMAL_REJECTED_PATTERNS: dict[str, tuple[str, ...]] = {
     "gemini": ("gemini-3.8",),
 }
+# A custom GLM endpoint may reject reasoning_effort="none" on report turns.
+# Only infer the native off switch for these known hybrid models. Forced
+# thinking models use vendor_levels, while gateways can own their own protocol.
+# https://docs.bigmodel.cn/cn/guide/capabilities/thinking-mode
+_GLM_HYBRID_MODELS = frozenset(
+    {"glm-4.5", "glm-4.5-air", "glm-4.6", "glm-4.7", "glm-5", "glm-5.1", "glm-5.2"}
+)
 _CUSTOM_MODEL_THINKING_STYLES: tuple[tuple[tuple[str, ...], str], ...] = (
     (("qwen4", "qwen3", "qwen-3", "qwq", "qwen-plus"), "enable_thinking"),
     (("deepseek-v4-pro", "deepseek-reasoner", "deepseek-r1"), "thinking_type"),
@@ -225,6 +232,8 @@ def build_openai_compatible_reasoning_kwargs(
     ``custom`` bindings need model-family inference because their endpoint is
     user supplied and therefore cannot be identified by provider name alone.
     """
+    if reasoning_effort == "":
+        return {}
     provider_name = _spec_name(spec, binding)
     model_name = model or ""
     if provider_name == "minimax":
@@ -246,13 +255,18 @@ def build_openai_compatible_reasoning_kwargs(
         and reasoning_effort in {"none", "minimal", "minimum"}
     ):
         return {}
-    if reasoning_effort == "":
-        return {}
     thinking_style = str(getattr(spec, "thinking_style", "") or "")
     patterns = tuple(getattr(spec, "reasoning_model_patterns", ()) or ())
 
     if not thinking_style:
         thinking_style = _PROVIDER_THINKING_STYLES.get(provider_name, "")
+    if (
+        not thinking_style
+        and provider_name in {"custom", "openai_compatible"}
+        and (reasoning_effort or "").strip().lower() == "none"
+        and model_name.lower().removeprefix("z-ai/") in _GLM_HYBRID_MODELS
+    ):
+        thinking_style = "thinking_type"
     if not patterns:
         patterns = _PROVIDER_REASONING_PATTERNS.get(provider_name, ())
     # Infer style from the model id when the binding has none of its own —
@@ -373,7 +387,6 @@ _BINARY_MINIMAL_OFF_PROVIDERS = frozenset(
         "minimax",
     }
 )
-_VALID_WIRE_EFFORTS = frozenset({"none", "minimal", "low", "medium", "high", "xhigh", "max"})
 _R1_TOKEN_RE = re.compile(r"(?:^|[^a-z0-9])r1(?:$|[^a-z0-9])")
 
 
@@ -428,13 +441,61 @@ def _default_toggle_on(
     return False
 
 
+def conversation_levels(
+    provider: str, model: str, *, responses: bool = False, api_format: str | None = None
+) -> tuple[str, ...] | None:
+    """Wire choices the adapter can distinguish. Unknown aliases remain configurable."""
+    from deeptutor.services.provider_registry import find_by_name
+
+    if provider == "openai_codex":
+        return None
+    known = vendor_levels(provider, model)
+    if known:
+        return tuple(known)
+    if responses:
+        return tuple(level for level in VALID_REASONING_EFFORTS if level != "none")
+    if provider in {"anthropic", "custom_anthropic"} or (
+        provider == "custom" and api_format == "anthropic"
+    ):
+        # Older Messages models use three token budgets plus disabled thinking.
+        return ("none", "low", "medium", "high")
+    if provider in {"minimax", "minimax_anthropic"} and model.lower() == "minimax-m3":
+        return ("none", "high")
+    if _is_qwen_instruct(model.lower()):
+        return ()
+    return binary_effort_levels(find_by_name(provider), provider, model)
+
+
+def binary_effort_levels(spec: Any, provider: str, model: str) -> tuple[str, str] | None:
+    """Use the request mapper's own model-family inference for binary controls."""
+    if spec is None or spec.backend in {"openai_compat", "azure_openai"}:
+        mapped = build_openai_compatible_reasoning_kwargs(
+            spec=spec, binding=provider, model=model, reasoning_effort="high"
+        )
+        # Custom R1 gateways use the thinking switch even when the generic
+        # mapper also forwards an effort. V4 Pro supports distinct efforts.
+        custom_r1 = provider == "custom" and "deepseek-r1" in model.lower()
+        if mapped.get("extra_body") and (custom_r1 or "reasoning_effort" not in mapped):
+            return ("minimal", "high")
+    return None
+
+
+def control_levels(control: dict[str, Any]) -> list[str]:
+    if control["mode"] == "toggle":
+        return [control["off_value"], control["on_value"]]
+    return control.get("levels", [])
+
+
 def resolve_reasoning_control(
     provider: str | None,
     model: str | None,
     *,
     supported_reasoning_efforts: list[str] | tuple[str, ...] | None = None,
+    enabled_reasoning_efforts: list[str] | tuple[str, ...] | None = None,
     declared_reasoning: bool | None = None,
     configured_effort: str | None = None,
+    responses: bool = False,
+    api_format: str | None = None,
 ) -> dict[str, Any]:
     """Single source of truth for how the UI controls reasoning for a model.
 
@@ -446,20 +507,56 @@ def resolve_reasoning_control(
     if declared_reasoning is False:
         return {"mode": "none"}
 
-    # 1. Live provider-advertised levels (e.g. OpenAI Codex OAuth) always win.
+    canonical = (provider or "").strip().lower().replace("-", "_")
+    resolved_provider = _REASONING_CONTROL_ALIASES.get(canonical, canonical)
+    model_name = (model or "").strip().lower()
+
+    known_levels = vendor_levels(resolved_provider, model_name)
+    limits = conversation_levels(
+        resolved_provider, model_name, responses=responses, api_format=api_format
+    )
+    # Responses cannot send a generic "none". Keep only representable choices
+    # even before the user saves an explicit selection.
+    if responses and limits is not None:
+        if supported_reasoning_efforts is None and enabled_reasoning_efforts is None:
+            inferred = resolve_reasoning_control(
+                provider, model, declared_reasoning=declared_reasoning
+            )
+            supported_reasoning_efforts = control_levels(inferred)
+    elif known_levels and resolved_provider != "openai_codex":
+        supported_reasoning_efforts = [
+            level
+            for level in known_levels
+            if supported_reasoning_efforts is None or level in supported_reasoning_efforts
+        ]
+
+    # Explicit selections restrict the conversation menu. Live capabilities
+    # still cap the user's selection; inferred defaults apply only when unset.
+    if enabled_reasoning_efforts is not None:
+        enabled = {str(raw).strip().lower() for raw in enabled_reasoning_efforts}
+        source = supported_reasoning_efforts
+        if source is None:
+            source = enabled_reasoning_efforts
+        supported_reasoning_efforts = [raw for raw in source if str(raw).strip().lower() in enabled]
+
+    # The runtime accepts legacy Off as an alias for minimal before the first edit.
+    if limits == ("minimal", "high") and enabled_reasoning_efforts is None:
+        limits = (*limits, "none")
+
+    # Advertised and enabled levels must both fit the active transport.
     if supported_reasoning_efforts is not None:
         levels: list[str] = []
         for raw in supported_reasoning_efforts:
             val = str(raw).strip().lower()
-            if val in _VALID_WIRE_EFFORTS and val not in levels:
+            if (
+                val in VALID_REASONING_EFFORTS
+                and val not in levels
+                and (limits is None or val in limits)
+            ):
                 levels.append(val)
         if not levels:
             return {"mode": "none"}
         return {"mode": "levels", "levels": levels}
-
-    canonical = (provider or "").strip().lower().replace("-", "_")
-    resolved_provider = _REASONING_CONTROL_ALIASES.get(canonical, canonical)
-    model_name = (model or "").strip().lower()
 
     # Qwen Instruct variants never emit thinking controls on OpenAI-compatible
     # paths; hide the toggle unless the user explicitly declared reasoning=True.
@@ -467,7 +564,6 @@ def resolve_reasoning_control(
         return {"mode": "none"}
 
     # 2. Known multi-level model families.
-    known_levels = vendor_levels(resolved_provider, model_name)
     if known_levels:
         return {"mode": "levels", "levels": list(known_levels)}
 
@@ -604,7 +700,9 @@ def strip_reasoning_kwargs(request_kwargs: dict[str, Any]) -> dict[str, Any]:
 __all__ = [
     "RETRY_REASONING_EFFORT",
     "THINKING_OFF_EFFORTS",
+    "binary_effort_levels",
     "build_openai_compatible_reasoning_kwargs",
+    "conversation_levels",
     "default_reasoning_effort_for",
     "has_reasoning_kwargs",
     "is_adaptive_minimax",

@@ -17,6 +17,7 @@ from deeptutor.core.assessment import AssessmentResult
 from deeptutor.core.turn_request import LLMSelection, TurnRequest
 from deeptutor.modules.catalog import module_enabled
 from deeptutor.response_languages import validate_reply_language_override
+from deeptutor.services.model_selection.llm import composer_reasoning
 from deeptutor.services.session import (
     SQLiteSessionStore,
     get_session_store,
@@ -184,6 +185,7 @@ class SubmissionReplacementResponse(BaseModel):
 @router.post("/submission-replacement", response_model=SubmissionReplacementResponse)
 async def replace_submission(body: SubmissionReplacementRequest):
     """Resolve admission atomically before an edited retry is sent."""
+    reasoning_token = composer_reasoning.set(True)
     try:
         return await _turn_application_service().replace_submission(
             body.original_submission_id, body.request, start=True
@@ -192,6 +194,8 @@ async def replace_submission(body: SubmissionReplacementRequest):
         raise HTTPException(status_code=501, detail=str(exc)) from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    finally:
+        composer_reasoning.reset(reasoning_token)
 
 
 class SessionRenameRequest(BaseModel):
@@ -401,14 +405,22 @@ async def list_sessions(
         # surface lists the request's own workspace.
         from deeptutor.services.workspace.navigation import session_index
 
-        return await session_index(limit, offset)
+        return await session_index(limit, offset, project_sessions=resolve_mastery_history)
     store = get_session_store()
     sessions = await store.list_sessions(
         limit=limit,
         offset=offset,
         **({"workspace_id": workspace_id} if workspace_id is not None else {}),
     )
-    return {"sessions": _with_source_workspace(sessions)}
+    return {"sessions": _with_source_workspace(await resolve_mastery_history(sessions))}
+
+
+async def resolve_mastery_history(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    if not rows or not module_enabled("mastery"):
+        return rows
+    from deeptutor.learning.history import resolve_mastery_history as resolve
+
+    return await resolve(rows)
 
 
 def _with_source_workspace(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -430,7 +442,7 @@ async def search_sessions(
         raise HTTPException(status_code=400, detail="Search query cannot be empty")
     result = await get_session_store().search_sessions(q, limit=limit, offset=offset)
     return {
-        "sessions": _with_source_workspace(result["sessions"]),
+        "sessions": _with_source_workspace(await resolve_mastery_history(result["sessions"])),
         "total": result["total"],
         "limit": limit,
         "offset": offset,
@@ -745,7 +757,7 @@ async def list_recycle_bin(
 ):
     store = get_session_store()
     sessions = await store.list_deleted_sessions(limit=limit, offset=offset)
-    return {"sessions": sessions}
+    return {"sessions": await resolve_mastery_history(sessions)}
 
 
 @router.post("/{session_id}/migrate-watching")
@@ -784,7 +796,7 @@ async def get_session(session_id: str):
     )
     _redact_private_message_metadata(session.get("messages", []))
     _truncate_oversized_events(session.get("messages", []))
-    return session
+    return (await resolve_mastery_history([session]))[0]
 
 
 async def _history_response(operation):
@@ -844,7 +856,7 @@ async def get_session_organization(session_id: str):
     session = await store.get_session(session_id)
     if session is None:
         raise HTTPException(status_code=404, detail="Session not found")
-    return {"session": session}
+    return {"session": (await resolve_mastery_history([session]))[0]}
 
 
 @router.get("/{session_id}/threads")
@@ -1268,7 +1280,10 @@ async def record_quiz_results(session_id: str, payload: QuizResultsRequest):
     try:
         notebook_count = await store.upsert_notebook_entries(
             session_id,
-            [{**item.model_dump(), "turn_id": payload.turn_id} for item in payload.answers],
+            [
+                {**item.model_dump(), "turn_id": payload.turn_id, "_quiz_summary": True}
+                for item in payload.answers
+            ],
         )
     except Exception:
         logger.warning(

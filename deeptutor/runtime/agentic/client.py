@@ -31,12 +31,14 @@ from deeptutor.services.llm.exceptions import (
     LLMProviderTransportError,
 )
 from deeptutor.services.llm.openai_http_client import (
+    apply_session_header,
     openai_sdk_client_kwargs,
     sanitize_invalid_ssl_env,
 )
 from deeptutor.services.llm.reasoning_params import (
     build_openai_compatible_reasoning_kwargs,
     is_adaptive_minimax,
+    strip_reasoning_kwargs,
 )
 from deeptutor.services.provider_registry import (
     api_format_for_provider,
@@ -181,7 +183,7 @@ def _build_openai_client(
             provider_name=config.binding,
             wire_api="responses",
         )
-        return _ProviderOpenAIAdapter(responses_provider)
+        return _ProviderOpenAIAdapter(responses_provider, config.reasoning_effort)
     if spec and wire_api != "chat_completions":
         native_adapter = _build_native_provider_adapter(config, spec, backend)
         if native_adapter is not None:
@@ -206,10 +208,12 @@ def _build_openai_client(
                 **sdk_kwargs,
             )
         )
-    return _sanitize_chat_client(AsyncOpenAI(**sdk_kwargs))
+    return _sanitize_chat_client(
+        AsyncOpenAI(**sdk_kwargs), session_header=spec.session_header if spec else ""
+    )
 
 
-def _sanitize_chat_client(client: Any) -> Any:
+def _sanitize_chat_client(client: Any, *, session_header: str = "") -> Any:
     """Project internal replay state before a raw SDK request crosses the wire.
 
     Agent loops call the SDK directly, bypassing the services provider's
@@ -225,7 +229,8 @@ def _sanitize_chat_client(client: Any) -> Any:
         )
 
         request = dict(kwargs)
-        request.pop("deeptutor_session_id", None)
+        session_id = request.pop("deeptutor_session_id", None)
+        apply_session_header(request, session_header, session_id)
         if "messages" in request:
             request["messages"] = OpenAICompatProvider._sanitize_messages(request["messages"])
         return await create(**request)
@@ -241,8 +246,10 @@ class _KeyRotatingCompletions:
 
     async def create(self, **kwargs: Any) -> Any:
         attempts = max(2, len(self._key_pool))
+        tried_keys: set[str] = set()
         for attempt in range(attempts):
-            api_key = self._key_pool.next()
+            api_key = self._key_pool.next(exclude=tried_keys)
+            tried_keys.add(api_key)
             try:
                 return await self._clients[api_key].chat.completions.create(**kwargs)
             except Exception as exc:
@@ -259,7 +266,11 @@ class _KeyRotatingCompletions:
 
 class _KeyRotatingClient:
     def __init__(self, key_pool: KeyPool, clients: dict[str, Any]) -> None:
+        self._key_pool = key_pool
         self._clients = clients
+        self._has_reasoning_default = any(
+            getattr(client, "_has_reasoning_default", False) for client in clients.values()
+        )
         self._threads_session_id = any(
             getattr(client, "_threads_session_id", False) for client in clients.values()
         )
@@ -286,6 +297,31 @@ def _schedule_client_close(client: Any, loop: asyncio.AbstractEventLoop) -> None
     loop.create_task(_close())
 
 
+def _client_for_turn(client: Any, config: LLMClientConfig) -> Any:
+    """Share pooled transports and key cooldowns with turn-local native defaults."""
+
+    from deeptutor.services.llm.provider_core.anthropic_provider import AnthropicProvider
+
+    def bind(current: Any) -> Any:
+        if isinstance(current, _KeyRotatingClient):
+            return _KeyRotatingClient(
+                current._key_pool, {key: bind(inner) for key, inner in current._clients.items()}
+            )
+        if isinstance(current, _ProviderOpenAIAdapter) and (
+            isinstance(current._provider, AnthropicProvider)
+            or getattr(current._provider, "_wire_api", None) == "responses"
+        ):
+            return _ProviderOpenAIAdapter(current._provider, config.reasoning_effort)
+        return current
+
+    view = bind(client)
+    if view is client:
+        return client
+    from deeptutor.services.llm.metrics import instrument_client
+
+    return instrument_client(view, model=config.model or "", provider=config.binding)
+
+
 def build_openai_client(config: LLMClientConfig) -> Any:
     """Return a bounded, event-loop-local OpenAI-compatible client.
 
@@ -310,7 +346,7 @@ def build_openai_client(config: LLMClientConfig) -> Any:
         cached = _agentic_client_pool.get(key)
         if cached is not None:
             _agentic_client_pool.move_to_end(key)
-            return cached
+            return _client_for_turn(cached, config)
         client = instrument_client(
             _build_openai_client(config, disable_ssl_verify=disable_ssl_verify),
             model=config.model or "",
@@ -321,7 +357,7 @@ def build_openai_client(config: LLMClientConfig) -> Any:
         while len(_agentic_client_pool) > _AGENTIC_CLIENT_POOL_MAXSIZE:
             _, evicted = _agentic_client_pool.popitem(last=False)
             _schedule_client_close(evicted, loop)
-        return client
+        return _client_for_turn(client, config)
 
 
 async def close_agentic_client_pool() -> None:
@@ -392,7 +428,7 @@ def _build_anthropic_adapter(config: LLMClientConfig, spec: Any) -> Any:
         supports_prompt_caching=spec.supports_prompt_caching,
         binding=spec.name,
     )
-    return _ProviderOpenAIAdapter(anthropic_provider)
+    return _ProviderOpenAIAdapter(anthropic_provider, config.reasoning_effort)
 
 
 def _build_codex_adapter(config: LLMClientConfig, spec: Any) -> Any:
@@ -488,8 +524,10 @@ def _build_native_provider_adapter(
 class _ProviderOpenAIAdapter:
     """OpenAI chat-completions facade backed by a native provider."""
 
-    def __init__(self, provider: Any):
+    def __init__(self, provider: Any, reasoning_effort: str | None = None):
         self._provider = provider
+        self._reasoning_effort = reasoning_effort
+        self._has_reasoning_default = reasoning_effort is not None
         self._threads_session_id = provider.__class__.__name__ != "AnthropicProvider"
         self.chat = SimpleNamespace(completions=SimpleNamespace(create=self._create_completion))
 
@@ -524,6 +562,13 @@ class _ProviderOpenAIAdapter:
                 reasoning_effort = "none" if thinking.get("type") == "disabled" else "adaptive"
             if extra_body:
                 kwargs["extra_body"] = extra_body
+        if (
+            getattr(self._provider, "_wire_api", None) == "responses"
+            and self._reasoning_effort is not None
+        ):
+            kwargs = strip_reasoning_kwargs(kwargs)
+        if reasoning_effort is None:
+            reasoning_effort = self._reasoning_effort
         kwargs.pop("stream_options", None)
 
         if stream:
@@ -673,6 +718,9 @@ class _ProviderOpenAIStream:
             return
         message = str(getattr(response, "content", "") or "").strip()
         detail = message or "The model provider returned an error."
+        meta = getattr(response, "provider_specific_fields", None)
+        if isinstance(meta, dict) and meta.get("error_category") == "transport":
+            raise LLMProviderTransportError(detail, partial_response=self._emitted_content)
         # A provider may narrow the marker list; fall back to the shared one
         # rather than treating an unclassifiable failure as permanent, which
         # would skip a retry that the base policy would have granted.
@@ -837,19 +885,23 @@ def build_completion_kwargs(
     max_tokens: int,
     binding: str | None = None,
     reasoning_effort: str | None = None,
+    wire_api: str | None = None,
     context_window: int | None = None,
 ) -> dict[str, Any]:
     """Compose temperature + per-model token-limit kwargs into one dict."""
     kwargs: dict[str, Any] = {"temperature": temperature}
     if model:
         kwargs.update(get_token_limit_kwargs(model, max_tokens, context_window=context_window))
-    kwargs.update(
-        build_provider_extra_kwargs(
-            binding=binding,
-            model=model,
-            reasoning_effort=reasoning_effort,
+    # A chat-only thinking switch would lose the effort of a repair step.
+    if wire_api == "responses":
+        if reasoning_effort is not None:
+            kwargs["reasoning_effort"] = reasoning_effort
+    else:
+        kwargs.update(
+            build_provider_extra_kwargs(
+                binding=binding, model=model, reasoning_effort=reasoning_effort
+            )
         )
-    )
     # Apply model-intrinsic overrides last, matching OpenAICompatProvider. A
     # None value drops the parameter instead of serialising JSON null.
     spec = find_by_name(binding)
@@ -859,6 +911,33 @@ def build_completion_kwargs(
         else:
             kwargs[key] = value
     return kwargs
+
+
+def request_reasoning_effort(
+    kwargs: dict[str, Any], client: Any, configured: str | None
+) -> str | None:
+    """Read request intent, without inferring an omitted provider default."""
+    extra = kwargs.get("extra_body")
+    if not isinstance(extra, dict):
+        extra = {}
+    effort = extra.get("reasoning_effort", kwargs.get("reasoning_effort"))
+    if effort is None and isinstance(extra.get("reasoning"), dict):
+        effort = extra["reasoning"].get("effort")
+    if effort is None and getattr(client, "_has_reasoning_default", False) is True:
+        effort = configured
+    # A switch can survive removal of a named level on retry. Never infer
+    # a particular intensity from "thinking enabled" alone.
+    if effort is None and "enable_thinking" in extra:
+        effort = configured
+    if effort is None and isinstance(extra.get("thinking"), dict):
+        if extra["thinking"].get("type") == "disabled" and configured in ("none", "minimal"):
+            effort = configured
+        elif (
+            str(kwargs.get("model")).lower() == "minimax-m3"
+            and extra["thinking"].get("type") == "adaptive"
+        ):
+            effort = configured
+    return effort if isinstance(effort, str) and effort else None
 
 
 def build_provider_extra_kwargs(

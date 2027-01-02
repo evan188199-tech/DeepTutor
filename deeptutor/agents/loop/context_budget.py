@@ -72,6 +72,7 @@ class LLMRequestSnapshot:
     tool_schemas: list[dict[str, Any]] = field(default_factory=list)
     runtime_snapshots: dict[int, str] = field(default_factory=dict)
     plan: RequestPlan | None = None
+    reasoning_effort: str | None = None
 
 
 def runtime_snapshot_positions(messages: Sequence[dict[str, Any]]) -> dict[int, str]:
@@ -98,6 +99,8 @@ def resolve_window_info(
     context_window: Any = None,
     model: str = "",
     max_tokens: Any = None,
+    binding: str | None = None,
+    base_url: str | None = None,
 ) -> ContextWindowInfo:
     """Resolve the turn's window and report how it was obtained.
 
@@ -115,11 +118,13 @@ def resolve_window_info(
     configured = coerce_positive_int(context_window)
     if configured is not None:
         return ContextWindowInfo(window=configured, estimated=False)
-    known = known_context_window(model)
+    known = known_context_window(model, binding=binding, base_url=base_url)
     if known is not None:
         return ContextWindowInfo(window=known, estimated=False)
     return ContextWindowInfo(
-        window=resolve_effective_context_window(model=model, max_tokens=max_tokens),
+        window=resolve_effective_context_window(
+            model=model, max_tokens=max_tokens, binding=binding, base_url=base_url
+        ),
         estimated=True,
     )
 
@@ -170,6 +175,8 @@ def build_context_budget(
     loaded_deferred_names: Iterable[str] = (),
     deferred_tool_count: int = 0,
     counter: TokenCounter | None = None,
+    binding: str | None = None,
+    base_url: str | None = None,
 ) -> dict[str, Any] | None:
     """Break the turn's last real request down into context-window segments.
 
@@ -186,6 +193,8 @@ def build_context_budget(
             loaded_deferred_names=loaded_deferred_names,
             deferred_tool_count=deferred_tool_count,
             counter=counter or _default_counter(),
+            binding=binding,
+            base_url=base_url,
         )
     except Exception:
         logger.warning("context budget measurement failed", exc_info=True)
@@ -202,6 +211,8 @@ def _build(
     loaded_deferred_names: Iterable[str],
     deferred_tool_count: int,
     counter: TokenCounter,
+    binding: str | None = None,
+    base_url: str | None = None,
 ) -> dict[str, Any]:
     from deeptutor.services.session.model_history import SUMMARY_SNAPSHOT_NAME
 
@@ -251,6 +262,8 @@ def _build(
         context_window=context_window,
         model=model,
         max_tokens=max_tokens,
+        binding=binding,
+        base_url=base_url,
     )
     return {
         "window": window.window,

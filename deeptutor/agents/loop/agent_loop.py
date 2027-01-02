@@ -41,7 +41,7 @@ import logging
 import os
 from time import monotonic
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from deeptutor.agents._shared.capability_result import emit_capability_result
 from deeptutor.agents.loop.ask_user_drafts import AskUserDraftEmitter
@@ -66,6 +66,7 @@ from deeptutor.agents.loop.provider_visibility import (
 from deeptutor.agents.loop.request_plan import ContextOverflow, RequestPlan
 from deeptutor.core.context import UnifiedContext
 from deeptutor.core.trace import build_trace_metadata, merge_trace_metadata, new_call_id
+from deeptutor.runtime.agentic.chain_client import reasoning_effort_retry_kwargs
 from deeptutor.runtime.agentic.messages import (
     image_content_hashes,
     with_transient_model_messages,
@@ -95,14 +96,14 @@ from deeptutor.services.llm.multimodal import (
     strip_image_parts_inplace,
 )
 from deeptutor.services.llm.request_compat import (
+    apply_reasoning_effort_tools_retry,
     is_forced_tool_choice_unsupported,
     is_image_input_unsupported,
-    is_reasoning_effort_tools_incompatible,
     is_stream_options_unsupported,
     is_tool_schema_unsupported,
     is_transient_transport_error,
     logged_error_text,
-    without_reasoning_effort,
+    reasoning_effort_tools_retry_mode,
 )
 from deeptutor.services.llm.stream_timeout import get_stream_idle_timeout_seconds
 from deeptutor.services.llm.usage_frame import usage_breakdown
@@ -256,7 +257,7 @@ class AgentLoop:
         # Set when the provider refused native schemas this turn. Recorded on
         # the model turn so the next turn keeps the text manifest snapshot.
         self._tool_schemas_rejected = False
-        self._drop_reasoning_effort_with_tools = False
+        self._reasoning_effort_tools_mode: Literal["omit", "none"] | None = None
         # #1611: retrieved pixels belong to this turn's requests, never to
         # durable history. Both loop engines share the same ordering/budget.
         self._transient_model_messages: list[dict[str, Any]] = []
@@ -348,6 +349,10 @@ class AgentLoop:
         if outcome.provider_response_state is not None:
             self.context.runtime.provider_response_state = outcome.provider_response_state
 
+        if outcome.completed and outcome.final_text:
+            from deeptutor.services.workspace.linked_presentation import publish_linked_outputs
+
+            await asyncio.to_thread(publish_linked_outputs, self.context, state, outcome.final_text)
         if state.sources:
             await self.stream.sources(
                 state.sources,
@@ -1056,8 +1061,10 @@ class AgentLoop:
         if self.pipeline.usage is not None:
             kwargs["stream_options"] = {"include_usage": True}
         if tool_schemas:
-            if self._drop_reasoning_effort_with_tools:
-                trimmed = without_reasoning_effort(kwargs)
+            if self._reasoning_effort_tools_mode is not None:
+                trimmed = apply_reasoning_effort_tools_retry(
+                    kwargs, self._reasoning_effort_tools_mode, client=self.client
+                )
                 if trimmed is not None:
                     kwargs = trimmed
             kwargs["tools"] = tool_schemas
@@ -1239,6 +1246,7 @@ class AgentLoop:
                     await task
 
             response_stream = None
+            received_chunk = False
             try:
                 sent_content = [message.get("content") for message in kwargs["messages"]]
                 sent_had_images = has_image_parts(kwargs["messages"])
@@ -1272,6 +1280,7 @@ class AgentLoop:
                         if "content" in accepted and accepted["content"] is not sent:
                             original["content"] = accepted["content"]
                 async for chunk in _bounded_stream_chunks(response_stream):
+                    received_chunk = True
                     usage = getattr(chunk, "usage", None)
                     if usage is not None:
                         usage_seen = usage
@@ -1412,6 +1421,21 @@ class AgentLoop:
                     )
                 raise
             except Exception as exc:
+                # Native providers may reject the request on the first read.
+                # Never replay a stream once it has produced a chunk.
+                if (
+                    response_stream is not None
+                    and not received_chunk
+                    and not output_emitted
+                    and kwargs.get("tools")
+                    and self._reasoning_effort_tools_mode is None
+                    and (mode := reasoning_effort_tools_retry_mode(exc))
+                ):
+                    retry_kwargs = reasoning_effort_retry_kwargs(self.client, kwargs, mode)
+                    if retry_kwargs is not None:
+                        self._reasoning_effort_tools_mode = mode
+                        kwargs = retry_kwargs
+                        continue
                 if isinstance(exc, ContextOverflow):
                     raise
                 if not output_emitted and (
@@ -1629,6 +1653,8 @@ class AgentLoop:
             usage_seen,
             input_chars=sum(message_content_chars(message) for message in messages),
             output_chars=output_chars,
+            agent_name=self.source,  # per-stage usage attribution
+            stage=stage,
         )
 
         tool_calls = tool_acc.collected()
@@ -1799,6 +1825,20 @@ class AgentLoop:
             ),
         )
 
+    async def _create_completion(self, kwargs: dict[str, Any]) -> Any:
+        """Capture the accepted attempt, including retries that replace kwargs."""
+        from deeptutor.runtime.agentic.chain_client import ChainClient
+        from deeptutor.runtime.agentic.client import request_reasoning_effort
+
+        response = await self.client.chat.completions.create(**kwargs)
+        if self._last_request is not None:
+            self._last_request.reasoning_effort = (
+                self.client.last_reasoning_effort
+                if isinstance(self.client, ChainClient)
+                else request_reasoning_effort(kwargs, self.client, self.pipeline.reasoning_effort)
+            )
+        return response
+
     async def _single_shot_stream(self, kwargs: dict[str, Any]) -> Any:
         """Serve a non-streaming endpoint through the streaming consumer.
 
@@ -1810,7 +1850,7 @@ class AgentLoop:
         request = dict(kwargs)
         request["stream"] = False
         request.pop("stream_options", None)
-        response = await self.client.chat.completions.create(**request)
+        response = await self._create_completion(request)
         return _single_chunk_stream(response)
 
     async def _create_response_stream(
@@ -1820,6 +1860,7 @@ class AgentLoop:
         stage: str,
         *,
         request_source: tuple[list[dict[str, Any]], list[dict[str, Any]]] | None = None,
+        reasoning_retry_used: bool = False,
     ) -> Any:
         if kwargs.get("stream") and not supports_streaming(
             self.pipeline.binding, self.pipeline.model
@@ -1830,7 +1871,7 @@ class AgentLoop:
             # instead of answering in one piece.
             return await self._single_shot_stream(kwargs)
         try:
-            return await self.client.chat.completions.create(**kwargs)
+            return await self._create_completion(kwargs)
         except Exception as exc:
             if (
                 kwargs.get("tools")
@@ -1841,24 +1882,36 @@ class AgentLoop:
                 # the schemas themselves. Keep the tool surface and its cache.
                 retry_kwargs = {**kwargs, "tool_choice": "auto"}
                 return await self._create_response_stream(
-                    retry_kwargs, trace_meta, stage, request_source=request_source
+                    retry_kwargs,
+                    trace_meta,
+                    stage,
+                    request_source=request_source,
+                    reasoning_retry_used=reasoning_retry_used,
                 )
-            if kwargs.get("tools") and is_reasoning_effort_tools_incompatible(exc):
-                # Some endpoints reject ``reasoning_effort`` together with
-                # ``tools`` even though native tool calling works without it
-                # (#2439). Drop ``reasoning_effort`` first so tools stay intact.
-                retry_kwargs = without_reasoning_effort(kwargs)
+            if kwargs.get("tools") and (mode := reasoning_effort_tools_retry_mode(exc)):
+                # Keep tools, but use an explicit non-reasoning effort when the
+                # provider rejects its default rather than the presence of the field.
+                if reasoning_retry_used:
+                    raise
+                retry_kwargs = reasoning_effort_retry_kwargs(self.client, kwargs, mode)
                 if retry_kwargs is not None:
-                    self._drop_reasoning_effort_with_tools = True
                     logger.warning(
                         "provider rejected tools with reasoning_effort for model=%s; "
-                        "retrying without reasoning_effort while keeping tools. error=%s",
+                        "retrying with reasoning mode=%s while keeping tools. error=%s",
                         kwargs.get("model"),
+                        mode,
                         logged_error_text(exc),
                     )
-                    return await self._create_response_stream(
-                        retry_kwargs, trace_meta, stage, request_source=request_source
+                    response = await self._create_response_stream(
+                        retry_kwargs,
+                        trace_meta,
+                        stage,
+                        request_source=request_source,
+                        reasoning_retry_used=True,
                     )
+                    self._reasoning_effort_tools_mode = mode
+                    return response
+                raise
             if kwargs.get("tools") and is_tool_schema_unsupported(exc):
                 # Capture the provider's raw rejection body. Without it there is
                 # no way to tell *which* parameter/shape a new model family
@@ -1902,11 +1955,11 @@ class AgentLoop:
                     )
                 kwargs.clear()
                 kwargs.update(retry_kwargs)
-                return await self.client.chat.completions.create(**kwargs)
+                return await self._create_completion(kwargs)
             if "stream_options" in kwargs and is_stream_options_unsupported(exc):
                 retry_kwargs = dict(kwargs)
                 retry_kwargs.pop("stream_options", None)
-                return await self.client.chat.completions.create(**retry_kwargs)
+                return await self._create_completion(retry_kwargs)
             if is_image_input_unsupported(exc) and should_degrade_to_text(
                 self.pipeline.binding,
                 self.pipeline.model,
@@ -1925,7 +1978,7 @@ class AgentLoop:
                         {"trace_kind": "warning", "image_fallback": True},
                     ),
                 )
-                return await self.client.chat.completions.create(**kwargs)
+                return await self._create_completion(kwargs)
             raise
 
 

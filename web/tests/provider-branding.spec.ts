@@ -27,11 +27,10 @@ describe('provider branding', () => {
     // (FETCH_PROVIDERS), not a brandable search/LLM provider.
     const generic = new Set([
       'none', 'custom', 'custom_anthropic', 'custom_openai_sdk', 'custom_chat', 'y_api',
-      'google_browser_scraper', 'xai', // No bundled verified xAI brand asset yet.
-      'litellm', // No bundled verified LiteLLM brand asset yet.
+      'google_browser_scraper',
       'local',
       // No verified brand asset is bundled for these yet.
-      'kagi', 'linkup', 'parallel', 'qiniu_search', 'serpapi', 'tencent_search', 'tencent_tokenhub',
+      'parallel', 'qiniu_search', 'serpapi', 'tencent_search', 'tencent_tokenhub',
       'valyu', 'vidu',
     ])
     expect(ids.size).toBeGreaterThan(50)
@@ -67,6 +66,7 @@ describe('provider branding', () => {
   it('marks partner and sponsor providers without labelling unrelated providers', () => {
     expect(providerBadge('siliconflow')).toBe('Partner')
     expect(providerBadge('modelgo')).toBe('Sponsor')
+    expect(providerBadge('modelflare')).toBe('Sponsor')
     expect(providerBadge('openai')).toBeUndefined()
     expect(providerBadge('__proto__')).toBeUndefined()
   })

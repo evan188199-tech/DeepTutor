@@ -18,6 +18,7 @@ export const EXTENSION_ENDPOINTS = {
   tools: "/api/settings/enabled-tools",
   workspace: "/api/settings/workspace",
   "video-learning": "/api/settings/video-learning",
+  mastery: "/api/settings/mastery",
   "learner-profile": "/api/auth/profile/learner-profile",
   "document-parsing": "/api/settings/document-parsing",
   mineru: "/api/settings/mineru",
@@ -26,6 +27,7 @@ export const EXTENSION_ENDPOINTS = {
   "chat-consult": "/api/settings/chat-consult",
   "chat-attachments": "/api/settings/chat-attachments",
   "chat-timeout": "/api/settings/chat-response-timeout",
+  "default-persona": "/api/settings/default-persona",
   capabilities: "/api/capabilities/settings",
   memory: "/api/memory/settings",
   network: "/api/settings/network",
@@ -98,7 +100,7 @@ export async function applyExtensionPayload(
   if (payload == null) throw new Error(`Missing settings payload: ${key}`);
   if (key === "codex-reasoning") {
     const { setCodexReasoningEffort } = await import("@/lib/codex-oauth");
-    for (const [model, effort] of Object.entries(payload as Record<string, string | null>)) {
+    for (const [model, effort] of Object.entries(payload as Record<string, Parameters<typeof setCodexReasoningEffort>[1]>)) {
       await setCodexReasoningEffort(model, effort);
     }
     return;
@@ -142,5 +144,10 @@ export async function applyExtensionPayload(
   if (key === "tools") {
     const { invalidateEnabledOptionalToolsCache } = await import("@/lib/tools-settings");
     invalidateEnabledOptionalToolsCache();
+  }
+  if (key === "default-persona") {
+    const { publishDefaultPersona } = await import("@/lib/default-persona");
+    const name = (payload as { default_persona?: unknown }).default_persona;
+    publishDefaultPersona(typeof name === "string" ? name : "");
   }
 }

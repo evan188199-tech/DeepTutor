@@ -216,7 +216,7 @@ it("offers one MiniMax vendor with protocol choices instead of legacy provider a
   expect(within(protocol).getByRole("option", { name: "Anthropic Messages" })).toBeTruthy();
 });
 
-it("places ModelGo beside SiliconFlow with relationship badges and tracked setup links", () => {
+it("places ModelGo and Modelflare before SiliconFlow with relationship badges and tracked setup links", () => {
   render(
     <Harness
       page="llm"
@@ -225,16 +225,19 @@ it("places ModelGo beside SiliconFlow with relationship badges and tracked setup
           { value: "another", label: "Another provider", base_url: "https://example.test/v1" },
           { value: "modelgo", label: "ModelGo", base_url: "https://api.modelgo.ai/v1", api_formats: ["auto", "openai_chat", "openai_responses", "anthropic"], default_api_format: "auto" },
           { value: "siliconflow", label: "SiliconFlow", base_url: "https://api.siliconflow.cn/v1" },
+          { value: "modelflare", label: "Modelflare", base_url: "https://modelflare.dev/v1", api_formats: ["auto", "openai_chat", "openai_responses", "anthropic"], default_api_format: "auto" },
         ],
       }}
     />,
   );
   press("Add model");
-  const [first, second] = within(vendors()).getAllByRole("button");
+  const [first, second, third] = within(vendors()).getAllByRole("button");
   expect(first.textContent).toContain("ModelGo");
   expect(within(first).getByText("Sponsor")).toBeTruthy();
-  expect(second.textContent).toContain("SiliconFlow");
-  expect(within(second).getByText("Partner")).toBeTruthy();
+  expect(second.textContent).toContain("Modelflare");
+  expect(within(second).getByText("Sponsor")).toBeTruthy();
+  expect(third.textContent).toContain("SiliconFlow");
+  expect(within(third).getByText("Partner")).toBeTruthy();
 
   fireEvent.click(first);
   expect(screen.getByLabelText("Provider URL")).toHaveAttribute("placeholder", "https://api.modelgo.ai/v1");
@@ -245,6 +248,28 @@ it("places ModelGo beside SiliconFlow with relationship badges and tracked setup
   expect(screen.getByRole("link", { name: "Configuration documentation" })).toHaveAttribute(
     "href",
     "https://modelgo.ai/docs/quickstart/quickstart/?utm_source=deeptutor&utm_medium=sponsorship&utm_content=app&campaign_id=deeptutor&ad_group_id=app02",
+  );
+});
+
+it("links Modelflare setup to its sponsor sign-up and documentation", () => {
+  render(
+    <Harness
+      page="llm"
+      providerOptions={{
+        llm: [{ value: "modelflare", label: "Modelflare", base_url: "https://modelflare.dev/v1" }],
+      }}
+    />,
+  );
+  press("Add model");
+  pickVendor(/Modelflare/);
+  expect(screen.getByLabelText("Provider URL")).toHaveAttribute("placeholder", "https://modelflare.dev/v1");
+  expect(screen.getByRole("link", { name: "Modelflare website" })).toHaveAttribute(
+    "href",
+    "https://modelflare.dev/sign-up?utm_source=github&utm_campaign=deeptutor",
+  );
+  expect(screen.getByRole("link", { name: "Configuration documentation" })).toHaveAttribute(
+    "href",
+    "https://docs.modelflare.dev/quickstart/?utm_source=github&utm_campaign=deeptutor",
   );
 });
 
@@ -874,4 +899,83 @@ it("keeps small relays under Others, one click away", () => {
   expect(has(/OpenRouter/)).toBe(true);
   fireEvent.change(screen.getByRole("searchbox"), { target: { value: "side" } });
   expect([has(/OpenRouter/), has(/Sidehop/)]).toEqual([false, true]);
+});
+
+it('stores multiple enabled reasoning levels instead of a fixed chat default', () => {
+  live.services.llm.profiles[0].models[1].enabled_reasoning_efforts = [];
+  render(<Harness page="llm" />)
+  fireEvent.click(screen.getByRole('button', { name: /Two.*My account/ }))
+  const editor = screen.getByRole('region', { name: 'Model settings' })
+  fireEvent.click(within(editor).getByRole('checkbox', { name: 'Low' }))
+  fireEvent.click(within(editor).getByRole('checkbox', { name: 'High' }))
+  const model = mocks.settings.draft.services.llm.profiles[0].models[1]
+  expect(model.enabled_reasoning_efforts).toEqual(['low', 'high'])
+  expect(model.reasoning_effort).toBeUndefined()
+})
+
+it('allows switching the default from Auto for models without a built-in effort table', () => {
+  live.services.llm.profiles[0].binding = 'openai'
+  live.services.llm.profiles[0].models[1].model = 'unknown-model'
+  live.services.llm.profiles[0].models[1].enabled_reasoning_efforts = ['low', 'high']
+  render(<Harness page="llm" />)
+  fireEvent.click(screen.getByRole('button', { name: /Two.*My account/ }))
+  const editor = screen.getByRole('region', { name: 'Model settings' })
+  fireEvent.click(within(editor).getByText('Other tasks: default reasoning'))
+  const select = within(editor).getByRole('combobox', { name: 'Provider reasoning mode' })
+  expect(select).toHaveValue('')
+  expect(within(select).getByRole('option', { name: 'Provider default (Auto)' })).toBeTruthy()
+  fireEvent.change(select, { target: { value: 'high' } })
+  expect(select).toHaveValue('high')
+  fireEvent.change(select, { target: { value: 'low' } })
+  expect(select).toHaveValue('low')
+  fireEvent.change(select, { target: { value: '' } })
+  expect(select).toHaveValue('')
+})
+
+it("retains a provider's adaptive mode when enabling chat levels", () => {
+  live.services.llm.profiles[0].models[1].reasoning_effort = "adaptive";
+  render(<Harness page="llm" />);
+  fireEvent.click(screen.getByRole("button", { name: /Two.*My account/ }));
+  const editor = screen.getByRole("region", { name: "Model settings" });
+  fireEvent.click(within(editor).getByText("Other tasks: default reasoning"));
+  expect(within(editor).getByRole("combobox", { name: "Provider reasoning mode" })).toHaveValue("adaptive");
+  fireEvent.click(within(editor).getByRole("checkbox", { name: "Low" }));
+  expect(mocks.settings.draft.services.llm.profiles[0].models[1].reasoning_effort).toBe("adaptive");
+});
+
+it("uses the linked model's Responses connection instead of the profile protocol", () => {
+  const profile = live.services.llm.profiles[0];
+  profile.api_format = "openai_chat";
+  live.connections = [{ ...xai(), provider: "custom", api_format: "openai_responses" }];
+  Object.assign(profile.models[1], {model: "qwen3-test", provider_ref: {connection_id: "x"}});
+  render(<Harness page="llm" />);
+  fireEvent.click(screen.getByRole("button", { name: /Two.*xAI/ }));
+  const editor = within(screen.getByRole("region", { name: "Model settings" }));
+  expect(editor.getByRole("checkbox", { name: "Medium" })).toBeEnabled();
+  expect(editor.getByRole("checkbox", { name: "None" })).toBeDisabled();
+});
+
+it("limits custom Messages models to distinct thinking budgets", () => {
+  const profile = live.services.llm.profiles[0];
+  profile.binding = "custom";
+  profile.api_format = "anthropic";
+  profile.models[1].model = "claude-sonnet-4-6";
+  render(<Harness page="llm" />);
+  fireEvent.click(screen.getByRole("button", { name: /Two.*My account/ }));
+  const editor = within(screen.getByRole("region", { name: "Model settings" }));
+  expect(editor.getByRole("checkbox", { name: "High" })).toBeEnabled();
+  expect(editor.getByRole("checkbox", { name: "Maximum" })).toBeDisabled();
+});
+
+it("preserves the inferred custom toggle when adding a Messages budget", () => {
+  const profile = live.services.llm.profiles[0];
+  profile.binding = "custom";
+  profile.api_format = "anthropic";
+  profile.models[1].model = "unknown-alias";
+  render(<Harness page="llm" />);
+  fireEvent.click(screen.getByRole("button", { name: /Two.*My account/ }));
+  const editor = within(screen.getByRole("region", { name: "Model settings" }));
+  fireEvent.click(editor.getByRole("checkbox", { name: "Low" }));
+  expect(mocks.settings.draft.services.llm.profiles[0].models[1].enabled_reasoning_efforts)
+    .toEqual(["none", "high", "low"]);
 });

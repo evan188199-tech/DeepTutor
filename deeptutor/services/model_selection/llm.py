@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextvars import ContextVar
 from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any
@@ -11,6 +12,11 @@ from deeptutor.services.provider_registry import find_by_name
 
 # Re-exported for existing service-layer importers: the canonical
 # reasoning-effort vocabulary lives in ``deeptutor.core.reasoning_efforts``.
+
+
+# Web turns have a composer where omitting the effort means Auto. CLI and
+# SDK calls have no such implicit choice. The turn task inherits this scope.
+composer_reasoning = ContextVar("composer_reasoning", default=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,7 +105,14 @@ def saved_window_fields(model: dict[str, Any]) -> dict[str, Any]:
     return {"context_window": value, "context_window_source": source} if value else {}
 
 
-def window_option(model: dict[str, Any], output_target: int, global_window: int) -> dict[str, Any]:
+def window_option(
+    model: dict[str, Any],
+    output_target: int,
+    global_window: int,
+    *,
+    binding: str | None = None,
+    base_url: str | None = None,
+) -> dict[str, Any]:
     """Preserve the raw option field for old clients and report the actual agent limit."""
     from deeptutor.services.llm.context_window import (
         configured_model_window,
@@ -111,11 +124,17 @@ def window_option(model: dict[str, Any], output_target: int, global_window: int)
     name = str(model.get("model") or "").strip()
     configured, source = configured_model_window(model)
     effective, source = resolve_chat_window(
-        model=name, global_window=global_window, context_window=configured, source=source
+        model=name,
+        global_window=global_window,
+        context_window=configured,
+        source=source,
+        binding=binding,
+        base_url=base_url,
     )
     limit = known_output_limit(name)
     return {
-        "context_window": configured or default_context_window_for_model(model=name),
+        "context_window": configured
+        or default_context_window_for_model(model=name, binding=binding, base_url=base_url),
         "context_window_source": source,
         "effective_context_window": effective,
         "output_target": cap_output_tokens(output_target, model=name, context_window=effective),
@@ -141,6 +160,24 @@ def declared_reasoning_levels(value: object) -> list[str] | None:
     if not isinstance(value, list):
         return None
     return [str(level).strip().lower() for level in value if str(level).strip()]
+
+
+def reasoning_fields(model: dict[str, Any]) -> dict[str, Any]:
+    """Omit unset lists for every caller, but preserve an explicit empty selection."""
+    fields: dict[str, Any] = {}
+    enabled = model.get("enabled_reasoning_efforts")
+    if isinstance(enabled, list):
+        fields["enabled_reasoning_efforts"] = enabled
+    levels = declared_reasoning_levels(model.get("codex_supported_reasoning_levels"))
+    if levels is not None:
+        fields["supported_reasoning_efforts"] = levels
+    return fields
+
+
+def uses_responses(profile: dict[str, Any]) -> bool:
+    if profile.get("api_format") is not None:
+        return profile["api_format"] == "openai_responses"
+    return profile.get("wire_api") == "responses"
 
 
 def list_llm_options(catalog: dict[str, Any]) -> dict[str, Any]:
@@ -195,13 +232,13 @@ def list_llm_options(catalog: dict[str, Any]) -> dict[str, Any]:
                     profile_id == active_profile_id and model_id == active_model_id
                 ),
             }
-            option.update(window_option(model, output_target, global_window))
+            option.update(
+                window_option(model, output_target, global_window, binding=model_provider)
+            )
+            option.update(reasoning_fields(model))
             reasoning_effort = str(model.get("reasoning_effort") or "").strip().lower()
             if reasoning_effort:
                 option["reasoning_effort"] = reasoning_effort
-            levels = declared_reasoning_levels(model.get("codex_supported_reasoning_levels"))
-            if levels is not None:
-                option["supported_reasoning_efforts"] = levels
             declared = model.get("capabilities") or {}
             for capability in ("reasoning", "vision"):
                 if type(declared.get(capability)) is bool:
@@ -218,8 +255,10 @@ def list_llm_options(catalog: dict[str, Any]) -> dict[str, Any]:
                 model_provider,
                 model_value,
                 supported_reasoning_efforts=option.get("supported_reasoning_efforts"),
+                enabled_reasoning_efforts=option.get("enabled_reasoning_efforts"),
+                responses=uses_responses(effective),
+                api_format=effective.get("api_format"),
                 declared_reasoning=option.get("declared_reasoning"),
-                configured_effort=option.get("reasoning_effort"),
             )
             options.append(option)
 

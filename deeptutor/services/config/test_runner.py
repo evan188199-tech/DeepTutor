@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 from dataclasses import dataclass, field
 import json
 import threading
@@ -8,6 +9,8 @@ from threading import Lock
 import time
 from typing import Any
 from uuid import uuid4
+
+from deeptutor.services.model_selection.reasoning_detection import detect_reasoning_levels
 
 from .catalog_windows import persist_diagnostic_window
 from .context_window_detection import ContextWindowDetectionResult, detect_context_window
@@ -92,7 +95,11 @@ class ConfigTestRunner:
         with self._lock:
             self._runs[run.id] = run
         resolved = catalog or get_model_catalog_service().load()
-        thread = threading.Thread(target=self._run_sync, args=(run, resolved), daemon=True)
+        # Propagate the caller's request context (e.g. the authenticated
+        # user) into the worker thread; owner-scoped lookups inside the
+        # test run resolve credentials for whoever triggered the test.
+        ctx = contextvars.copy_context()
+        thread = threading.Thread(target=ctx.run, args=(self._run_sync, run, resolved), daemon=True)
         thread.start()
         return run
 
@@ -138,7 +145,7 @@ class ConfigTestRunner:
             result_fields = {}
             if service == "llm":
                 detection = asyncio.run(self._test_llm(run, catalog))
-                if not run.cancelled and detection.source == "metadata":
+                if not run.cancelled and detection is not None and detection.source == "metadata":
                     # A diagnostic draft may name an inactive, saved model. The
                     # compare-and-set never applies draft settings or selects it.
                     result_fields["context_window_saved"] = persist_diagnostic_window(
@@ -241,7 +248,7 @@ class ConfigTestRunner:
 
     async def _test_llm(
         self, run: TestRun, catalog: dict[str, Any]
-    ) -> ContextWindowDetectionResult:
+    ) -> ContextWindowDetectionResult | None:
         from deeptutor.services.llm import get_token_limit_kwargs
         from deeptutor.services.llm.config import LLMConfig
         from deeptutor.services.llm.factory import complete_with_config
@@ -266,6 +273,24 @@ class ConfigTestRunner:
             "info", f"Resolved model `{llm_config.model}` with binding `{llm_config.binding}`."
         )
         run.emit("info", f"Request target: {llm_config.base_url}")
+        if run.cancelled:
+            return None
+        model = get_model_catalog_service().get_active_model(catalog, run.service)
+        reasoning = await detect_reasoning_levels(llm_config, model)
+        run.emit(
+            "reasoning_levels",
+            "Read explicit reasoning-level metadata."
+            if reasoning.levels is not None
+            else "Reasoning levels could not be determined from model metadata.",
+            levels=reasoning.levels,
+            selectable_levels=reasoning.selectable_levels,
+            recommended_levels=reasoning.recommended_levels,
+            source=reasoning.source,
+            detected_at=reasoning.detected_at,
+        )
+        if run.cancelled:
+            return None
+
         # Reasoning models spend part of the budget on internal thinking;
         # too tight a cap makes them return empty content. Configurable
         # via diagnostics.llm_probe.max_tokens in agents.yaml.

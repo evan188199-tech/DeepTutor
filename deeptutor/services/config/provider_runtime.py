@@ -32,6 +32,7 @@ from deeptutor.services.videogen.config import VideogenConfig
 from deeptutor.services.voice.config import (
     AUTH_API_KEY_HEADER,
     AUTH_BEARER,
+    AUTH_TOKEN,
     DEFAULT_MAX_INPUT_CHARS,
     STT_BASE64_JSON,
     STT_MULTIPART,
@@ -403,6 +404,14 @@ TTS_PROVIDERS: dict[str, VoiceProviderSpec] = {
         default_model="deepseek-tts",
         default_voice="stella",
     ),
+    # Deepgram Aura: the model id is the voice (aura-2-<name>-<lang>).
+    "deepgram": VoiceProviderSpec(
+        label="Deepgram (Aura)",
+        default_api_base="https://api.deepgram.com/v1",
+        adapter="deepgram_tts",
+        auth_style=AUTH_TOKEN,
+        default_model="aura-2-thalia-en",
+    ),
     "openai": VoiceProviderSpec(
         label="OpenAI",
         default_api_base="https://api.openai.com/v1",
@@ -507,6 +516,13 @@ STT_PROVIDERS: dict[str, VoiceProviderSpec] = {
         default_api_base="https://dashscope.aliyuncs.com/api/v1",
         adapter="dashscope",
         default_model="paraformer-realtime-v2",
+    ),
+    "deepgram": VoiceProviderSpec(
+        label="Deepgram (Nova)",
+        default_api_base="https://api.deepgram.com/v1",
+        adapter="deepgram_stt",
+        auth_style=AUTH_TOKEN,
+        default_model="nova-3",
     ),
     "openai": VoiceProviderSpec(
         label="OpenAI",
@@ -618,6 +634,7 @@ class ResolvedLLMConfig:
     # The active model's explicit capability overrides (see MODEL_CAPABILITY_KEYS).
     capabilities: dict[str, bool] = field(default_factory=dict)
     context_window_source: str | None = None
+    catalog_selection: LLMSelection | None = None
 
 
 @dataclass(slots=True)
@@ -850,6 +867,7 @@ def resolve_llm_runtime_config(
     service: ModelCatalogService | None = None,
     llm_selection: dict[str, Any] | LLMSelection | None = None,
     service_name: str = "llm",
+    conversation_reasoning: bool = False,
 ) -> ResolvedLLMConfig:
     """Resolve active LLM config with TutorBot-style provider matching.
 
@@ -895,6 +913,21 @@ def resolve_llm_runtime_config(
     # no override is present, preserving today's behavior.
     if selection is not None and selection.reasoning_effort:
         reasoning_effort = selection.reasoning_effort
+    enabled_efforts = (model or {}).get("enabled_reasoning_efforts")
+    if conversation_reasoning:
+        # Interactive turns choose an effort per conversation. Background and
+        # indexing calls keep the legacy model default.
+        declared = (model or {}).get("codex_supported_reasoning_levels")
+        allows_reasoning = ((model or {}).get("capabilities") or {}).get("reasoning") is not False
+        requested = selection.reasoning_effort if selection is not None else None
+        reasoning_effort = (
+            requested
+            if requested is not None
+            and allows_reasoning
+            and (not isinstance(enabled_efforts, list) or requested in enabled_efforts)
+            and (not isinstance(declared, list) or requested in declared)
+            else ""
+        )
     active_extra_headers = _to_headers((profile or {}).get("extra_headers"))
     context_window, context_window_source = configured_model_window(model or {})
 
@@ -915,6 +948,18 @@ def resolve_llm_runtime_config(
         api_format = api_format_for_provider(configured_api_format, spec)
     wire_api = wire_api_for_provider(wire_api_from_api_format(api_format), spec)
 
+    if conversation_reasoning and reasoning_effort:
+        from deeptutor.services.llm.reasoning_params import conversation_levels
+
+        limits = conversation_levels(
+            spec.name, resolved_model, responses=wire_api == "responses", api_format=api_format
+        )
+        # Existing toggles use "none" and "minimal" interchangeably for Off.
+        if limits == ("minimal", "high") and reasoning_effort == "none" and enabled_efforts is None:
+            reasoning_effort = "minimal"
+        if limits is not None and reasoning_effort not in limits:
+            reasoning_effort = ""
+
     mapped = (
         None
         if (profile or {}).get("provider_ref") or (model or {}).get("provider_ref")
@@ -929,6 +974,28 @@ def resolve_llm_runtime_config(
         api_key = "sk-no-key-required"
     extra_headers = active_extra_headers or ((mapped.extra_headers or {}) if mapped else {})
     _register_catalog_capabilities(loaded)
+
+    # A provider-name fallback can borrow connection settings from a different
+    # profile. Do not advertise a catalog identity for such a mixed result.
+    profile_id = (profile or {}).get("id")
+    model_id = (model or {}).get("id")
+    uses_provider_pool = mapped and (
+        (not active_api_key and mapped.api_key)
+        or (not active_api_base and mapped.api_base)
+        or (not active_api_version and mapped.api_version)
+        or (not active_extra_headers and mapped.extra_headers)
+    )
+    catalog_selection = None
+    llm_bucket = loaded.get("services", {}).get("llm", {})
+    if (
+        service_name == "llm"
+        and profile_id
+        and model_id
+        and profile_id == llm_bucket.get("active_profile_id")
+        and model_id == llm_bucket.get("active_model_id")
+        and not uses_provider_pool
+    ):
+        catalog_selection = LLMSelection(profile_id=profile_id, model_id=model_id)
 
     return ResolvedLLMConfig(
         model=resolved_model,
@@ -947,6 +1014,7 @@ def resolve_llm_runtime_config(
         context_window=context_window,
         context_window_source=context_window_source,
         capabilities=_model_capabilities(model),
+        catalog_selection=catalog_selection,
     )
 
 
