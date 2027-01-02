@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 
 import requests
 
-from ..base import BaseSearchProvider
+from ..base import BaseSearchProvider, is_web_result_url
 from ..types import Citation, SearchResult, WebSearchResponse
 from . import register_provider
 
@@ -63,7 +63,9 @@ class BowmarkProvider(BaseSearchProvider):
 
         result = body.get("result")
         rows = result.get("results") if isinstance(result, dict) else None
-        rows = [row for row in rows or [] if isinstance(row, dict) and _has_web_url(row)]
+        rows = [
+            row for row in rows or [] if isinstance(row, dict) and is_web_result_url(row.get("url"))
+        ]
         rows = rows[:count]
 
         search_results = [_parse_row(row) for row in rows]
@@ -90,10 +92,6 @@ class BowmarkProvider(BaseSearchProvider):
             search_results=search_results,
             metadata={"finish_reason": "stop"},
         )
-
-
-def _has_web_url(row: dict[str, Any]) -> bool:
-    return str(row.get("url", "") or "").startswith(("http://", "https://"))
 
 
 def _parse_row(row: dict[str, Any]) -> SearchResult:

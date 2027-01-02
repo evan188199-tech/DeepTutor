@@ -147,11 +147,13 @@ Dimension: 3072
 | Kagi | `kagi` | API key | 返回搜索结果 |
 | You.com | `you` | API key | 搜索结果，附相关段落 |
 | Firecrawl | `firecrawl` | API key | 可附带整页抽取 |
+| Olostep | `olostep` | API key | 带描述的排序链接 |
 | Serper | `serper` | API key | Google 结果；网页与 Scholar |
 | Serply | `serply` | API key | Google 结果；网页、News 与 Scholar |
 | SerpApi | `serpapi` | API key | Google 结果 |
 | SearchApi | `searchapi` | API key | Google 结果；网页、News 与 Scholar |
 | SpecStream | `specstream` | API key | 直接返回答案 |
+| <img src="/provider-icons/openai.svg" alt="" width="16" height="16" /> OpenAI 联网搜索 | `openai_responses` | API key | 通过 Responses API 联网搜索并直接给出答案 |
 | <img src="/provider-icons/deepseek-color.svg" alt="" width="16" height="16" /> DeepSeek | `deepseek` | API key | 国内托管；与对话模型共用 key |
 | <img src="/provider-icons/moonshot.svg" alt="" width="16" height="16" /> Moonshot (Kimi) | `moonshot` | API key | 国内托管；与对话模型共用 key |
 | <img src="/provider-icons/zhipu-color.svg" alt="" width="16" height="16" /> Zhipu 智谱 | `zhipu` | API key | 国内托管；与对话模型共用 key |

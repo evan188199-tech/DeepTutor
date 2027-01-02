@@ -147,11 +147,13 @@ Changing the embedding model after creating a knowledge base will cause a mismat
 | Kagi | `kagi` | API key | Ranked results |
 | You.com | `you` | API key | Results with passages |
 | Firecrawl | `firecrawl` | API key | Optional page extraction |
+| Olostep | `olostep` | API key | Ranked links with descriptions |
 | Serper | `serper` | API key | Google results; web and Scholar |
 | Serply | `serply` | API key | Google results; web, News and Scholar |
 | SerpApi | `serpapi` | API key | Google results |
 | SearchApi | `searchapi` | API key | Google results; web, News and Scholar |
 | SpecStream | `specstream` | API key | Writes an answer |
+| <img src="/provider-icons/openai.svg" alt="" width="16" height="16" /> OpenAI Web Search | `openai_responses` | API key | Searches the web and writes the answer through the Responses API |
 | <img src="/provider-icons/deepseek-color.svg" alt="" width="16" height="16" /> DeepSeek | `deepseek` | API key | China-hosted; same key as its chat models |
 | <img src="/provider-icons/moonshot.svg" alt="" width="16" height="16" /> Moonshot (Kimi) | `moonshot` | API key | China-hosted; same key as its chat models |
 | <img src="/provider-icons/zhipu-color.svg" alt="" width="16" height="16" /> Zhipu | `zhipu` | API key | China-hosted; same key as its chat models |

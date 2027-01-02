@@ -574,11 +574,13 @@ const PROVIDER_LABELS: Record<string, string> = {
   duckduckgo: "DuckDuckGo",
   ddg: "DuckDuckGo",
   openai: "OpenAI",
+  openai_responses: "OpenAI Web Search",
   aliyun_iqs: "Aliyun IQS",
   iqs: "IQS",
   bocha: "Bocha",
   zhipu: "Zhipu",
   deepseek: "DeepSeek",
+  olostep: "Olostep",
   specstream: "SpecStream",
   webrouter: "WebRouter",
 };
