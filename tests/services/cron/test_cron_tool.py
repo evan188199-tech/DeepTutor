@@ -381,6 +381,29 @@ class TestExecutorRouting:
         assert len(dropped) == 1 and "model unavailable" in dropped[0]
 
 
+@pytest.mark.parametrize(
+    ("kind", "late_by_s", "late"),
+    [("at", 0, False), ("at", 4 * 60, False), ("at", 3 * 3600, True), ("every", 3 * 3600, False)],
+)
+def test_a_late_one_shot_reminder_says_when_it_was_due(monkeypatch, kind, late_by_s, late):
+    from datetime import datetime
+
+    from deeptutor.services.cron import executor
+    from deeptutor.services.cron.service import CronJob, CronOwner, CronSchedule
+
+    due = datetime(2026, 3, 1, 9, 30).timestamp()
+    monkeypatch.setattr("time.time", lambda: due + late_by_s)
+    job = CronJob(
+        id="j4",
+        name="Call",
+        message="Call the dentist",
+        schedule=CronSchedule(kind=kind, at_ms=int(due * 1000), every_seconds=60),
+        owner=CronOwner(kind="chat", session_id="s1"),
+    )
+    prompt = executor._reminder_prompt(job)
+    assert ("it was due at 2026-03-01 09:30 (UTC" in prompt) is late
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["at", "every", "cron"])
 async def test_busy_chat_reminder_keeps_its_occurrence_and_cadence(monkeypatch, tmp_path, kind):
@@ -469,3 +492,36 @@ async def test_busy_chat_reminder_keeps_its_occurrence_and_cadence(monkeypatch, 
 
 async def _noop_notify(*_args, **_kwargs):
     return None
+
+
+@pytest.mark.asyncio
+async def test_missed_chat_is_a_notice_only(monkeypatch, tmp_path):
+    from unittest.mock import AsyncMock
+
+    from deeptutor.services.cron import executor
+    from deeptutor.services.cron.service import CronJob, CronOwner, CronSchedule
+    from deeptutor.services.session.sqlite_store import SQLiteSessionStore
+
+    store = SQLiteSessionStore(tmp_path / "chat.sqlite3")
+    await store.create_session(session_id="local")
+    await store.add_message("local", "user", "hello")
+    monkeypatch.setattr("deeptutor.services.session.get_sqlite_session_store", lambda: store)
+    monkeypatch.setattr(
+        "deeptutor.runtime.turn_engine.get_turn_engine", lambda: pytest.fail("no turn")
+    )
+    monkeypatch.setattr(executor, "_maybe_send_desktop_notification", AsyncMock())
+    job = CronJob(
+        id="late",
+        name="test",
+        message="Call a tool",
+        schedule=CronSchedule(kind="at", at_ms=1000),
+        owner=CronOwner(kind="chat", session_id="local"),
+    )
+    job.state.missed_on_restart = True
+    job.state.pending_occurrence_at_ms = 1000
+    for _ in range(2):
+        assert await executor._run_chat_turn(job, "ignored") == ("ok", None)
+    rows = await store.get_messages("local")
+    assert len(rows) == 3 and "No action" in rows[-1]["content"]
+    job.owner = CronOwner(kind="partner")
+    assert (await executor.execute_job(job))[0] == "error"
