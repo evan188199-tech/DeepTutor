@@ -19,6 +19,8 @@ import subprocess
 import sys
 import tempfile
 
+from deeptutor.utils.process import no_window_kwargs
+
 from .catalog import (
     dependency_order,
     dependents,
@@ -297,7 +299,12 @@ def _pip(argv: list[str]) -> str:
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
+            encoding="utf-8",
+            errors="replace",
+            # pip writes in the ANSI code page otherwise.
+            env={**os.environ, "PYTHONUTF8": "1"},
             start_new_session=os.name != "nt",
+            **no_window_kwargs(),
         )
         try:
             stdout, stderr = process.communicate(timeout=900)

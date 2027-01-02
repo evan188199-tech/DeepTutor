@@ -16,7 +16,7 @@ import zipfile
 import pytest
 from starlette.routing import Match
 
-from deeptutor.api.routers.auth import _learning_surface_for_path
+from deeptutor.api.learner_routes import learner_grant
 from deeptutor.multi_user.context import (
     get_current_user_or_none,
     reset_current_user,
@@ -146,7 +146,7 @@ def test_learner_surface_uses_actual_kb_route_template(
         route for route in _materialized_routes(app) if route.matches(scope)[0] is Match.FULL
     )
     assert matched.path == route_path
-    assert _learning_surface_for_path(path, "GET", route_path=matched.path) == surface
+    assert learner_grant("GET", matched.path) == surface
 
 
 def test_knowledge_source_error_translation_is_consistent_and_sanitized() -> None:
@@ -1937,6 +1937,24 @@ def test_raw_file_download_rejects_traversal(monkeypatch, tmp_path: Path) -> Non
         response = client.get("/api/knowledge-bases/kb/files/%2E%2E/secret.txt")
 
     assert response.status_code == 403
+
+
+def test_raw_file_download_serves_html_sandboxed(monkeypatch, tmp_path: Path) -> None:
+    manager = _ready_kb_manager(tmp_path)
+    raw_dir = manager.base_dir / "kb" / "raw"
+    raw_dir.mkdir(parents=True, exist_ok=True)
+    (raw_dir / "pwn.html").write_text(
+        "<script>fetch('/api/auth/status')</script>", encoding="utf-8"
+    )
+    monkeypatch.setattr(knowledge_router_module, "get_kb_manager", lambda: manager)
+
+    with TestClient(_build_app()) as client:
+        response = client.get("/api/knowledge-bases/kb/files/pwn.html")
+
+    assert response.status_code == 200
+    assert response.headers["content-security-policy"] == "sandbox"
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert "<script>" in response.text
 
 
 def test_upload_preserves_folder_structure(monkeypatch, tmp_path: Path) -> None:
