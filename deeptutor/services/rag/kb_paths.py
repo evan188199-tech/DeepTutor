@@ -13,12 +13,10 @@ results.
 
 from __future__ import annotations
 
-import json
+import os
 from pathlib import Path
 
 from deeptutor.knowledge.kb_types import external_root_of
-
-KB_CONFIG_FILENAME = "kb_config.json"
 
 
 def resolve_kb_dir(kb_base_dir: str | Path, kb_name: str) -> Path:
@@ -36,15 +34,34 @@ def resolve_kb_dir(kb_base_dir: str | Path, kb_name: str) -> Path:
 
 def _external_path(base: Path, kb_name: str) -> str | None:
     """Read a KB entry's external pointer from ``kb_config.json``, if any."""
-    cfg = base / KB_CONFIG_FILENAME
-    if not cfg.exists():
-        return None
-    try:
-        with open(cfg, encoding="utf-8") as handle:
-            entry = json.load(handle).get("knowledge_bases", {}).get(kb_name, {})
-    except Exception:
-        return None
+    from deeptutor.services.rag.provider_binding import load_kb_config_entry
+
+    entry = load_kb_config_entry(base, kb_name)
     return external_root_of(entry)
 
 
-__all__ = ["resolve_kb_dir"]
+def validate_local_kb_tree(kb_base_dir: str | Path, kb_name: str) -> Path:
+    """Validate a managed KB before external read-only retrieval."""
+    base = Path(kb_base_dir)
+    root = base / kb_name
+    if (
+        base.is_symlink()
+        or root.is_symlink()
+        or root.resolve().parent != base.resolve()
+        or not root.is_dir()
+        or resolve_kb_dir(base, kb_name).resolve() != root.resolve()
+    ):
+        raise ValueError("Knowledge base is not an ordinary local directory.")
+
+    def fail(error: OSError) -> None:
+        raise error
+
+    for directory, subdirs, files in os.walk(root, followlinks=False, onerror=fail):
+        for name in (*subdirs, *files):
+            path = Path(directory) / name
+            if path.is_symlink() or not path.resolve().is_relative_to(root.resolve()):
+                raise ValueError("Knowledge base contains a redirected path.")
+    return root
+
+
+__all__ = ["resolve_kb_dir", "validate_local_kb_tree"]

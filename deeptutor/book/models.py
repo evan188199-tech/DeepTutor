@@ -208,6 +208,7 @@ class BookProposal(BaseModel):
     scope: str = ""
     target_level: str = ""
     estimated_chapters: int = 0
+    source_chapter_titles: str = Field(default="", max_length=6000)
     rationale: str = ""
 
 
@@ -470,43 +471,6 @@ class ExplorationReport(BaseModel):
     created_at: float = Field(default_factory=_now)
 
 
-class EvidenceItem(BaseModel):
-    """One page-scoped piece of source text a book block may cite."""
-
-    model_config = ConfigDict(extra="ignore")
-
-    id: str = ""
-    page: int = 0  # 1-based source page
-    heading: str = ""  # source section this passage belongs to
-    text: str = ""
-    char_start: int = 0
-    char_end: int = 0
-
-
-class ChapterEvidence(BaseModel):
-    """The grounded evidence pack for one chapter — built AFTER the spine.
-
-    ``exploration.json`` is a pre-spine, topic-query-driven sweep: it covers a
-    handful of pages and cannot ground a chapter it never saw. This pack is
-    different: it is the whole text of the chapter's own page range, split into
-    citable items, plus the verbatim page texts used to verify citations.
-    """
-
-    model_config = ConfigDict(extra="ignore")
-
-    book_id: str = ""
-    chapter_id: str = ""
-    kb_name: str = ""
-    page_start: int = 0
-    page_end: int = 0
-    items: list[EvidenceItem] = Field(default_factory=list)
-    #: page number (as str) → the full normalised page text.
-    page_texts: dict[str, str] = Field(default_factory=dict)
-    sections: list[SourceSection] = Field(default_factory=list)
-    coverage: dict[str, Any] = Field(default_factory=dict)
-    created_at: float = Field(default_factory=_now)
-
-
 # ─────────────────────────────────────────────────────────────────────────────
 # Blocks
 # ─────────────────────────────────────────────────────────────────────────────
@@ -568,6 +532,14 @@ class Page(BaseModel):
     error: str = ""
     created_at: float = Field(default_factory=_now)
     updated_at: float = Field(default_factory=_now)
+    # Epoch seconds when the page's content was last compiled. Unlike
+    # ``updated_at``, metadata-only edits (chapter renames, reordering) leave it
+    # untouched, so KB-drift confirmation can tell a recompile from a rename.
+    compiled_at: float = 0.0
+    # KB fingerprints read when this page's compile started. Drift confirmation
+    # compares them with the current KB state so a compile that began before a
+    # newer source change cannot clear that change's warning.
+    compiled_fingerprints: dict[str, str] = Field(default_factory=dict)
 
     def block_by_id(self, block_id: str) -> Block | None:
         for block in self.blocks:
@@ -662,6 +634,9 @@ class Book(BaseModel):
     stale_page_ids: list[str] = Field(default_factory=list)
     # Epoch seconds when the current stale set was observed.
     stale_detected_at: float = 0.0
+    # KB fingerprints observed alongside ``stale_detected_at``. Re-checking the
+    # same drift keeps the original timestamp; only a new source change moves it.
+    stale_fingerprints: dict[str, str] = Field(default_factory=dict)
 
 
 __all__ = [
@@ -688,8 +663,6 @@ __all__ = [
     "SourceChunk",
     "SourceOutlineItem",
     "ExplorationReport",
-    "EvidenceItem",
-    "ChapterEvidence",
     "Block",
     "LearningCaptureStatus",
     "LearningCapture",

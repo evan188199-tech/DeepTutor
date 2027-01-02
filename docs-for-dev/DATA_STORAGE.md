@@ -3,10 +3,10 @@
 [Handbook](README.md) · [Workspaces](workspaces.md) · [Containers](CONTAINERIZATION.md)
 
 DeepTutor's default installation does not require PostgreSQL, MySQL, or another
-database server. Durable state is written below one runtime-home directory, so
-a deployment has one tree to mount, inspect, and back up. Some state is stored
-in SQLite, while settings, generated artifacts, knowledge-base indexes, caches,
-and imported source files remain ordinary files.
+database server. Back up the runtime home's `data/` directory and any Content
+Workspaces stored outside it. Some state is stored in SQLite, while settings,
+generated artifacts, knowledge-base indexes, caches, and imported source files
+remain ordinary files.
 
 ## Where Data Lives
 
@@ -32,19 +32,71 @@ The default admin scope uses this layout:
 | `data/partners/<partner-id>/` | Synthetic Partner workspaces |
 | `data/system/` | Accounts, grants, audit records, indexes, and owner credentials |
 
+### Multi-user workspace ownership
+
+Single-user installations keep the existing `data/user/` layout. With local
+accounts, the first administrator retains this workspace. Other administrators
+and ordinary users keep individual roots under `data/users/<user-id>/` across
+role changes. The model catalog remains a deployment setting.
+
+The first account-store load records the owner in
+`data/system/auth/primary_workspace_owner.json`. For an existing deployment,
+the configured bootstrap account takes precedence, followed by the first
+record in registration order. If accounts were removed or reordered before
+upgrade, verify that order against your records before starting the new
+version. Back up the account store and owner marker together. No historical
+files are copied into other administrators’ private workspaces. Demoting the
+original administrator switches that user to a personal root. Restoring their
+admin role restores access to the historical root. Deleting the original
+account does not transfer the historical root to its replacement.
+
 A selected Content Workspace can be outside `data/user`. In that case its
 private learning state is under `<workspace>/.deeptutor/data/`, while account
 settings, credentials, Memory, and workspace registrations remain in the
-runtime home. Run `deeptutor workspace show` to print the selected workspace
-path.
+runtime home. Check **Settings → Workspaces** for each account's workspace
+paths. `deeptutor workspace show` prints only the CLI's active workspace path.
 
 Favorites and authored notes are separate stores. The legacy `notebook_entries`
 SQLite table holds question-bank entries; it is not the storage for authored
 note blocks or favorite collections. In a selected external workspace, those
-file-based stores live under its private `.deeptutor/data/workspace/` tree,
+file-based stores live under its private `.deeptutor/data/user/workspace/` tree,
 using the same `notebook/` and `co-writer/documents/` subdirectories. Back up
 the full workspace, including hidden `.deeptutor` files, to preserve both the
 learning records and the note/favorite content.
+
+### Linked-folder and MarginNote path allowlists
+
+Two path-confined features read optional allowlists from the backend process
+environment. Both lists use the platform path separator (`:` on Linux/macOS,
+`;` on Windows); entries are resolved before comparison, so symlinks cannot
+escape a configured root.
+
+- **Linked folders** (`POST /api/knowledge-bases/{kb}/link-folder` and
+  `sync-folder`): allowed roots come from `DEEPTUTOR_LINKED_FOLDER_ROOTS`.
+  When the variable is set, every link and every sync must resolve under one
+  of its roots — including admin accounts. When it is unset, a single-user
+  (`AUTH_ENABLED=false`) deployment keeps the previous behavior and may link
+  any local directory; a multi-user deployment refuses linked folders until
+  the variable is set. Upgrading a multi-user deployment that already has
+  linked folders therefore requires setting
+  `DEEPTUTOR_LINKED_FOLDER_ROOTS` to their parent roots and restarting the
+  backend (for example
+  `DEEPTUTOR_LINKED_FOLDER_ROOTS=/srv/knowledge:/mnt/shared`), or existing
+  links stop syncing with a 400 policy error. This is a breaking change for
+  those deployments.
+- **MarginNote 4 libraries**: the managed
+  `data/.../marginnote4/<kb-name>.db` store is always allowed. A knowledge
+  base that pins a `db_path` elsewhere must keep it under a directory named in
+  `DEEPTUTOR_MARGINNOTE_DB_ROOTS` (or use the managed location). The check
+  runs at knowledge-base registration, path resolution, use, and deletion of
+  the pinned store. Upgrading a deployment with an existing external pin
+  requires adding its parent directory to
+  `DEEPTUTOR_MARGINNOTE_DB_ROOTS` and restarting the backend, otherwise the
+  library reports a validation error naming the variable.
+
+Both variables are read directly from the backend environment (pass them to
+the backend process or container, and mount the referenced directories where
+applicable).
 
 ## Database Support
 
@@ -69,7 +121,8 @@ databases in the private runtime tree:
 find data -type f \( -name '*.db' -o -name '*.sqlite3' \) -print
 ```
 
-For a selected external Content Workspace, inspect its private database files:
+To inspect the CLI's active workspace, run the following commands. For other
+workspaces, replace the first line with `workspace="/path/to/workspace"`.
 
 ```bash
 workspace="$(deeptutor workspace show | sed -n 's/^Path: //p')"
@@ -88,11 +141,10 @@ text, and uploaded learning material.
 
 ## Moving Data Between Deployments
 
-The runtime-home tree is self-contained, so moving between deployment shapes
-(for example from the published container to the desktop app, or between
-machines) is a copy of `data/` into the target's runtime home. Upgrading
-between releases needs no migration; this section covers moving the same tree
-to a different deployment.
+These steps cover moving the default workspaces between deployments of the
+same version. Copy any external workspace folders separately, including
+`.deeptutor/`. Check their registered paths on the target before using them
+(see step 4).
 
 Default runtime home of the desktop app on macOS:
 `~/Library/Application Support/Open DeepTutor/workspace/data`.

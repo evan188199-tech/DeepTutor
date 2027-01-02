@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import json
 import logging
 import time
 from typing import Any
@@ -33,6 +32,7 @@ from deeptutor.book.models import (
 )
 from deeptutor.book.storage import get_book_storage
 from deeptutor.book.streaming import SOURCE as BOOK_SOURCE
+from deeptutor.config.settings import limits
 from deeptutor.multi_user.audit import log_admin_action, log_usage
 from deeptutor.multi_user.book_access import (
     ResolvedBook,
@@ -70,7 +70,9 @@ def _book_paused_http(exc: BookPausedError) -> HTTPException:
 
 
 class CreateBookRequest(BaseModel):
-    source_refs: list[dict[str, Any]] = Field(default_factory=list, max_length=32)
+    source_refs: list[dict[str, Any]] = Field(
+        default_factory=list, max_length=limits.book_inputs.max_source_refs
+    )
     user_intent: str = Field(default="")
     chat_session_id: str = Field(default="")
     chat_selections: list[dict[str, Any]] = Field(default_factory=list)
@@ -820,36 +822,6 @@ async def get_spine(book_id: str) -> dict[str, Any]:
     if spine is None:
         raise HTTPException(status_code=404, detail="Spine not found")
     return {"spine": spine.model_dump(mode="json")}
-
-
-@router.get("/books/{book_id}/grounding-report")
-async def get_grounding_report(book_id: str) -> dict[str, Any]:
-    """The persisted per-chapter source-grounding report.
-
-    Written by the compiler after each page finishes (citations, quote checks,
-    coverage vs the source's own section list).  Recompute if the file is
-    missing so older books can still serve the panel.
-    """
-    resolved = _resolve_book_or_404(book_id)
-    engine = resolved.engine
-    path = engine.storage.book_root(book_id) / "grounding_report.json"
-    if path.is_file():
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-            if isinstance(data, dict):
-                return data
-        except (OSError, json.JSONDecodeError):
-            logger.warning("unreadable grounding report for %s", book_id, exc_info=True)
-    try:
-        from deeptutor.book.grounding import write_grounding_report
-
-        report = write_grounding_report(engine.storage, book_id)
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("grounding report compute failed for %s: %s", book_id, exc)
-        report = None
-    if report is None:
-        raise HTTPException(status_code=404, detail="Grounding report not available")
-    return report
 
 
 @router.get("/books/{book_id}/pages/{page_id}")

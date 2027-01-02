@@ -32,10 +32,12 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Awaitable, Callable
 import logging
+import re
 from typing import Any
 
 from deeptutor.book.errors import SpineSynthesisError
 from deeptutor.book.generation_context import BookAgent
+from deeptutor.config.settings import limits
 from deeptutor.services.llm.structured_retry import json_with_reasoning_retry
 from deeptutor.services.llm.types import StreamOutcome
 
@@ -52,17 +54,8 @@ from ..models import (
     SourceSection,
     Spine,
 )
-from ..source_outline import anchor_page
 
 logger = logging.getLogger(__name__)
-
-# A spine is one whole structured object (concept graph + every chapter's
-# summary/objectives) written in a single response. The book-wide 12k budget
-# was sized for a block of prose: a 10-chapter spine plus a thinking model's
-# hidden tokens runs past it before the JSON closes, and that capped body is
-# deliberately discarded as unusable (#1316). This is a ceiling, not a
-# target — it only lets the model finish when it needs to.
-SPINE_CALL_MAX_TOKENS = 32_000
 
 
 def _clip(text: str, limit: int) -> str:
@@ -137,6 +130,15 @@ class SpineSynthesizer(BookAgent):
         user_intent: str = "",
         on_round: Callable[[str, dict[str, Any]], Awaitable[None] | None] | None = None,
     ) -> Spine:
+        titles = [
+            title.strip() for title in proposal.source_chapter_titles.splitlines() if title.strip()
+        ]
+        if len(titles) > 60 or any(len(title) > 240 for title in titles):
+            raise SpineSynthesisError("Use at most 60 chapter titles, each up to 240 characters.")
+        if titles:
+            exploration = (exploration or ExplorationReport(book_id=book_id)).model_copy(
+                update={"source_outline": [SourceOutlineItem(title=title) for title in titles]}
+            )
         proposal_block = self._render_proposal(proposal)
         exploration_summary = (exploration.summary if exploration else "") or "(none)"
         candidate_concepts_text = (
@@ -310,7 +312,7 @@ class SpineSynthesizer(BookAgent):
                 response_format={"type": "json_object"},
                 stage=stage,
                 reasoning_effort=reasoning_effort,
-                max_tokens=max(self.get_max_tokens(), SPINE_CALL_MAX_TOKENS),
+                max_tokens=self.get_max_tokens(),
                 outcome=outcome,
             ):
                 chunks.append(chunk)
@@ -553,14 +555,12 @@ class SpineSynthesizer(BookAgent):
     def _render_chunks(exploration: ExplorationReport | None) -> str:
         if not exploration or not exploration.chunks:
             return "(no exploration evidence)"
-        slice_chunks = sorted(exploration.chunks, key=lambda c: -c.score)[:24]
+        budget = limits.book_evidence
+        slice_chunks = sorted(exploration.chunks, key=lambda c: -c.score)[: budget.spine_chunks]
         lines = []
         for ch in slice_chunks:
             tag = ch.kb_name or ch.source
-            page = (ch.metadata or {}).get("page") or (ch.metadata or {}).get("page_label")
-            if page:
-                tag += f" p.{page}"
-            lines.append(f"- [{tag}] {_clip(ch.text, 400)}")
+            lines.append(f"- [{tag}] {_clip(ch.text, budget.spine_chunk_chars)}")
         return "\n".join(lines)
 
     @staticmethod
@@ -937,3 +937,9 @@ async def _maybe_await(value: Any) -> None:
 
 
 __all__ = ["SpineSynthesizer"]
+
+
+def anchor_page(anchor: str) -> int:
+    """Extract the 1-based page from an outline anchor such as ``"p. 15"``."""
+    match = re.search(r"p\.?\s*(\d+)", str(anchor or ""), re.IGNORECASE)
+    return int(match.group(1)) if match else 0

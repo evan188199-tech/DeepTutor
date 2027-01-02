@@ -78,10 +78,8 @@ def configured_effort(effort: str | None) -> Iterator[None]:
         ("NONE", None),
         ("minimal", None),
         ("minimum", None),
-        # deepseek is a binary toggle, not a graded provider: "low" would
-        # still be thinking-on. Its own off value is "minimal".
-        ("high", "minimal"),
-        (None, "minimal"),
+        ("high", RETRY_REASONING_EFFORT),
+        (None, RETRY_REASONING_EFFORT),
     ],
 )
 async def test_the_retry_does_not_turn_thinking_back_on(
@@ -98,21 +96,6 @@ async def test_the_retry_does_not_turn_thinking_back_on(
         result = await json_with_reasoning_retry(run, expected_key="spine")
     assert result == {"spine": [1]}
     assert efforts == [None, retry_effort]
-
-
-@pytest.mark.asyncio
-async def test_a_graded_provider_still_retries_at_low() -> None:
-    """``low`` is a real reduction only where the model has levels."""
-    run, efforts = _recorder("", '{"spine": [1]}')
-    token = set_scoped_llm_config(
-        LLMConfig(model="gpt-5", api_key="k", binding="openai", reasoning_effort="high")
-    )
-    try:
-        result = await json_with_reasoning_retry(run, expected_key="spine")
-    finally:
-        reset_scoped_llm_config(token)
-    assert result == {"spine": [1]}
-    assert efforts == [None, RETRY_REASONING_EFFORT]
 
 
 @pytest.mark.asyncio

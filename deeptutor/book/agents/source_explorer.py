@@ -30,10 +30,12 @@ via ``asyncio.gather``.
 from __future__ import annotations
 
 import asyncio
+from itertools import zip_longest
 import logging
 from typing import Any
 
 from deeptutor.book.generation_context import BookAgent, with_workspace_instructions
+from deeptutor.config.settings import limits
 from deeptutor.core.context import UnifiedContext
 from deeptutor.runtime.stream_bus import StreamBus
 from deeptutor.services.llm.structured_retry import json_with_reasoning_retry
@@ -44,9 +46,7 @@ from ..models import (
     BookProposal,
     ExplorationReport,
     SourceChunk,
-    SourceOutlineItem,
 )
-from ..source_outline import source_outline_from_chunks
 
 logger = logging.getLogger(__name__)
 
@@ -55,6 +55,11 @@ logger = logging.getLogger(__name__)
 # eight KBs against a dozen queries fired ~100 concurrent provider calls.
 RETRIEVAL_CONCURRENCY = 6
 MAX_RETRIEVAL_CALLS = 48
+
+# Notes and chat messages are split into pieces of this size, not cut at it.
+RECORD_CHUNK_CHARS = limits.book_evidence.record_chunk_chars
+# Most chunks one report keeps, shared fairly between its sources.
+MAX_REPORT_CHUNKS = limits.book_evidence.max_report_chunks
 
 
 def _balanced_slice(chunks: list[SourceChunk], *, limit: int) -> list[SourceChunk]:
@@ -106,6 +111,52 @@ def _clip(text: str, limit: int) -> str:
     return text[:limit].rstrip() + "…"
 
 
+# Best place to end a piece first: paragraph, line, sentence, then word.
+_BREAKS = (("\n\n",), ("\n",), ("。", "！", "？", ". ", "! ", "? "), (" ",))
+
+
+def _split_text(text: str, limit: int) -> list[str]:
+    """Split *text* into pieces of at most *limit* characters, losing no words."""
+    pieces: list[str] = []
+    rest = (text or "").strip()
+    while len(rest) > limit:
+        cut = limit
+        for marks in _BREAKS:
+            end = max(rest.rfind(mark, 0, limit) + len(mark.rstrip()) for mark in marks)
+            # A break in the first half would leave a needlessly small piece.
+            if end > limit // 2:
+                cut = end
+                break
+        pieces.append(rest[:cut].rstrip())
+        rest = rest[cut:].lstrip()
+    if rest:
+        pieces.append(rest)
+    return pieces
+
+
+def _record_texts(record: dict[str, Any]) -> list[str]:
+    """A notebook record's evidence: its summary, then its content in full."""
+    summary = str(record.get("summary") or "").strip()
+    body = str(record.get("output") or record.get("content") or "").strip()
+    texts = [summary] if summary and summary != body else []
+    texts.append(body)
+    pieces = [piece for text in texts for piece in _split_text(text, RECORD_CHUNK_CHARS)]
+    return pieces or _split_text(str(record.get("title") or ""), RECORD_CHUNK_CHARS)
+
+
+def _piece_id(base: str, index: int) -> str:
+    return f"{base}::{index}" if index else base
+
+
+def _interleave(groups: list[list[SourceChunk]]) -> list[SourceChunk]:
+    """Every record's first piece, then every second piece, and so on.
+
+    Later stages read a limited number of chunks from the front, so one long
+    record must not push the others out.
+    """
+    return [chunk for row in zip_longest(*groups) for chunk in row if chunk is not None]
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # Defaults / fallbacks
 # ─────────────────────────────────────────────────────────────────────────────
@@ -119,19 +170,6 @@ _DEFAULT_QUERIES = [
     "applications and use cases",
     "comparisons and history",
 ]
-
-# A sweep built only from topic queries can miss the one chunk that shows a
-# book's own chapter list; without it the spine has no source structure to
-# follow. If the query-design model did not ask for it, make sure one query
-# does.
-_STRUCTURE_QUERY_HINTS = (
-    "table of contents",
-    "chapter list",
-    "book structure",
-    "目录",
-    "章节列表",
-    "章节结构",
-)
 
 
 _FALLBACK_QUERIES_SYSTEM = (
@@ -221,7 +259,6 @@ class SourceExplorer(BookAgent):
         if not queries:
             queries = list(_DEFAULT_QUERIES)
         queries = queries[: self.max_queries]
-        queries = _ensure_structure_query(queries, proposal.title, limit=self.max_queries)
 
         chunks: list[SourceChunk] = []
         if kb_list:
@@ -235,16 +272,12 @@ class SourceExplorer(BookAgent):
         for ch in chunks:
             coverage[ch.source] = coverage.get(ch.source, 0) + 1
 
-        summary, concepts, notes, outline = await self._summarise(
+        summary, concepts, notes = await self._summarise(
             proposal=proposal,
             intent=intent,
             chunks=chunks,
             coverage=coverage,
         )
-        # A model can only copy an outline it was shown. When the retrieved
-        # chunks point at a local PDF, its own bookmarks are the source's
-        # chapter list — use that rather than the summary's guess.
-        outline = source_outline_from_chunks(chunks) or outline
 
         # Connected KBs contributed nothing because nothing could read them.
         # Say so in the report rather than letting an empty contribution look
@@ -263,7 +296,6 @@ class SourceExplorer(BookAgent):
             summary=summary,
             coverage=coverage,
             candidate_concepts=concepts,
-            source_outline=outline,
             notes=notes,
         )
 
@@ -468,7 +500,30 @@ class SourceExplorer(BookAgent):
             for idx, src in enumerate(sources[: self.chunks_per_query]):
                 if not isinstance(src, dict):
                     continue
-                out.append(_source_chunk_from_rag_source(src, kb_name=kb, query=query, index=idx))
+                ref = (
+                    src.get("id")
+                    or src.get("doc_id")
+                    or src.get("path")
+                    or src.get("source")
+                    or f"{kb}#{idx}"
+                )
+                text = src.get("text") or src.get("snippet") or src.get("content") or ""
+                score = src.get("score") or src.get("similarity") or 0.0
+                try:
+                    score_f = float(score)
+                except (TypeError, ValueError):
+                    score_f = 0.0
+                out.append(
+                    SourceChunk(
+                        chunk_id=str(ref)[:200],
+                        kb_name=kb,
+                        source="kb",
+                        ref=str(ref)[:200],
+                        text=_clip(str(text), limits.book_evidence.kb_chunk_chars),
+                        score=score_f,
+                        query=query,
+                    )
+                )
             # If RAG returned an answer but no usable sources, surface it as
             # a synthesised chunk so the spine still has something to chew on.
             if not out and answer:
@@ -478,7 +533,7 @@ class SourceExplorer(BookAgent):
                         kb_name=kb,
                         source="kb",
                         ref=f"synthesised::{kb}",
-                        text=_clip(answer, 1200),
+                        text=_clip(answer, limits.book_evidence.kb_chunk_chars),
                         score=0.0,
                         query=query,
                         metadata={"synthesised": True},
@@ -582,13 +637,13 @@ class SourceExplorer(BookAgent):
         # The captured text remains available when later stages run in the
         # destination workspace; references never move the original material.
         if inputs.source_context:
-            for index, start in enumerate(range(0, len(inputs.source_context), 3000)):
+            for index, start in enumerate(range(0, len(inputs.source_context), RECORD_CHUNK_CHARS)):
                 chunks.append(
                     SourceChunk(
                         chunk_id=f"selected::{index}",
                         source="notebook",
                         ref="Selected materials",
-                        text=inputs.source_context[start : start + 3000],
+                        text=inputs.source_context[start : start + RECORD_CHUNK_CHARS],
                     )
                 )
 
@@ -600,49 +655,51 @@ class SourceExplorer(BookAgent):
                 records = notebook_manager.get_records_by_references(
                     [r.model_dump() for r in inputs.notebook_refs]
                 )
+                notes: list[list[SourceChunk]] = []
                 for rec in records[:24]:
-                    text = str(
-                        rec.get("summary")
-                        or rec.get("output")
-                        or rec.get("content")
-                        or rec.get("title")
-                        or ""
-                    ).strip()
-                    if not text:
-                        continue
                     rid = str(rec.get("id") or rec.get("title") or "notebook")
-                    chunks.append(
-                        SourceChunk(
-                            chunk_id=f"nb::{rid}",
-                            source="notebook",
-                            ref=rid[:200],
-                            text=_clip(text, 1200),
-                            metadata={
-                                "notebook_name": rec.get("notebook_name") or "",
-                                "title": rec.get("title") or "",
-                            },
-                        )
+                    notes.append(
+                        [
+                            SourceChunk(
+                                chunk_id=_piece_id(f"nb::{rid}", index),
+                                source="notebook",
+                                ref=rid[:200],
+                                text=text,
+                                metadata={
+                                    "notebook_name": rec.get("notebook_name") or "",
+                                    "title": rec.get("title") or "",
+                                },
+                            )
+                            for index, text in enumerate(_record_texts(rec))
+                        ]
                     )
+                chunks.extend(_interleave(notes))
         except Exception as exc:
             logger.debug(f"Notebook chunk collection skipped: {exc}")
 
         # Chat snapshots
-        for msg in (inputs.chat_history or [])[-24:]:
+        messages: list[list[SourceChunk]] = []
+        for position, msg in enumerate((inputs.chat_history or [])[-24:]):
             text = (msg.content or "").strip()
             if len(text) < 20:
                 continue
-            chunks.append(
-                SourceChunk(
-                    chunk_id=f"chat::{int(msg.created_at) or len(chunks)}",
-                    source="chat",
-                    ref=msg.role or "chat",
-                    text=_clip(text, 1200),
-                    metadata={
-                        "role": msg.role,
-                        "capability": msg.capability or "",
-                    },
-                )
+            base_id = f"chat::{int(msg.created_at) or len(chunks) + position}"
+            messages.append(
+                [
+                    SourceChunk(
+                        chunk_id=_piece_id(base_id, index),
+                        source="chat",
+                        ref=msg.role or "chat",
+                        text=piece,
+                        metadata={
+                            "role": msg.role,
+                            "capability": msg.capability or "",
+                        },
+                    )
+                    for index, piece in enumerate(_split_text(text, RECORD_CHUNK_CHARS))
+                ]
             )
+        chunks.extend(_interleave(messages))
 
         return chunks
 
@@ -655,12 +712,21 @@ class SourceExplorer(BookAgent):
         seen: set[str] = set()
         deduped: list[SourceChunk] = []
         for ch in chunks:
-            key = f"{ch.source}::{ch.ref}::{ch.text[:200]}"
+            # The whole text: pieces of one note may open with the same header.
+            key = f"{ch.source}::{ch.ref}::{ch.text}"
             if key in seen:
                 continue
             seen.add(key)
             deduped.append(ch)
-        return deduped[:96]
+        if len(deduped) <= MAX_REPORT_CHUNKS:
+            return deduped
+        logger.info(
+            "source exploration kept %d of %d evidence chunks", MAX_REPORT_CHUNKS, len(deduped)
+        )
+        # KB hits are listed first, so cutting the list at the cap would drop
+        # notes and chat before any of them. Share the cap between sources.
+        kept = {id(ch) for ch in _balanced_slice(deduped, limit=MAX_REPORT_CHUNKS)}
+        return [ch for ch in deduped if id(ch) in kept]
 
     # ------------------------------------------------------------------ #
     # Step 5 — synthesis LLM call
@@ -673,9 +739,9 @@ class SourceExplorer(BookAgent):
         intent: str,
         chunks: list[SourceChunk],
         coverage: dict[str, int],
-    ) -> tuple[str, list[str], list[str], list[SourceOutlineItem]]:
+    ) -> tuple[str, list[str], list[str]]:
         if not chunks:
-            return ("", [], [], [])
+            return ("", [], [])
 
         from deeptutor.services.prompt.language import language_directive
 
@@ -687,9 +753,10 @@ class SourceExplorer(BookAgent):
         # per source, not by a global sort. Scores come from different engines
         # (cosine, BM25, a remote service's own scale) and are not comparable,
         # so ranking them together let one KB's numbers crowd out every other.
-        slice_chunks = _balanced_slice(chunks, limit=24)
+        budget = limits.book_evidence
+        slice_chunks = _balanced_slice(chunks, limit=budget.summary_chunks)
         chunks_block = "\n".join(
-            f"- [{c.source}/{c.kb_name or 'n/a'}] (q={c.query!r}) {_clip(c.text, 800)}"
+            f"- [{c.source}/{c.kb_name or 'n/a'}] (q={c.query!r}) {_clip(c.text, budget.summary_chunk_chars)}"
             for c in slice_chunks
         )
         coverage_block = ", ".join(f"{k}={v}" for k, v in coverage.items()) or "(none)"
@@ -726,15 +793,14 @@ class SourceExplorer(BookAgent):
             )
         except Exception as exc:
             logger.warning(f"SourceExplorer summary LLM failed: {exc}")
-            return ("", [], [], [])
+            return ("", [], [])
 
         summary = _clip(str(payload.get("summary") or ""), 2400)
         concepts_raw = payload.get("candidate_concepts")
         notes_raw = payload.get("notes")
         concepts = _coerce_str_list(concepts_raw, max_items=24, max_len=80)
         notes = _coerce_str_list(notes_raw, max_items=8, max_len=240)
-        outline = _coerce_source_outline(payload.get("source_outline"))
-        return summary, concepts, notes, outline
+        return summary, concepts, notes
 
 
 def _coerce_str_list(raw: Any, *, max_items: int, max_len: int) -> list[str]:
@@ -754,115 +820,6 @@ def _coerce_str_list(raw: Any, *, max_items: int, max_len: int) -> list[str]:
         if len(out) >= max_items:
             break
     return out
-
-
-def _coerce_source_outline(raw: Any, *, max_items: int = 60) -> list[SourceOutlineItem]:
-    """Normalise the summary model's explicit source-outline list.
-
-    Accepts strings (titles only) or ``{title, anchor}`` objects. An outline
-    must not become another place where the model is free to invent: only
-    verbatim source TOC entries belong here, so malformed/blank entries are
-    dropped rather than repaired into topics.
-    """
-    if not isinstance(raw, list):
-        return []
-    out: list[SourceOutlineItem] = []
-    seen: set[str] = set()
-    for item in raw:
-        if isinstance(item, str):
-            title, anchor = item, ""
-        elif isinstance(item, dict):
-            title = str(item.get("title") or item.get("chapter") or "").strip()
-            anchor = str(item.get("anchor") or item.get("location") or "").strip()
-        else:
-            continue
-        title = _clip(title, 200)
-        if not title:
-            continue
-        key = title.lower()
-        if key in seen:
-            continue
-        seen.add(key)
-        out.append(SourceOutlineItem(title=title, anchor=_clip(anchor, 200)))
-        if len(out) >= max_items:
-            break
-    return out
-
-
-def _source_chunk_from_rag_source(
-    src: dict[str, Any], *, kb_name: str, query: str, index: int
-) -> SourceChunk:
-    """Map one RAG source dict to the explorer's chunk, without losing evidence.
-
-    The llamaindex source dict carries a 6000-character ``evidence_text``, a
-    per-node ``chunk_id`` and page metadata. Only ``content`` is a
-    200-character preview. Reading just that preview made a whole book look
-    like a bag of sentence fragments: the spine prompt could not see its
-    contents page, every chapter was equally plausible, and all chunks shared
-    one file path as their id. Prefer the full text and keep the identity.
-    """
-    chunk_id = str(src.get("chunk_id") or src.get("id") or f"{kb_name}#{index}")[:200]
-    ref = (
-        src.get("id")
-        or src.get("doc_id")
-        or src.get("path")
-        or src.get("source")
-        or f"{kb_name}#{index}"
-    )
-    text = (
-        src.get("evidence_text")
-        or src.get("text")
-        or src.get("snippet")
-        or src.get("content")
-        or ""
-    )
-    score = src.get("score") or src.get("similarity") or 0.0
-    try:
-        score_f = float(score)
-    except (TypeError, ValueError):
-        score_f = 0.0
-    metadata: dict[str, Any] = {}
-    for key in (
-        "title",
-        "page",
-        "page_index",
-        "page_label",
-        "source",
-        "source_locator",
-        "document_key",
-        "source_digest",
-    ):
-        value = src.get(key)
-        if value not in (None, ""):
-            metadata[key] = value
-    return SourceChunk(
-        chunk_id=chunk_id,
-        kb_name=kb_name,
-        source="kb",
-        ref=str(ref)[:200],
-        text=_clip(str(text), 1200),
-        score=score_f,
-        query=query,
-        metadata=metadata,
-    )
-
-
-def _ensure_structure_query(queries: list[str], title: str, *, limit: int) -> list[str]:
-    """Keep one structure-seeking query in the sweep.
-
-    The designer is told to ask for the source's table of contents, but a
-    topic-only query set silently hides the structure page. When none of the
-    queries looks for it, replace the last (least curated) query rather than
-    growing the sweep.
-    """
-    if any(any(hint in q.lower() for hint in _STRUCTURE_QUERY_HINTS) for q in queries):
-        return queries
-    structure = f"{title} table of contents chapter list".strip()[:160]
-    if limit <= 0:
-        return queries
-    if len(queries) < limit:
-        return [*queries, structure]
-    return [*queries[:-1], structure]
 
 
 __all__ = ["SourceExplorer"]

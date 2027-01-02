@@ -5,11 +5,13 @@ import { Database, MessageSquare } from "lucide-react";
 
 import ChatComposer from "@/components/chat/home/ChatComposer";
 import type { CapabilityDef } from "@/features/capabilities/presentation";
+import { UI_LAYOUT_STORAGE_KEY } from "@/lib/ui-layout";
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 
+vi.mock("@/hooks/useAuthStatus", () => ({ useAuthStatus: () => ({ learningPolicy: null }) }));
 vi.mock("@/lib/workspace-drafts", () => ({
   currentWorkspaceDraftLocation: () => ({ workspaceId: "", pathname: "/chat" }),
   readWorkspaceDraft: vi.fn().mockResolvedValue(null),
@@ -33,10 +35,16 @@ function Harness({
   knowledgeBases = [],
   selectedKnowledgeBases = [],
   onAddFiles = () => {},
+  hasMessages = false,
+  docked = false,
+  conversationShell = false,
 }: {
   knowledgeBases?: { name: string }[];
   selectedKnowledgeBases?: string[];
   onAddFiles?: (files: File[]) => void;
+  hasMessages?: boolean;
+  docked?: boolean;
+  conversationShell?: boolean;
 }) {
   const [spaceOpen, setSpaceOpen] = useState(false);
   const composerRef = useRef<HTMLDivElement>(null);
@@ -55,9 +63,11 @@ function Harness({
       spaceBtnRef={spaceBtnRef}
       dragCounter={dragCounter}
       dragging={false}
+      docked={docked}
+      conversationShell={conversationShell}
       capMenuOpen={false}
       spaceMenuOpen={spaceOpen}
-      hasMessages={false}
+      hasMessages={hasMessages}
       attachments={[]}
       attachmentError={null}
       activeCap={activeCap}
@@ -92,7 +102,6 @@ function Harness({
       onSelectAgentsPicker={() => {}}
       onSelectQuestionBankPicker={() => {}}
       onSelectPersonaPicker={() => {}}
-      onSelectMemoryPicker={() => {}}
       onClearPersona={() => {}}
       onToggleMemoryFile={() => {}}
       onSend={() => {}}
@@ -117,6 +126,7 @@ function Harness({
 it("keeps knowledge base entry available with 'No KB' summary when knowledge bases are empty", async () => {
   render(<Harness knowledgeBases={[]} />);
   fireEvent.click(screen.getByRole("button", { name: "Resources" }));
+  fireEvent.click(screen.getByRole("button", { name: "navigation.resources" }));
 
   const kbButton = await screen.findByRole("button", { name: /Knowledge.*No KB/ });
   expect(kbButton).toBeInTheDocument();
@@ -126,11 +136,12 @@ it("keeps knowledge base entry available with 'No KB' summary when knowledge bas
   expect(screen.getByText("Create your first knowledge base")).toBeInTheDocument();
 });
 
-it("displays 'Default' summary and lists knowledge bases when configured", async () => {
+it("lists knowledge bases when configured", async () => {
   render(<Harness knowledgeBases={[{ name: "Chemistry" }]} />);
   fireEvent.click(screen.getByRole("button", { name: "Resources" }));
+  fireEvent.click(screen.getByRole("button", { name: "navigation.resources" }));
 
-  const kbButton = await screen.findByRole("button", { name: /Knowledge.*Default/ });
+  const kbButton = await screen.findByRole("button", { name: "Knowledge" });
   expect(kbButton).toBeInTheDocument();
 
   fireEvent.click(kbButton);
@@ -170,4 +181,24 @@ it("opens the rear camera from a focusable button and accepts the same photo aft
   const photo = new File(["image"], "photo.jpg", {type: "image/jpeg"});
   for (const files of [[photo], [], [photo]]) fireEvent.change(input, {target: { files }});
   expect(onAddFiles.mock.calls).toEqual([[[photo]], [[photo]]]);
+});
+
+it("keeps the tray above an empty docked pane in the modern layout", () => {
+  localStorage.setItem(UI_LAYOUT_STORAGE_KEY, "modern");
+  render(<Harness docked hasMessages={false} />);
+
+  expect(document.querySelector(".dt-composer-tray")).toHaveAttribute(
+    "data-position",
+    "above",
+  );
+});
+
+it("keeps the tray above while a conversation's messages are still loading", () => {
+  localStorage.setItem(UI_LAYOUT_STORAGE_KEY, "modern");
+  render(<Harness conversationShell hasMessages={false} />);
+
+  expect(document.querySelector(".dt-composer-tray")).toHaveAttribute(
+    "data-position",
+    "above",
+  );
 });

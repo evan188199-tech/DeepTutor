@@ -26,7 +26,6 @@ from deeptutor.services.keypool import primary_api_key
 
 from ..models import BlockType, SourceAnchor
 from ._prompts import get_book_prompt, load_book_prompts
-from ._rag_helpers import evidence_suffix, optional_rag_lookup
 from .base import BlockContext, BlockGenerator, GenerationFailure
 
 logger = logging.getLogger(__name__)
@@ -145,7 +144,6 @@ class InteractiveGenerator(BlockGenerator):
         objectives = params.get("objectives") or ctx.chapter.learning_objectives
         focus = str(params.get("focus") or "")
         interaction = str(params.get("interaction") or "interactive")
-        rag = await optional_rag_lookup(query=f"{chapter_title}: {focus or interaction}", ctx=ctx)
         prompts = load_book_prompts("interactive", ctx.language)
 
         history_lines: list[str] = []
@@ -159,8 +157,6 @@ class InteractiveGenerator(BlockGenerator):
             history_lines.append(get_book_prompt(prompts, "context_objectives").strip())
             for obj in objectives:
                 history_lines.append(f"- {obj}")
-        if rag.text:
-            history_lines.append(evidence_suffix(rag, ctx.language).strip())
         history_context = "\n".join(history_lines)
 
         focus_clause = (
@@ -233,10 +229,9 @@ class InteractiveGenerator(BlockGenerator):
                 "description": analysis.description,
                 "chart_type": analysis.chart_type,
             },
-            rag.anchors,
+            [],
             {
                 "review_changed": False,
-                "used_rag": rag.used,
                 "review_notes": "Passed local validation.",
             },
         )

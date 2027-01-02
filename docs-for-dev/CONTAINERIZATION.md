@@ -293,6 +293,21 @@ the file from a backup, as nothing in the application replaces it. A store that
 is absent, empty, whitespace-only, byte-order-mark-only, `null`, `[]` or a JSON
 scalar holds no accounts and is treated as a new store instead.
 
+### Unreadable model catalog (`model_catalog.json`)
+
+`data/user/settings/model_catalog.json` holds the provider profiles and API
+keys, and it is never rewritten when it cannot be read as a JSON object — a
+stray comma, a truncated file, or a document wrapped in an array leaves the
+bytes exactly as they are. The app still starts, without any provider, and the
+log records the full path and the parse error, at most once a minute per worker
+process. For an administrator, **Save draft** and **Apply changes** answer 503
+on every settings page, because the page always sends the catalog along, and
+`deeptutor init` stops before its first question, until the JSON is fixed or the
+file is moved away. Reload the settings page after the repair, because a page
+that was open still holds the empty configuration. A byte order mark alone is
+accepted, and a file that is absent, blank, `{}`, `null` or `[]` is created from
+the defaults.
+
 ### Host LLM providers (Ollama / LM Studio / llama.cpp / vLLM / Lemonade)
 
 Inside Docker, `localhost` is the container itself, not your host
@@ -315,6 +330,11 @@ Then in **Settings → Models**, point the provider Base URL at
 - LM Studio: `http://host.docker.internal:1234/v1`
 - llama.cpp: `http://host.docker.internal:8080/v1`
 - Lemonade: `http://host.docker.internal:13305/api/v1`
+- Rapid-MLX LLM: `http://host.docker.internal:8000/v1`
+- Rapid-MLX embedding: `http://host.docker.internal:8000/v1/embeddings`
+
+For Rapid-MLX running on an Apple Silicon Mac, use the existing `vllm`
+providers and model settings in [Agent setup](AGENT_SETUP.md#local-rapid-mlx-on-apple-silicon).
 
 Docker Desktop (macOS/Windows) usually resolves `host.docker.internal`
 without `--add-host`. On Linux, the flag is the portable way.

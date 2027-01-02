@@ -6,7 +6,7 @@ import re
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 _LOCAL_URL = re.compile(
-    r"(?<![A-Za-z0-9:/])/(?:files/(?:attachments|outputs|workspace-items)/|api/(?:reading|video-learning)/)[^\s\"'<>\\)\]]+"
+    r"(?<![A-Za-z0-9:/])/(?:files/(?:attachments|outputs|workspace-items)/|api/(?:reading|video-learning|knowledge-bases)/)[^\s\"'<>\\)\]]+"
 )
 
 

@@ -10,7 +10,6 @@ from typing import Any
 from ..models import BlockType, SourceAnchor
 from ._llm_writer import llm_text
 from ._prompts import get_book_prompt, load_book_prompts
-from ._rag_helpers import evidence_suffix, optional_rag_lookup
 from .base import BlockContext, BlockGenerator, GenerationFailure
 
 _VARIANT_LABELS = {
@@ -35,10 +34,8 @@ class CalloutGenerator(BlockGenerator):
         chapter_title = params.get("chapter_title", ctx.chapter.title)
         chapter_summary = params.get("chapter_summary", ctx.chapter.summary)
         objectives = params.get("objectives") or ctx.chapter.learning_objectives
-        rag = await optional_rag_lookup(
-            query=f"{chapter_title}: {params.get('focus') or variant}",
-            ctx=ctx,
-        )
+
+        focus = str(params.get("focus") or "").strip()
 
         prompts = load_book_prompts("callout", ctx.language)
         none_label = "(无)" if ctx.language == "zh" else "(none)"
@@ -48,7 +45,12 @@ class CalloutGenerator(BlockGenerator):
             objectives_inline="; ".join(objectives) or none_label,
             variant=variant,
             label=label,
-        ) + evidence_suffix(rag, ctx.language)
+            focus_clause=(
+                get_book_prompt(prompts, "focus_clause").rstrip().format(focus=focus)
+                if focus
+                else ""
+            ),
+        )
         body = await llm_text(
             user_prompt=user_prompt,
             system_prompt=get_book_prompt(prompts, "system"),
@@ -61,8 +63,8 @@ class CalloutGenerator(BlockGenerator):
             raise GenerationFailure("LLM returned no visible callout content.")
         return (
             {"variant": variant, "label": label, "body": body},
-            rag.anchors,
-            {"used_rag": rag.used},
+            [],
+            {},
         )
 
 

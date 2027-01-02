@@ -14,7 +14,6 @@ from typing import Any
 from ..models import BlockType, SourceAnchor
 from ._llm_writer import llm_json
 from ._prompts import get_book_prompt, load_book_prompts
-from ._rag_helpers import evidence_suffix, optional_rag_lookup
 from .base import BlockContext, BlockGenerator, GenerationFailure
 
 
@@ -71,10 +70,6 @@ class CodeGenerator(BlockGenerator):
         objectives = params.get("objectives") or ctx.chapter.learning_objectives
         language = str(params.get("language") or "python")
         intent = str(params.get("intent") or "demonstrate")
-        rag = await optional_rag_lookup(
-            query=f"{chapter_title}: {params.get('focus') or intent}",
-            ctx=ctx,
-        )
 
         prompts = load_book_prompts("code", ctx.language)
         none_label = "(无)" if ctx.language == "zh" else "(none)"
@@ -84,7 +79,7 @@ class CodeGenerator(BlockGenerator):
             objectives_inline="; ".join(objectives) or none_label,
             intent=intent,
             language=language,
-        ) + evidence_suffix(rag, ctx.language)
+        )
         data = await llm_json(
             user_prompt=user_prompt,
             system_prompt=get_book_prompt(prompts, "system"),
@@ -116,12 +111,8 @@ class CodeGenerator(BlockGenerator):
                 "explanation": str(data.get("explanation") or "").strip(),
                 "intent": intent,
             },
-            rag.anchors,
-            {
-                **metadata,
-                "syntax_checked": _CHECKABLE.get(code_language.lower()) is not None,
-                "used_rag": rag.used,
-            },
+            [],
+            {**metadata, "syntax_checked": _CHECKABLE.get(code_language.lower()) is not None},
         )
 
 
