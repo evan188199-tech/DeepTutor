@@ -3200,5 +3200,7 @@
   "TPS": "TPS",
   "Workspaces": "작업 공간",
   "Workspace name": "작업 공간 이름",
-  "Choose a server folder": "서버 폴더 선택"
+  "Choose a server folder": "서버 폴더 선택",
+  "Insert result {{result}}": "결과 {{result}} 삽입",
+  "Copy result {{result}}": "결과 {{result}} 복사"
 }
