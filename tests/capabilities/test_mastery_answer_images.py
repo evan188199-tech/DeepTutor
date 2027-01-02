@@ -65,7 +65,7 @@ def _answer_with_photo(service, refs, text="58"):
 def _judge(monkeypatch, calls, *, result="correct", confidence=0.95):
     from deeptutor.learning import semantic_assessment as semantic
 
-    async def request(config, instruction, payload, sources=None, native_images=None):
+    async def request(config, instruction, payload, sources=None, native_images=None, **options):
         calls.append({"instruction": instruction, "payload": payload, "images": native_images})
         return {
             "verdicts": [
