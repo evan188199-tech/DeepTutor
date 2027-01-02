@@ -347,6 +347,7 @@
   "Recent activities": "Letzte Aktivitäten",
   "More gives the model a longer view of what you have touched; fewer keeps it focused on this week. Takes effect the next time the lines are regenerated.": "Mehr gibt dem Modell einen längeren Rückblick auf das, womit du zu tun hattest. Weniger hält den Blick auf diese Woche. Gilt ab dem nächsten Mal, wenn die Zeilen neu erzeugt werden.",
   "Composer": "Eingabefeld",
+  "Suggest a mode": "Modus vorschlagen",
   "Suggest my next message": "Meine nächste Nachricht vorschlagen",
   "After each reply, the input box shows a guess at what you might type next; Tab accepts it. Turn this off when practicing in chat — the likeliest next message to a question is its answer.": "Nach jeder Antwort zeigt das Eingabefeld eine Vermutung, was du als Nächstes schreiben könntest; mit Tab übernimmst du sie. Schalte das beim Üben im Chat aus – auf eine Frage ist die wahrscheinlichste nächste Nachricht ihre Antwort.",
   "Loading starter settings...": "Starter-Einstellungen werden geladen...",

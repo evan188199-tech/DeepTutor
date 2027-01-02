@@ -2010,6 +2010,7 @@
   "Recent activities": "최근 활동",
   "More gives the model a longer view of what you have touched; fewer keeps it focused on this week. Takes effect the next time the lines are regenerated.": "많을수록 모델이 지금까지 다룬 내용을 더 넓게 보고, 적을수록 이번 주 활동에 집중합니다. 다음에 추천 질문을 다시 만들 때 적용됩니다.",
   "Composer": "입력창",
+  "Suggest a mode": "모드 추천",
   "Suggest my next message": "다음 메시지 추천",
   "After each reply, the input box shows a guess at what you might type next; Tab accepts it. Turn this off when practicing in chat — the likeliest next message to a question is its answer.": "답변이 끝날 때마다 입력창에 다음에 입력할 만한 내용을 미리 보여 주며, Tab 키로 수락할 수 있습니다. 대화에서 문제를 연습할 때는 꺼 두세요. 질문 다음에 가장 그럴듯한 메시지는 바로 그 정답이기 때문입니다.",
   "Loading starter settings...": "추천 질문 설정을 불러오는 중...",

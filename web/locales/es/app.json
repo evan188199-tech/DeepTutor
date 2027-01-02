@@ -482,6 +482,7 @@
   "Recent activities": "Actividad reciente",
   "More gives the model a longer view of what you have touched; fewer keeps it focused on this week. Takes effect the next time the lines are regenerated.": "Una cantidad mayor ofrece al modelo una visión más amplia de lo que has consultado; una menor lo mantiene centrado en esta semana. Se aplicará la próxima vez que se regeneren las sugerencias.",
   "Composer": "Redactor",
+  "Suggest a mode": "Sugerir un modo",
   "Suggest my next message": "Sugerir mi próximo mensaje",
   "After each reply, the input box shows a guess at what you might type next; Tab accepts it. Turn this off when practicing in chat — the likeliest next message to a question is its answer.": "Después de cada respuesta, el cuadro de entrada muestra una predicción de lo que podrías escribir a continuación; Tab la acepta. Desactiva esta opción cuando practiques en el chat — el siguiente mensaje más probable tras una pregunta es su respuesta.",
   "Loading starter settings...": "Cargando la configuración de sugerencias...",

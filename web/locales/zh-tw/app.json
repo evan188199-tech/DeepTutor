@@ -448,6 +448,7 @@
   "Recent activities": "近期活動條數",
   "More gives the model a longer view of what you have touched; fewer keeps it focused on this week. Takes effect the next time the lines are regenerated.": "調大讓模型看到更長的歷史，調小則更聚焦在本週。下次重新生成時生效。",
   "Composer": "輸入框",
+  "Suggest a mode": "推薦模式",
   "Suggest my next message": "預測我的下一條訊息",
   "After each reply, the input box shows a guess at what you might type next; Tab accepts it. Turn this off when practicing in chat — the likeliest next message to a question is its answer.": "每次回覆後，輸入框會顯示對你下一句話的猜測，按 Tab 即可採用。在對話裡做練習時請關閉它——面對一道題，最可能的下一句話就是答案。",
   "Loading starter settings...": "正在載入起始建議設定…",

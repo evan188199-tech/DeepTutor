@@ -451,6 +451,7 @@
   "Recent activities": "Legutóbbi tevékenységek",
   "More gives the model a longer view of what you have touched; fewer keeps it focused on this week. Takes effect the next time the lines are regenerated.": "A nagyobb érték hosszabb rálátást ad a modellnek arra, mihez nyúlt hozzá; a kisebb a jelen hétre összpontosít. A következő újrageneráláskor lép életbe.",
   "Composer": "Üzenetíró",
+  "Suggest a mode": "Mód javaslata",
   "Suggest my next message": "Javasoljon következő üzenetet",
   "After each reply, the input box shows a guess at what you might type next; Tab accepts it. Turn this off when practicing in chat — the likeliest next message to a question is its answer.": "Minden válasz után a beviteli mező megtippeli, mit írhatna következőként; a Tab elfogadja. Kapcsolja ki, ha csevegésben gyakorol – egy kérdésre a legvalószínűbb következő üzenet a válasz.",
   "Loading starter settings...": "Kezdő beállítások betöltése...",

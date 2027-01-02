@@ -6887,6 +6887,7 @@
   "Your conversations, agents, notebooks, and questions in one place — enter from here.": "Suas conversas, agentes, cadernos e perguntas em um só lugar — comece por aqui.",
   "language.vietnamese": "Tiếng Việt",
   "Composer": "Caixa de texto",
+  "Suggest a mode": "Sugerir um modo",
   "Suggest my next message": "Sugerir minha próxima mensagem",
   "After each reply, the input box shows a guess at what you might type next; Tab accepts it. Turn this off when practicing in chat — the likeliest next message to a question is its answer.": "Após cada resposta, a caixa de texto sugere o que você pode digitar em seguida; pressione Tab para aceitar. Desative esta opção ao praticar na conversa — a mensagem mais provável após uma pergunta é a própria resposta.",
   "Model ID is required.": "O ID do modelo é obrigatório.",

@@ -6869,6 +6869,7 @@
   "Your conversations, agents, notebooks, and questions in one place — enter from here.": "会話、エージェント、ノートブック、質問をひとまとめに。ここから始めましょう。",
   "language.vietnamese": "Tiếng Việt",
   "Composer": "メッセージ入力欄",
+  "Suggest a mode": "モードを提案",
   "Suggest my next message": "次のメッセージを提案する",
   "After each reply, the input box shows a guess at what you might type next; Tab accepts it. Turn this off when practicing in chat — the likeliest next message to a question is its answer.": "返信のたびに、次に入力しそうな内容が入力欄に表示されます。Tab キーで採用できます。チャットで練習するときはオフにしてください。質問の次に来る可能性が最も高いメッセージは、その答えだからです。",
   "Model ID is required.": "モデル ID は必須です。",

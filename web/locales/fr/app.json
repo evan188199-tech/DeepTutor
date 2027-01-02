@@ -277,6 +277,7 @@
   "Recent activities": "Activités récentes",
   "More gives the model a longer view of what you have touched; fewer keeps it focused on this week. Takes effect the next time the lines are regenerated.": "Une valeur plus élevée donne au modèle une vue plus longue de vos activités ; une valeur plus faible le concentre sur cette semaine. Prend effet à la prochaine régénération des suggestions.",
   "Composer": "Zone de saisie",
+  "Suggest a mode": "Suggérer un mode",
   "Suggest my next message": "Suggérer mon prochain message",
   "After each reply, the input box shows a guess at what you might type next; Tab accepts it. Turn this off when practicing in chat — the likeliest next message to a question is its answer.": "Après chaque réponse, la zone de saisie affiche une supposition de ce que vous pourriez écrire ensuite ; Tab l'accepte. Désactivez cette option quand vous vous entraînez dans le chat — face à une question, le message suivant le plus probable est sa réponse.",
   "Loading starter settings...": "Chargement des paramètres de démarrage…",

@@ -473,6 +473,7 @@
   "Recent activities": "Недавняя активность",
   "More gives the model a longer view of what you have touched; fewer keeps it focused on this week. Takes effect the next time the lines are regenerated.": "Чем больше, тем шире модель видит, чем вы занимались; чем меньше, тем больше она сосредоточена на этой неделе. Вступает в силу при следующем обновлении строк.",
   "Composer": "Поле ввода",
+  "Suggest a mode": "Предложить режим",
   "Suggest my next message": "Подсказывать следующее сообщение",
   "After each reply, the input box shows a guess at what you might type next; Tab accepts it. Turn this off when practicing in chat — the likeliest next message to a question is its answer.": "После каждого ответа в поле ввода появляется догадка о том, что вы напишете дальше; Tab принимает её. Отключите при практике в чате — самое вероятное следующее сообщение на вопрос и есть ответ на него.",
   "Loading starter settings...": "Загрузка стартовых настроек...",

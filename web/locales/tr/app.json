@@ -6855,6 +6855,7 @@
   "Your conversations, agents, notebooks, and questions in one place — enter from here.": "Sohbetleriniz, ajanlarınız, not defterleriniz ve sorularınız tek bir yerde. Buradan başlayın.",
   "language.vietnamese": "Tiếng Việt",
   "Composer": "Mesaj kutusu",
+  "Suggest a mode": "Mod öner",
   "Suggest my next message": "Sonraki mesajımı öner",
   "After each reply, the input box shows a guess at what you might type next; Tab accepts it. Turn this off when practicing in chat — the likeliest next message to a question is its answer.": "Her yanıttan sonra mesaj kutusu sırada ne yazabileceğinize dair bir tahmin gösterir; Tab tuşuyla kabul edebilirsiniz. Sohbette alıştırma yaparken bunu kapatın: bir sorudan sonra yazılması en olası mesaj, o sorunun yanıtıdır.",
   "Model ID is required.": "Model kimliği gereklidir.",
