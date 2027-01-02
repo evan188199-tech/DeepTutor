@@ -445,3 +445,18 @@ it('opens the ChatGPT account card from its quick setup link without an API key'
   )
   expect(screen.queryByLabelText('API key')).toBeNull()
 })
+
+it('keeps Plan authorization separate from Codex and the provider key form', async () => {
+  answers({ connected: false, sharing: false, pending: false, accounts: [] })
+  render(<Harness />)
+  pick(/ChatGPT Plan/)
+  const card = await screen.findByRole('region', { name: 'ChatGPT Plan' })
+  expect(card.closest('form')).toBeNull()
+  expect(await within(card).findByRole('button', { name: 'Continue with ChatGPT' })).toBeTruthy()
+  expect(screen.queryByLabelText('API key')).toBeNull()
+  expect(screen.queryByText('Codex sign-in')).toBeNull()
+  press('Back')
+  pick(/OpenAI Codex/)
+  expect(await screen.findByText('Codex sign-in')).toBeTruthy()
+  expect(mocks.save).not.toHaveBeenCalled()
+})

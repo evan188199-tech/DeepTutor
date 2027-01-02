@@ -40,8 +40,7 @@ import {
   requestChatGPTPlan,
   type PlanModel,
 } from '@/lib/chatgpt-plan'
-import { ChatGPTPlanCard } from './ChatGPTPlanCard'
-import { ConnectionFields } from './ConnectionFields'
+import { ConnectionFields, ProviderSignIn } from './ConnectionFields'
 import { ModelChoice, type ModelSelection } from './ModelChoice'
 import { ProviderPicker } from './ProviderPicker'
 import {
@@ -146,9 +145,9 @@ export function AddModelPanel({
             </button>
           </div>
           {vendor?.value === CHATGPT_PLAN_PROVIDER && service === 'llm' ? (
-            <ChatGPTPlanCard>
+            <ProviderSignIn provider={vendor.value}>
               <PlanModels onAdded={onAdded} />
-            </ChatGPTPlanCard>
+            </ProviderSignIn>
           ) : source ? (
             <SavedAccount
               key={`${source.id}:${service}`}

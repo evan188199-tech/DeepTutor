@@ -2,7 +2,6 @@
 
 import { useState, type FormEvent } from 'react'
 import { ArrowRight, Loader2 } from 'lucide-react'
-import { ChatGPTPlanCard } from './ChatGPTPlanCard'
 import { CHATGPT_PLAN_PROVIDER } from '@/lib/chatgpt-plan'
 import { useTranslation } from 'react-i18next'
 import ProviderIcon from '@/components/common/ProviderIcon'
@@ -22,7 +21,7 @@ import type { ProviderProbeInput } from '@/lib/provider-probe'
 import type { ProviderSource } from '@/lib/provider-registry'
 import { findQuickPreset, vendorForKey } from '@/lib/quick-setup-presets'
 import { randomUuid } from '@/lib/random-uuid'
-import { ConnectionFields } from './ConnectionFields'
+import { ConnectionFields, ProviderSignIn } from './ConnectionFields'
 import { ProviderServices } from './ProviderServices'
 import {
   CONNECTION_PROBLEMS,
@@ -136,13 +135,17 @@ export function SetupConnectStep({
     else setFailure(result)
   }
 
+  const back = (
+    <button type="button" disabled={saving} onClick={onBack} className={registryButton}>
+      {t('Back')}
+    </button>
+  )
+  // Plan registration owns its forms. Keep it outside the API key form.
   if (option.value === CHATGPT_PLAN_PROVIDER)
     return (
       <div className="space-y-4">
-        <ChatGPTPlanCard />
-        <button type="button" className={registryButton} onClick={onBack}>
-          {t('Back')}
-        </button>
+        <ProviderSignIn provider={option.value} />
+        {back}
       </div>
     )
 
@@ -244,9 +247,7 @@ export function SetupConnectStep({
             )}
           </button>
         )}
-        <button type="button" disabled={saving} onClick={onBack} className={registryButton}>
-          {t('Back')}
-        </button>
+        {back}
       </div>
     </form>
   )

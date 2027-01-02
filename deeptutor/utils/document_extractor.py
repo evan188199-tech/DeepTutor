@@ -209,22 +209,79 @@ def _ext(filename: str) -> str:
     return PurePosixPath(filename or "").suffix.lower()
 
 
-def _truncate(text: str, max_length: int) -> str:
-    if len(text) <= max_length:
-        return text
-    return text[:max_length] + f"... (truncated, {len(text)} chars total)"
+def _limit_document(text: str, original: int, per_doc: int, remaining: int | None = None) -> str:
+    # A saved prefix may be shorter than the original. Calculate the intermediate
+    # length independently, even if the turn cut through the per-document notice.
+    kept = min(original, per_doc)
+    notice = f"... (truncated, {original} chars total)" if original > kept else ""
+    length = kept + len(notice)
+    body = text[:kept] + notice
+    if remaining is not None and length > remaining:
+        return body[:remaining] + f"... (truncated, {length} chars total; turn quota hit)"
+    return body
 
 
-def _limit_replayed_text(text: str, limit: int) -> str:
-    # Stored text includes the extractor's notice beyond the character limit.
-    # Counting the notice as content would change the reported original length.
-    if len(text) > limit:
-        notice = re.search(
-            r"\.\.\. \(truncated, [0-9]{1,20} chars total(?:; turn quota hit)?\)\Z", text
+_TURN_NOTICE = re.compile(r"\.\.\. \(truncated, (\d{1,20}) chars total; turn quota hit\)\Z")
+
+
+def _limit_replayed_text(
+    text: str, saved: dict | None, per_doc: int, remaining: int, *, is_archive: bool
+) -> str:
+    if is_archive:
+        # describe_zip clips the preview itself, without a per-document notice.
+        # Only the turn limit can add a suffix to a stored ZIP preview.
+        original = len(text)
+        if saved:
+            original = saved["original"]
+            remaining = min(remaining, saved["remaining"])
+        elif (turn := _TURN_NOTICE.search(text)) and int(turn[1]) > turn.start():
+            original = int(turn[1])
+            remaining = min(remaining, turn.start())
+        return _limit_document(text, min(original, per_doc), per_doc, remaining)
+
+    if saved:
+        # Rebuild notices under today's limits whenever the saved prefix is
+        # sufficient. Otherwise retain the limit that cut off the source text.
+        needed = min(saved["original"], per_doc, remaining)
+        if needed > min(saved["per_doc"], saved["remaining"]):
+            if saved["per_doc"] <= saved["remaining"]:
+                per_doc = saved["per_doc"]
+            else:
+                remaining = saved["remaining"]
+        body = _limit_document(text, saved["original"], per_doc, remaining)
+        return body + text[saved["image_offset"] :]
+
+    # Legacy rows have only the rendered text. Separate the two possible
+    # image notices before looking for either stage of truncation.
+    body = re.sub(
+        r"\n\[\d+ embedded images from this file are attached to this message; "
+        r"their numbers match the \[图片 N\] markers in this text\]\Z",
+        "",
+        text,
+    )
+    body = re.sub(
+        r"\n\[\d+ more embedded images in this file not attached \(count/size limit\)\]\Z", "", body
+    )
+    images = text[len(body) :]
+    turn = _TURN_NOTICE.search(body)
+    if turn and int(turn[1]) > turn.start():
+        # The turn cut may have removed part of the earlier notice, including
+        # the source length. Preserve the known intermediate count.
+        prefix = body[: turn.start()]
+        suffix = prefix[per_doc:]
+        marker = "... (truncated, "
+        if not (marker.startswith(suffix) or suffix.startswith(marker)):
+            return _limit_document(prefix, int(turn[1]), per_doc, remaining) + images
+        return prefix[:remaining] + turn.group() + images
+    notice = re.search(r"\.\.\. \(truncated, (\d{1,20}) chars total\)\Z", body)
+    if notice and int(notice[1]) > notice.start():
+        return (
+            _limit_document(
+                body[: notice.start()], int(notice[1]), min(per_doc, notice.start()), remaining
+            )
+            + images
         )
-        if notice:
-            return text[: min(limit, notice.start())] + notice.group()
-    return _truncate(text, limit)
+    return _limit_document(body, len(body), per_doc, remaining) + images
 
 
 def _check_magic(ext: str, data: bytes, filename: str) -> None:
@@ -309,7 +366,7 @@ def _extract_document(
 
     if not text.strip():
         raise EmptyDocumentError(f"{filename}: no extractable text", filename=filename)
-    return (_truncate(text, max_chars) if max_chars is not None else text), images
+    return (_limit_document(text, len(text), max_chars) if max_chars is not None else text), images
 
 
 def _extract_zip(
@@ -681,12 +738,43 @@ def _epub_parse_member(zf: zipfile.ZipFile, member: str, filename: str) -> Any |
         return None
 
 
+class _EpubText:
+    """Normalize prose separately so whitespace inside <pre> survives inline markup."""
+
+    def __init__(self) -> None:
+        self._parts: list[str] = []
+        self._blocks: list[str] = []
+        self._preformatted = False
+
+    def append(self, text: str) -> None:
+        self._parts.append(text)
+
+    def set_preformatted(self, enabled: bool) -> None:
+        if enabled != self._preformatted:
+            self._flush()
+            self._preformatted = enabled
+
+    def _flush(self) -> None:
+        if self._preformatted:
+            raw = "".join(self._parts).replace("\r\n", "\n").replace("\r", "\n")
+            block = raw.removeprefix("\n").removesuffix("\n")
+        else:
+            block = _normalize_epub_text(self._parts)
+        if block:
+            self._blocks.append(block)
+        self._parts.clear()
+
+    def finish(self) -> str:
+        self._flush()
+        return "\n".join(self._blocks)
+
+
 class _EpubHTMLTextParser(HTMLParser):
     """Best-effort text renderer for EPUB chapters that are not valid XML."""
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
-        self.parts: list[str] = []
+        self.parts = _EpubText()
         self._ignored_depth = 0
         self._in_head = False
 
@@ -709,6 +797,8 @@ class _EpubHTMLTextParser(HTMLParser):
             self._in_head = False
         if tag in {"script", "style"}:
             self._ignored_depth += 1
+        elif not self._ignored_depth and tag == "pre":
+            self.parts.set_preformatted(True)
         elif not self._ignored_depth and tag == "br":
             self.parts.append("\n")
         elif not self._ignored_depth and tag in _EPUB_BLOCK_TAGS:
@@ -720,6 +810,8 @@ class _EpubHTMLTextParser(HTMLParser):
             self._in_head = False
         elif tag in {"script", "style"} and self._ignored_depth:
             self._ignored_depth -= 1
+        elif not self._ignored_depth and tag == "pre":
+            self.parts.set_preformatted(False)
         elif not self._ignored_depth and tag in _EPUB_BLOCK_TAGS:
             self.parts.append("\n\n")
 
@@ -728,7 +820,7 @@ class _EpubHTMLTextParser(HTMLParser):
             self.parts.append(data)
 
 
-def _epub_render_text(element: Any, parts: list[str]) -> None:
+def _epub_render_text(element: Any, parts: _EpubText) -> None:
     """Append the text of one XHTML element and its subtree to ``parts``.
 
     Element text is emitted before its children and each child's tail after
@@ -739,7 +831,9 @@ def _epub_render_text(element: Any, parts: list[str]) -> None:
     tag = _local_name(element.tag) if isinstance(element.tag, str) else ""
     if tag in {"head", "script", "style"}:
         return
-    if tag in _EPUB_BLOCK_TAGS:
+    if tag == "pre":
+        parts.set_preformatted(True)
+    elif tag in _EPUB_BLOCK_TAGS:
         parts.append("\n\n")
     if element.text:
         parts.append(element.text)
@@ -749,7 +843,9 @@ def _epub_render_text(element: Any, parts: list[str]) -> None:
         _epub_render_text(child, parts)
         if child.tail:
             parts.append(child.tail)
-    if tag in _EPUB_BLOCK_TAGS:
+    if tag == "pre":
+        parts.set_preformatted(False)
+    elif tag in _EPUB_BLOCK_TAGS:
         parts.append("\n\n")
 
 
@@ -757,12 +853,12 @@ def _epub_xhtml_text(root: Any) -> str:
     """Render one XHTML document as plain text with paragraph breaks.
 
     Keeps the source whitespace of text nodes (XHTML carries its own word
-    spacing) and collapses each line afterwards, so ``<b>world</b>.`` stays
+    spacing) and collapses prose lines afterwards, so ``<b>world</b>.`` stays
     ``world.`` instead of gaining a stray space.
     """
-    parts: list[str] = []
+    parts = _EpubText()
     _epub_render_text(root, parts)
-    return _normalize_epub_text(parts)
+    return parts.finish()
 
 
 def _normalize_epub_text(parts: Iterable[str]) -> str:
@@ -784,7 +880,7 @@ def _epub_chapter_text(zf: zipfile.ZipFile, member: str, filename: str) -> str:
         except Exception:
             logger.warning("EPUB %s: skipping unparseable member %s", filename, member)
             return ""
-        text = _normalize_epub_text(parser.parts)
+        text = parser.parts.finish()
         if text:
             logger.info("EPUB %s: used tolerant HTML parser for %s (%s)", filename, member, exc)
         return text
@@ -807,10 +903,30 @@ def _epub_is_packaging_residue(name: str) -> bool:
     return any(part == "__MACOSX" or part.startswith(".") for part in name.split("/") if part)
 
 
+def _epub_archive_member(path: str, name_set: set[str], archive_prefix: str = "") -> str:
+    """Normalize a package-internal reference to an archive member name.
+
+    OCF files live at the package root, so a root-absolute reference such as
+    ``/OEBPS/ch1.xhtml`` names ``OEBPS/ch1.xhtml`` in an ordinary EPUB and
+    ``Book/OEBPS/ch1.xhtml`` when the whole package has an archive wrapper.
+    """
+    member = posixpath.normpath(path)
+    if member in name_set:
+        return member
+    rooted = member.lstrip("/")
+    if member.startswith("/") and archive_prefix:
+        wrapped = posixpath.join(archive_prefix, rooted)
+        if wrapped in name_set:
+            return wrapped
+    if rooted in name_set:
+        return rooted
+    return member
+
+
 def _epub_open_package(
     zf: zipfile.ZipFile,
     filename: str,
-) -> tuple[list[str], str, Any | None]:
+) -> tuple[list[str], str, str, Any | None]:
     """Locate an EPUB's package document: content members, OPF path, OPF root.
 
     The standard chain is ``META-INF/container.xml`` -> ``rootfile`` -> OPF.
@@ -824,12 +940,12 @@ def _epub_open_package(
     names = [name for name in zf.namelist() if not _epub_is_packaging_residue(name)]
     container = next((name for name in names if name.endswith(_EPUB_CONTAINER_PATH)), "")
     if not container:
-        return names, "", None
+        return names, "", "", None
     prefix = container[: -len(_EPUB_CONTAINER_PATH)]
 
     container_root = _epub_parse_member(zf, container, filename)
     if container_root is None:
-        return names, "", None
+        return names, prefix, "", None
 
     rootfile = ""
     for node in container_root.iter():
@@ -837,10 +953,13 @@ def _epub_open_package(
             rootfile = node.get("full-path") or ""
             break
     opf_path = f"{prefix}{rootfile}" if rootfile else ""
-    if not opf_path or opf_path not in set(names):
-        return names, "", None
+    if not opf_path:
+        return names, prefix, "", None
+    opf_path = _epub_archive_member(opf_path, set(names))
+    if opf_path not in set(names):
+        return names, prefix, "", None
 
-    return names, opf_path, _epub_parse_member(zf, opf_path, filename)
+    return names, prefix, opf_path, _epub_parse_member(zf, opf_path, filename)
 
 
 def _epub_content_files(zf: zipfile.ZipFile, filename: str) -> list[str]:
@@ -849,7 +968,7 @@ def _epub_content_files(zf: zipfile.ZipFile, filename: str) -> list[str]:
     Falls back to every HTML/XHTML member in archive order when package
     metadata is missing or unusable.
     """
-    names, opf_path, opf_root = _epub_open_package(zf, filename)
+    names, archive_prefix, opf_path, opf_root = _epub_open_package(zf, filename)
     name_set = set(names)
     if opf_root is None:
         return _epub_html_members(names)
@@ -875,7 +994,11 @@ def _epub_content_files(zf: zipfile.ZipFile, filename: str) -> list[str]:
         href = manifest.get(idref)
         if not href:
             continue
-        member = posixpath.normpath(posixpath.join(opf_dir, unquote(href.split("#", 1)[0])))
+        member = _epub_archive_member(
+            posixpath.join(opf_dir, unquote(href.split("#", 1)[0])),
+            name_set,
+            archive_prefix,
+        )
         if member in name_set and member not in seen:
             ordered.append(member)
             seen.add(member)
@@ -892,7 +1015,7 @@ def _epub_package_navigation(
     spine_members: list[str],
 ) -> list[EpubOutlineItem]:
     """Read EPUB3 nav or EPUB2 NCX entries and map them to spine locators."""
-    _, opf_path, opf_root = _epub_open_package(zf, filename)
+    names, archive_prefix, opf_path, opf_root = _epub_open_package(zf, filename)
     if opf_root is None:
         return []
 
@@ -901,6 +1024,7 @@ def _epub_package_navigation(
     ncx_member = ""
     spine_toc = ""
     manifest: dict[str, tuple[str, str]] = {}
+    name_set = set(names)
     for node in opf_root.iter():
         name = _local_name(node.tag)
         if name == "item":
@@ -911,8 +1035,10 @@ def _epub_package_navigation(
             if item_id and href:
                 manifest[item_id] = (href, media_type)
                 if "nav" in properties.split():
-                    nav_member = posixpath.normpath(
-                        posixpath.join(opf_dir, unquote(href.split("#", 1)[0]))
+                    nav_member = _epub_archive_member(
+                        posixpath.join(opf_dir, unquote(href.split("#", 1)[0])),
+                        name_set,
+                        archive_prefix,
                     )
         elif name == "spine":
             spine_toc = str(node.get("toc") or "")
@@ -920,14 +1046,22 @@ def _epub_package_navigation(
     if spine_toc in manifest:
         href, media_type = manifest[spine_toc]
         if media_type == "application/x-dtbncx+xml" or href.lower().endswith(".ncx"):
-            ncx_member = posixpath.normpath(posixpath.join(opf_dir, unquote(href.split("#", 1)[0])))
+            ncx_member = _epub_archive_member(
+                posixpath.join(opf_dir, unquote(href.split("#", 1)[0])),
+                name_set,
+                archive_prefix,
+            )
 
     locator_by_member = {member: index for index, member in enumerate(spine_members, start=1)}
 
     def resolve_target(href: str, base_member: str) -> tuple[int, str, str]:
         raw_path, separator, raw_anchor = href.partition("#")
         path = unquote(raw_path)
-        member = posixpath.normpath(posixpath.join(posixpath.dirname(base_member), path))
+        member = _epub_archive_member(
+            posixpath.join(posixpath.dirname(base_member), path),
+            name_set,
+            archive_prefix,
+        )
         return (
             locator_by_member.get(member, 0),
             member,
@@ -1520,6 +1654,7 @@ def extract_documents_from_records(
     for raw in records:
         record = dict(raw)
         replay_text = record.pop("_replay_text", None)
+        replay_limits = record.pop("_replay_limits", None)
         filename = str(record.get("filename") or "")
         is_archive = _ext(filename) == ".zip"
         if not is_archive and not is_document_extension(filename):
@@ -1541,7 +1676,13 @@ def extract_documents_from_records(
                         f"[File: {filename} — skipped: total extracted-text quota exceeded]"
                     )
                 else:
-                    text = _limit_replayed_text(replay_text, min(max_chars_per_doc, remaining))
+                    text = _limit_replayed_text(
+                        replay_text,
+                        replay_limits,
+                        max_chars_per_doc,
+                        remaining,
+                        is_archive=is_archive,
+                    )
                     record["extracted_text"] = text
                     record["extracted_chars"] = len(text)
                     total_chars += len(text)
@@ -1586,7 +1727,7 @@ def extract_documents_from_records(
                     filename,
                     data,
                     max_bytes=max_file_bytes,
-                    max_chars=None if retain_markdown else max_chars_per_doc,
+                    max_chars=None,
                 )
         except DocumentExtractionError as exc:
             logger.info("Document extraction failed for %s: %s", filename, exc)
@@ -1604,18 +1745,18 @@ def extract_documents_from_records(
             updated.append(record)
             continue
 
-        if retain_markdown:
-            if len(text) <= max_chars_per_doc:
-                # Capture parser output before chat truncation and image notices.
-                record["_native_pdf_markdown"] = (sha256(data).hexdigest(), text)
-            else:
-                text = _truncate(text, max_chars_per_doc)
+        if retain_markdown and len(text) <= max_chars_per_doc:
+            record["_native_pdf_markdown"] = (sha256(data).hexdigest(), text)
 
-        if len(text) > remaining_budget:
-            text = (
-                text[:remaining_budget]
-                + f"... (truncated, {len(text)} chars total; turn quota hit)"
-            )
+        original = len(text)
+        text = _limit_document(text, original, max_chars_per_doc, remaining_budget)
+        if _ext(filename) != ".pdf":
+            record["extraction_limits"] = {
+                "original": original,
+                "per_doc": max_chars_per_doc,
+                "remaining": remaining_budget,
+                "image_offset": len(text),
+            }
 
         # Harvest embedded pictures and emit them as image-type records right
         # after the document, so vision models see what the text refers to and

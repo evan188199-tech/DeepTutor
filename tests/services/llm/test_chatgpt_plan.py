@@ -20,6 +20,25 @@ from deeptutor.services.llm.exceptions import LLMChatGPTPlanUsageLimit
 from deeptutor.services.llm.provider_core import chatgpt_plan_provider
 
 
+@pytest.mark.parametrize("available", [False, True])
+def test_plan_picker_requires_desktop_and_uses_account_models(monkeypatch, available):
+    from deeptutor.api.routers import settings
+    from deeptutor.services.llm import models_dev_catalog
+
+    monkeypatch.setattr(chatgpt_plan, "available", lambda: available)
+    monkeypatch.setattr(models_dev_catalog, "recommended_models_for_binding", lambda _: ["example"])
+    choices = {row["value"]: row for row in settings._provider_choices()["llm"]}
+
+    assert choices["openai"]["recommended_models"] == ["example"]
+    assert "recommended_models" not in choices["openai_codex"]
+    assert ("openai_chatgpt_plan" in choices) is available
+    if available:
+        plan = choices["openai_chatgpt_plan"]
+        assert plan["auth_mode"] == "oauth"
+        assert not plan["requires_api_key"]
+        assert "recommended_models" not in plan
+
+
 def test_desktop_session_requires_a_shell_header_and_strips_it(monkeypatch):
     token = "a" * 43
     origin = "http://127.0.0.1:18802"

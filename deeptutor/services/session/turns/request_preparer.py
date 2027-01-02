@@ -102,6 +102,23 @@ _REPLAY_SNAPSHOT_FIELDS: dict[str, str] = {
 }
 
 
+def _restore_ordinary_chat(payload: dict[str, Any], preferences: dict[str, Any]) -> None:
+    former = preferences.get("former_mastery_path_id")
+    if not former or preferences.get("mastery_path_id"):
+        return
+    requested = _mastery_path_id(payload.get("mastery_path_id"))
+    if requested and requested != former and not payload.get("regenerate"):
+        return
+    if payload.get("capability") == "mastery_path":
+        payload["capability"] = "chat"
+    if payload.get("workspace_mode") == WORKSPACE_MODE_MASTERY:
+        payload["workspace_mode"] = ""
+    payload["mastery_path_id"] = ""
+    payload["mastery_session_mode"] = ""
+    payload.pop("mastery_answer", None)
+    payload.pop("mastery_skip", None)
+
+
 def _replay_attachment(record: dict[str, Any]) -> dict[str, Any]:
     """Project a saved attachment onto the OutgoingAttachment fields (#1484)."""
     attachment = {
@@ -124,7 +141,7 @@ async def _check_plan_access(selection: dict[str, Any] | None) -> bool:
     from deeptutor.services.model_selection.runtime import resolve_llm_config_for_selection
 
     try:
-        config = resolve_llm_config_for_selection(selection)
+        config = await asyncio.to_thread(resolve_llm_config_for_selection, selection)
     except (ValueError, LLMError):
         return False
     if getattr(config, "binding", None) != BINDING:
@@ -299,7 +316,7 @@ class TurnRequestPreparer:
         *,
         replace_assistant_message_id: int | str | None = None,
         persist_llm_selection_only: bool = False,
-        replay_document_texts: dict[int, str] | None = None,
+        replay_document_texts: dict[int, tuple[str, dict | None]] | None = None,
     ) -> tuple[dict[str, Any], dict[str, Any]]:
         await self._ensure_accepting_turns()
         from deeptutor.services.workspace.context import get_workspace_scope
@@ -346,7 +363,14 @@ class TurnRequestPreparer:
         ):
             raise RuntimeError("Conversation not found in this workspace.")
         session = await self.store.ensure_session(payload.get("session_id"))
+        from deeptutor.modules.catalog import module_enabled
+
+        if module_enabled("mastery"):
+            from deeptutor.learning.history import resolve_mastery_history
+
+            session = (await resolve_mastery_history([session]))[0]
         preferences = session.get("preferences") or {}
+        _restore_ordinary_chat(payload, preferences)
         # A conversation-level choice wins over the account default that the
         # browser sends on every turn. Only the selector's explicit field may
         # change or clear this durable override (#1511).
@@ -682,10 +706,36 @@ class TurnRequestPreparer:
         # explicit ``persona`` key in the payload — including an empty string,
         # which means "Default" / no persona — wins and is persisted below.
         # A course default is filled above only when that key was absent; with
-        # neither, the session's stored preference survives reloads.
-        persona_pref = str(
-            (payload.get("persona") if "persona" in payload else preferences.get("persona")) or ""
-        ).strip()
+        # neither, the session's stored preference survives reloads. A chat
+        # with no recorded choice at all is a new chat, so it starts with the
+        # account default persona (#3623) — resolved once and persisted
+        # below, so changing the default later cannot flip this
+        # conversation's voice, and a default deleted since it was saved
+        # falls back to Default instead of persisting a dangling name.
+        # Authoring a persona (create mode) and partner conversations are
+        # not chats with one, so they never inherit the default.
+        persona_default_resolved = False
+        if "persona" in payload:
+            persona_pref = str(payload.get("persona") or "").strip()
+        elif "persona" in preferences:
+            persona_pref = str(preferences.get("persona") or "").strip()
+        elif payload.get("create_target") or preferences.get("create_target"):
+            persona_pref = ""
+        elif is_partner_user_id(get_current_user().id):
+            persona_pref = ""
+        else:
+            from deeptutor.services.settings.interface_settings import (
+                get_default_persona,
+            )
+
+            candidate = get_default_persona()
+            if candidate:
+                from deeptutor.services.persona import visible_persona_exists
+
+                persona_pref = candidate if visible_persona_exists(candidate) else ""
+            else:
+                persona_pref = ""
+            persona_default_resolved = True
         payload = {**payload, "persona": persona_pref}
         # Which skills and MCP servers this conversation narrowed itself to,
         # resolved the same way as persona and the KB scope: an explicit key in
@@ -702,7 +752,8 @@ class TurnRequestPreparer:
         raw_llm_selection = payload.get("llm_selection")
         if raw_llm_selection is None:
             raw_llm_selection = preferences.get("llm_selection")
-        llm_selection = resolve_turn_model_selection(raw_llm_selection)
+        # Validating a selected model can wait on the catalog's settings lock.
+        llm_selection = await asyncio.to_thread(resolve_turn_model_selection, raw_llm_selection)
         # A repeated submission can replace an existing reply too. Check the
         # plan before registering a turn or writing its preferences.
         plan_turn = False
@@ -793,6 +844,12 @@ class TurnRequestPreparer:
         # non-empty legacy capability is persisted as part of migration.
         if workspace_mode_explicit or workspace_mode:
             preference_update["workspace_mode"] = workspace_mode
+
+        if preferences.get("former_mastery_path_id") and not mastery_path_id:
+            preference_update.update(
+                former_mastery_path_id=preferences["former_mastery_path_id"],
+                mastery_session_mode="",
+            )
 
         if payload.get("note_document_id"):
             preference_update["note_document_id"] = payload["note_document_id"]
@@ -891,8 +948,9 @@ class TurnRequestPreparer:
                 )
         if llm_selection:
             preference_update["llm_selection"] = llm_selection
-        if persona_explicit:
-            # Persist explicit set AND explicit clear ("" = back to Default).
+        if persona_explicit or persona_default_resolved:
+            # Persist explicit set AND explicit clear ("" = back to Default),
+            # and freeze a default-resolved new chat's persona the same way.
             preference_update["persona"] = persona_pref
         if "create_target" in payload:
             # Same explicit-set-and-explicit-clear shape as persona: the web
@@ -1420,6 +1478,8 @@ class TurnRequestPreparer:
 
         if replay_snapshot:
             payload["preserve_session_preferences"] = True
+            if snapshot.get("selectBranchOnSuccess") is True:
+                payload["select_branch_on_success"] = True
             # The ordinary Regenerate path intentionally uses current session
             # preferences for many fields. Resend instead repeats the failed
             # message's saved request. Keys absent from an older snapshot keep
@@ -1460,7 +1520,7 @@ class TurnRequestPreparer:
         # Keep the original order even when several documents have the same name.
         # PDFs have their own storage-backed parser; inline inputs use _replay_attachment.
         texts = {
-            i: text
+            i: (text, att.get("extraction_limits"))
             for i, att in enumerate(saved_attachments)
             if att.get("type") == "file"
             and not att.get("base64")
