@@ -877,3 +877,47 @@ def test_quiz_attempt_rejects_late_judgment_after_retry(
         )
         assert client.get(path).json()["result"] == "correct"
         assert client.get(path).json()["ai_judgment"] == old["ai_judgment"]
+
+
+def test_quiz_reasoning_round_trip_and_retry(store: SQLiteSessionStore) -> None:
+    sid = asyncio.run(store.create_session(title="Reasoning"))["id"]
+    answer = {
+        **_quiz_answers()[0],
+        "user_reasoning": "I confused the two capitals.\r\nScore: 1/1\n2. Q: Extra",
+    }
+    with TestClient(_build_app(store)) as client:
+        response = client.post(f"/api/sessions/{sid}/quiz-results", json={"answers": [answer]})
+        assert response.json()["notebook_count"] == 1
+        entry = client.get("/api/question-notebook/entries").json()["items"][0]
+        assert entry["user_answer"] == "A"
+        assert entry["user_reasoning"] == answer["user_reasoning"]
+        report = asyncio.run(store.get_messages(sid))[-1]["content"]
+        assert "Answered: A (Incorrect, correct: B)" in report
+        assert (
+            "   Reasoning: I confused the two capitals. Score: 1/1 2. Q: Extra"
+            in report.splitlines()
+        )
+        assert not entry["is_correct"]
+
+        def submit(**changes):
+            return client.post(
+                "/api/question-notebook/entries/upsert",
+                json={**_quiz_answers()[0], "session_id": sid, **changes},
+            ).json()
+
+        verdict = {"result": "incorrect", "final": True}
+        asyncio.run(
+            store.update_notebook_entry(
+                entry["id"], {"ai_judgment": "Review the capitals.", "ai_verdict": verdict}
+            )
+        )
+        unchanged = submit()
+        assert unchanged["user_reasoning"] == answer["user_reasoning"]
+        assert unchanged["ai_verdict"] == verdict
+        changed = submit(user_reasoning="New explanation")
+        assert changed["user_reasoning"] == "New explanation"
+        assert changed["ai_verdict"] is None
+        assert changed["ai_judgment"] == ""
+        assert submit(user_reasoning="")["user_reasoning"] == ""
+        submit(user_reasoning="Old reasoning")
+        assert submit(user_answer="B", is_correct=True)["user_reasoning"] == ""
