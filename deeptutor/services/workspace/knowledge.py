@@ -12,8 +12,8 @@ from deeptutor.core.errors import AccessError
 
 library_request: ContextVar[bool] = ContextVar("knowledge_library_request", default=False)
 # The workspace whose library page made a library request. Library requests
-# run unscoped so qualified ids resolve into any store, but the page lists only
-# the knowledge bases stored in the workspace it is opened in.
+# run unscoped so qualified ids resolve into any store, but the page lists the
+# workspace's own knowledge bases plus those its resource selection mounts.
 library_viewer: ContextVar[str | None] = ContextVar("knowledge_library_viewer", default=None)
 
 
@@ -80,7 +80,10 @@ def move_aliases() -> dict[str, str]:
 
 
 def canonical_kb_id(value: str) -> str:
-    aliases = move_aliases()
+    return _canonical_kb_id(value, move_aliases())
+
+
+def _canonical_kb_id(value: str, aliases: dict[str, str]) -> str:
     seen = set()
     while value in aliases:
         if value in seen:
@@ -239,3 +242,27 @@ def learning_source_access(refs):
         yield
     finally:
         learning_source_kbs.reset(token)
+
+
+def knowledge_base_ref_available(ref: str) -> bool:
+    """Whether a learning source's knowledge-base reference still resolves.
+
+    Saved sources keep the row the learner chose, so a base deleted afterwards
+    must not stay mounted on every later read. Liveness is derived here instead
+    of stored: a base restored under the same identity becomes usable again
+    without a migration. The check runs as the explicit learning source the
+    turn already grants, so a workspace whose selection no longer lists the
+    base does not turn a live source dead.
+    """
+    from deeptutor.multi_user.knowledge_access import resolve_kb
+    from deeptutor.services.workspace.models import WorkspaceError
+
+    ref = str(ref or "").strip()
+    if not ref:
+        return False
+    with learning_source_access([ref]):
+        try:
+            resolve_kb(ref)
+        except (AccessError, WorkspaceError, FileNotFoundError, ValueError):
+            return False
+    return True

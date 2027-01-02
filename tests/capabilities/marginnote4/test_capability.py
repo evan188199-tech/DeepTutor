@@ -15,6 +15,17 @@ from deeptutor.capabilities.marginnote4 import binding as mn4_binding
 from deeptutor.core.context import UnifiedContext
 
 
+@pytest.fixture(autouse=True)
+def _allow_test_store_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Test fixtures pin their SQLite stores under ``tmp_path``."""
+    monkeypatch.setenv("DEEPTUTOR_MARGINNOTE_DB_ROOTS", str(tmp_path))
+    from deeptutor.services.path_service import PathService
+
+    PathService.reset_instance()
+    yield
+    PathService.reset_instance()
+
+
 def _bind(monkeypatch, db_path: str, name: str = "mylibrary") -> None:
     """Make resolve_kb_metadata report ``name`` as a marginnote4 KB."""
     monkeypatch.setattr(
@@ -55,7 +66,12 @@ def test_system_block_contains_library_name(monkeypatch, tmp_path: Path) -> None
     ctx = UnifiedContext(user_message="hi", knowledge_bases=["mylibrary"])
     block = cap.system_block(ctx, language="en", prompts={})
     assert block is not None
-    assert "mylibrary" in block.content
+    # The protocol is static; the library name rides in a runtime snapshot.
+    assert "mylibrary" not in block.content
+    assert "{library_name}" not in block.content
+    snapshot = cap.runtime_snapshot(ctx, language="en", prompts={})
+    assert snapshot is not None and snapshot.name == "marginnote4_library"
+    assert "mylibrary" in snapshot.content
 
 
 def test_system_block_zh(monkeypatch, tmp_path: Path) -> None:

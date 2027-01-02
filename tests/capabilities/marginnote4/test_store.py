@@ -233,6 +233,69 @@ def test_search_finds_a_literal_wildcard_character(tmp_path: Path) -> None:
     assert [hit["object_id"] for hit in store.search("_")] == ["note-underscore"]
 
 
+@pytest.mark.parametrize(
+    ("field", "stored", "query"),
+    [
+        # The first of each pair is typed exactly as it is stored.
+        ("title", "Übungsblatt Analysis", "Übungsblatt"),
+        ("title", "Übungsblatt Analysis", "übungsblatt"),
+        ("content", "Теорема Пифагора", "Теорема Пифагора"),
+        ("content", "Теорема Пифагора", "ТЕОРЕМА"),
+        ("excerpt", "École normale supérieure", "école"),
+        ("document_title", "Μάθημα Γεωμετρίας", "μάθημα"),
+        ("document_title", "Straße der Mathematik", "STRASSE"),
+    ],
+)
+def test_search_matches_non_ascii_text_regardless_of_case(
+    tmp_path: Path, field: str, stored: str, query: str
+) -> None:
+    """SQLite folds ASCII case only; a capital "Ü" or "Т" must still be found."""
+    store = MarginNoteStore(tmp_path / "test.db")
+    store.ingest(
+        SyncBatch(
+            device_id="dev1",
+            objects=[
+                MarginNoteObject(
+                    object_id="target", object_type=NOTE, device_id="dev1", **{field: stored}
+                ),
+                MarginNoteObject(
+                    object_id="other",
+                    object_type=NOTE,
+                    title="Unrelated",
+                    content="Nothing in common",
+                    device_id="dev1",
+                ),
+            ],
+        )
+    )
+    assert [hit["object_id"] for hit in store.search(query)] == ["target"]
+
+
+def test_search_keeps_wildcards_literal_in_a_non_ascii_query(tmp_path: Path) -> None:
+    store = MarginNoteStore(tmp_path / "test.db")
+    store.ingest(
+        SyncBatch(
+            device_id="dev1",
+            objects=[
+                MarginNoteObject(
+                    object_id="note-percent",
+                    object_type=NOTE,
+                    title="Übung 80% gelöst",
+                    device_id="dev1",
+                ),
+                MarginNoteObject(
+                    object_id="note-decoy",
+                    object_type=NOTE,
+                    title="Übung 800 gelöst",
+                    device_id="dev1",
+                ),
+            ],
+        )
+    )
+    # Unescaped, the "%" would also match the "800" title.
+    assert [hit["object_id"] for hit in store.search("übung 80%")] == ["note-percent"]
+
+
 def test_linked_objects_treats_wildcards_in_the_object_id_as_text(tmp_path: Path) -> None:
     store = MarginNoteStore(tmp_path / "test.db")
     store.ingest(
@@ -329,13 +392,26 @@ def test_resolve_db_path_prefers_a_pinned_entry(tmp_path, monkeypatch) -> None:
     derives it from the name.
     """
     monkeypatch.setenv("DEEPTUTOR_HOME", str(tmp_path))
+    monkeypatch.setenv("DEEPTUTOR_MARGINNOTE_DB_ROOTS", str(tmp_path / "elsewhere"))
     PathService.reset_instance()
     try:
         pinned = tmp_path / "elsewhere" / "lib.db"
-        assert resolve_db_path("Lib", metadata={"db_path": str(pinned)}) == pinned
+        assert resolve_db_path("Lib", metadata={"db_path": str(pinned)}) == pinned.resolve()
         assert resolve_db_path("Lib", metadata={}) == default_db_path("Lib")
         # A blank pin is not a pin.
         assert resolve_db_path("Lib", metadata={"db_path": "  "}) == default_db_path("Lib")
+    finally:
+        PathService.reset_instance()
+
+
+def test_resolve_db_path_rejects_an_unconfined_pin(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("DEEPTUTOR_HOME", str(tmp_path))
+    monkeypatch.delenv("DEEPTUTOR_MARGINNOTE_DB_ROOTS", raising=False)
+    PathService.reset_instance()
+    try:
+        pinned = tmp_path / "outside" / "lib.db"
+        with pytest.raises(ValueError, match="MarginNote database path"):
+            resolve_db_path("Lib", metadata={"db_path": str(pinned)})
     finally:
         PathService.reset_instance()
 

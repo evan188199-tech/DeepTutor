@@ -1,5 +1,5 @@
 import { act, fireEvent, render, renderHook, waitFor } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { ReadingProvider, useReading } from '@/context/ReadingContext'
 import { AnnotationList } from '@/components/reading/AnnotationList'
 import type { AnnotationItem, MaterialDetail } from '@/lib/reading-api'
@@ -7,7 +7,10 @@ import type { AnnotationItem, MaterialDetail } from '@/lib/reading-api'
 const api = vi.hoisted(() => ({ fetch: vi.fn() }))
 vi.mock('@/lib/api', () => ({ apiFetch: api.fetch, apiUrl: (url: string) => url }))
 
-vi.mock('react-i18next', () => {
+beforeEach(() => { vi.spyOn(window, 'confirm').mockReturnValue(true) })
+afterEach(() => { vi.mocked(window.confirm).mockRestore() })
+
+vi.mock('react-i18next' , () => {
   const t = (key: string) => key
   return { useTranslation: () => ({ t }) }
 })

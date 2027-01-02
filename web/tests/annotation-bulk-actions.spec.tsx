@@ -1,9 +1,12 @@
 import { act, fireEvent, render } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { AnnotationList } from '@/components/reading/AnnotationList'
 import type { AnnotationItem } from '@/lib/reading-api'
 
-vi.mock('react-i18next', () => {
+beforeEach(() => { vi.spyOn(window, 'confirm').mockReturnValue(true) })
+afterEach(() => { vi.mocked(window.confirm).mockRestore() })
+
+vi.mock('react-i18next' , () => {
   const t = (key: string, options?: { count?: number }) =>
     options?.count === undefined ? key : `${key.replace('{{count}}', String(options.count))}`
   return { useTranslation: () => ({ t }) }
@@ -99,6 +102,10 @@ describe('removing several marks at once', () => {
     expect(onSelect).not.toHaveBeenCalled()
 
     await act(async () => {
+      vi.mocked(window.confirm).mockReturnValueOnce(false)
+      fireEvent.click(view.getByTestId('annotation-bulk-delete'))
+      expect(window.confirm).toHaveBeenCalledWith(expect.stringMatching(/\d+ selected/))
+      expect(view.getByTestId('annotation-bulk-delete')).toBeEnabled()
       fireEvent.click(view.getByTestId('annotation-bulk-delete'))
     })
     expect(onDelete).toHaveBeenCalledTimes(1)

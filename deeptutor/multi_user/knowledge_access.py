@@ -86,6 +86,10 @@ def _assigned_admin_names() -> set[str]:
             name = resource_id[len(ADMIN_PREFIX) :]
         if name:
             out.add(name)
+    if out:
+        # An old grant must not follow a deleted KB name to a personal MCP mount.
+        manager = admin_kb_manager()
+        out = {name for name in out if (manager.get_kb_entry(name) or {}).get("type") != "mcp"}
     return out
 
 
@@ -219,7 +223,7 @@ def manager_for_resource(resource: KnowledgeResource) -> KnowledgeBaseManager:
 
 
 def list_visible_knowledge_bases() -> list[dict[str, Any]]:
-    from deeptutor.services.workspace.context import current_workspace_id
+    from deeptutor.services.workspace.context import current_workspace_id, workspace_context
     from deeptutor.services.workspace.knowledge import (
         canonical_kb_id,
         knowledge_catalog,
@@ -228,6 +232,7 @@ def list_visible_knowledge_bases() -> list[dict[str, Any]]:
         move_aliases,
         parse_kb_id,
     )
+    from deeptutor.services.workspace.models import WorkspaceError
     from deeptutor.services.workspace.resources import current_resources
 
     if library_request.get():
@@ -235,7 +240,23 @@ def list_visible_knowledge_bases() -> list[dict[str, Any]]:
         catalog_rows = knowledge_catalog()
         if viewer is None:
             return catalog_rows
-        return [item for item in catalog_rows if item["workspace_id"] == viewer]
+
+        own_rows = [item for item in catalog_rows if item["workspace_id"] == viewer]
+        try:
+            with workspace_context(viewer):
+                selected = current_resources().knowledge_bases
+        except WorkspaceError:
+            # A viewer whose workspace is gone keeps the old owned-only listing.
+            return own_rows
+        if selected is None:
+            return own_rows
+        allowed = {canonical_kb_id(ref) for ref in selected}
+        return [
+            item
+            for item in catalog_rows
+            if item["workspace_id"] == viewer
+            or (item["workspace_id"] == "" and canonical_kb_id(item["id"]) in allowed)
+        ]
     selected = current_resources().knowledge_bases
     if selected is None:
         own = _list_visible_knowledge_bases()
@@ -320,7 +341,7 @@ def _list_visible_knowledge_bases() -> list[dict[str, Any]]:
         resource_id = str(item.get("resource_id") or item.get("id") or "")
         if resource_id.startswith(ADMIN_PREFIX):
             name = resource_id[len(ADMIN_PREFIX) :]
-        if not name:
+        if not name or admin_manager.config["knowledge_bases"].get(name, {}).get("type") == "mcp":
             continue
         rid = f"admin:kb:{name}"
         if rid in existing_ids:
@@ -406,6 +427,21 @@ def resolve_kb_manifest(
     )
 
 
+def resolve_kb_document_root(kb_ref: str | None) -> Path | None:
+    """Return the access-checked local document root for a knowledge base."""
+    if not kb_ref:
+        return None
+    try:
+        resource = resolve_kb(str(kb_ref), require_write=False)
+    except AccessError:
+        return None
+    manager = _manager_for(str(resource.base_dir.resolve()))
+    entry = manager.get_kb_entry(resource.name)
+    if entry is None:
+        return None
+    return document_root(resource.base_dir / resource.name, entry)
+
+
 def resolve_kb_document_path(kb_ref: str | None, rel_path: str) -> Path | None:
     """Access-checked path to one document inside ``kb_ref``.
 
@@ -422,15 +458,7 @@ def resolve_kb_document_path(kb_ref: str | None, rel_path: str) -> Path | None:
     """
     if not kb_ref or not str(rel_path or "").strip():
         return None
-    try:
-        resource = resolve_kb(str(kb_ref), require_write=False)
-    except AccessError:
-        return None
-    manager = _manager_for(str(resource.base_dir.resolve()))
-    entry = manager.get_kb_entry(resource.name)
-    if entry is None:
-        return None
-    root = document_root(resource.base_dir / resource.name, entry)
+    root = resolve_kb_document_root(kb_ref)
     if root is None or not root.is_dir():
         return None
     try:

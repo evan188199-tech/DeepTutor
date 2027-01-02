@@ -159,7 +159,8 @@ class ChatSelection(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     session_id: str
-    message_ids: list[int] = Field(default_factory=list)
+    # SQLite rowids are ints; PocketBase message ids are opaque strings.
+    message_ids: list[int | str] = Field(default_factory=list)
 
 
 class ChatMessageSnapshot(BaseModel):
@@ -208,6 +209,27 @@ class BookProposal(BaseModel):
     target_level: str = ""
     estimated_chapters: int = 0
     rationale: str = ""
+
+
+class BookSourceSummary(BaseModel):
+    """A readable echo of one source a book was created from.
+
+    ``BookInputs`` keeps the full snapshot for the engine, but it is an internal
+    record: the reader never sees it, so a book created from notebook notes
+    looked sourceless everywhere in the UI — the proposal form could only list
+    knowledge bases and fell back to "no knowledge bases selected, the book will
+    rely on general knowledge" (#2762). Carrying the *labels* on the book itself
+    lets every surface say which sources were actually captured.
+    """
+
+    model_config = ConfigDict(extra="ignore")
+
+    kind: str = ""
+    label: str = ""
+    source_id: str = ""
+    #: False when the source could not be read at creation time, so the UI can
+    #: say "selected but unavailable" instead of implying it was used.
+    available: bool = True
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -466,12 +488,32 @@ class Page(BaseModel):
     error: str = ""
     created_at: float = Field(default_factory=_now)
     updated_at: float = Field(default_factory=_now)
+    # Epoch seconds when the page's content was last compiled. Unlike
+    # ``updated_at``, metadata-only edits (chapter renames, reordering) leave it
+    # untouched, so KB-drift confirmation can tell a recompile from a rename.
+    compiled_at: float = 0.0
+    # KB fingerprints read when this page's compile started. Drift confirmation
+    # compares them with the current KB state so a compile that began before a
+    # newer source change cannot clear that change's warning.
+    compiled_fingerprints: dict[str, str] = Field(default_factory=dict)
 
     def block_by_id(self, block_id: str) -> Block | None:
         for block in self.blocks:
             if block.id == block_id:
                 return block
         return None
+
+
+def pages_in_reading_order(pages: list[Page], spine: Spine | None) -> list[Page]:
+    """Follow the saved outline, with page order as a fallback for unlisted pages."""
+    positions = {
+        page_id: (chapter_index, section_index)
+        for chapter_index, chapter in enumerate(spine.chapters if spine else [])
+        for section_index, page_id in enumerate(chapter.page_ids)
+    }
+    return sorted(
+        pages, key=lambda page: (*positions.get(page.id, (page.order, 100000)), page.created_at)
+    )
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -529,6 +571,9 @@ class Book(BaseModel):
     status: BookStatus = BookStatus.DRAFT
     proposal: BookProposal | None = None
     knowledge_bases: list[str] = Field(default_factory=list)
+    #: The non-KB sources this book was created from, as labels. Persisted so a
+    #: reopened book can show what it was built from, not only its KB list.
+    sources: list[BookSourceSummary] = Field(default_factory=list)
     language: str = "en"
     depth: BookDepth = BookDepth.STANDARD
     page_count: int = 0
@@ -545,6 +590,9 @@ class Book(BaseModel):
     stale_page_ids: list[str] = Field(default_factory=list)
     # Epoch seconds when the current stale set was observed.
     stale_detected_at: float = 0.0
+    # KB fingerprints observed alongside ``stale_detected_at``. Re-checking the
+    # same drift keeps the original timestamp; only a new source change moves it.
+    stale_fingerprints: dict[str, str] = Field(default_factory=dict)
 
 
 __all__ = [

@@ -30,16 +30,20 @@ installation before deciding to reinstall it.
 
 ### Runtime and extension development
 
+- [CodeBuddy model availability](codebuddy-model-probe.md)
+
 - [Architecture and source owners](ARCHITECTURE.md): entry points, durable
   turns, frontend boundaries and configuration.
 - [Tools and capabilities](TOOLS_AND_CAPABILITIES.md): single-shot tools,
   turn-owning pipelines, context gates and result envelopes.
 - [Modules](MODULES.md): distribution ownership, installation and lifecycle.
 - [Plugins](PLUGINS.md): manifests, review, workers, HTTP and static pages.
+- [External learning MCP server](MCP_SERVER.md): explicit local read-only MCP access.
 - [Reading extensions](READING_EXTENSIONS.md): verified selection context and
   bounded results.
 - [Events and progress](EVENTS_AND_PROGRESS.md): turn replay versus indexing
   progress and process-local notifications.
+- [Partner scheduled tasks](PARTNER_TASKS.md) for a web conversation.
 - [Runtime design](RUNTIME_DESIGN.md): lazy loading, isolated parsing, private
   model history and prompt-cache observability.
 - [Claude model synchronization](CLAUDE_MODEL_SYNC.md): SDK discovery, model
@@ -48,6 +52,12 @@ installation before deciding to reinstall it.
   every seam a new locale must pass through.
 - [Remote Hermes backend](remote-hermes-backend.md): gateway protocol and
   Connected Agents integration.
+- [Knowledge and settings UI audit](perf/knowledge-settings-ui.md): measured
+  baseline/after, accessibility checks and payload limits for those surfaces.
+- [Reading and mastery UI audit](perf/reading-mastery-ui.md): measured
+  baseline/after, layout stability, bundle budget and accessibility checks.
+- [Chat UI audit](perf/chat-ui.md): measured baseline/after, layout stability,
+  bundle budget and accessibility checks for the chat surface.
 
 ### Storage, deployment and feature contracts
 

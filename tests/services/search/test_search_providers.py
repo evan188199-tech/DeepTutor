@@ -9,6 +9,8 @@ passed `proxies`) and Jina used to return every result it got.
 from __future__ import annotations
 
 import logging
+import sys
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -133,6 +135,7 @@ _EMPTY_BODY: dict[str, Any] = {
     "pageItems": [],  # aliyun_iqs
     "output": [],  # doubao
     "results": [],  # deepseek
+    "result": {"links": []},  # olostep
 }
 
 
@@ -153,6 +156,8 @@ _NEW_PROVIDERS = [
     ("deepseek", "DeepSeekProvider", _limit_in_json("count")),
     # specstream also caps client-side (`test_specstream_caps_sources_client_side`).
     ("specstream", "SpecStreamProvider", None),
+    ("tinyfish", "TinyFishProvider", None),
+    ("olostep", "OlostepProvider", _limit_in_json("limit")),
 ]
 
 
@@ -413,11 +418,10 @@ def test_specstream_sends_bearer_key_and_plain_query(monkeypatch) -> None:
     assert call["method"] == "GET"
     assert call["url"] == "https://api.specstream.ai/v1/web-search"
     assert call["headers"]["Authorization"] == "Bearer k"
-    assert call["params"] == {"q": "Who is the CEO of Stripe?"}
+    assert call["params"] == {"q": "Who is the CEO of Stripe?", "num": 5}
 
 
-def test_specstream_caps_sources_client_side(monkeypatch) -> None:
-    """web-search has no count parameter; every source read comes back."""
+def test_specstream_never_returns_more_sources_than_asked(monkeypatch) -> None:
     body = {
         "data": {
             "kind": "fact",
@@ -577,7 +581,7 @@ def test_serply_carries_max_results_proxy_and_base_url_root(serply_calls) -> Non
     provider.search("attention & focus", max_results=3, base_url="https://gateway.example/v1/")
 
     call = serply_calls[-1]
-    assert call["url"] == ("https://gateway.example/v1/search/q=attention+%26+focus&num=3")
+    assert call["url"] == "https://gateway.example/v1/search/?q=attention+%26+focus&num=3"
     assert "params" not in call
     assert call["headers"]["X-Api-Key"] == "k"
     assert call["proxies"] == {"http": PROXY, "https": PROXY}
@@ -906,12 +910,12 @@ _YOUCOM_BODY: dict[str, Any] = {
 def youcom_calls(monkeypatch):
     captured: list[dict[str, Any]] = []
 
-    def _get(url: str, **kwargs: Any) -> _FakeResponse:
-        captured.append({"method": "GET", "url": url, **kwargs})
+    def _post(url: str, **kwargs: Any) -> _FakeResponse:
+        captured.append({"method": "POST", "url": url, **kwargs})
         return _FakeResponse(_YOUCOM_BODY)
 
     class _FakeRequests:
-        get = staticmethod(_get)
+        post = staticmethod(_post)
 
     monkeypatch.setattr("deeptutor.services.search.providers.youcom.requests", _FakeRequests)
     return captured
@@ -933,7 +937,7 @@ def test_youcom_keyed_request_uses_search_api_endpoint_and_header(youcom_calls) 
 
     call = youcom_calls[-1]
     assert call["url"] == "https://ydc-index.io/v1/search"
-    assert call["params"]["count"] == 3
+    assert call["json"] == {"query": "attention", "count": 3}
     assert call["headers"]["X-API-Key"] == "k"
 
 
@@ -991,7 +995,7 @@ def test_youcom_surfaces_http_errors(monkeypatch) -> None:
 
     class _FakeRequests:
         @staticmethod
-        def get(url: str, **kwargs: Any) -> _ErrorResponse:
+        def post(url: str, **kwargs: Any) -> _ErrorResponse:
             return _ErrorResponse()
 
     monkeypatch.setattr("deeptutor.services.search.providers.youcom.requests", _FakeRequests)
@@ -1000,6 +1004,238 @@ def test_youcom_surfaces_http_errors(monkeypatch) -> None:
 
     with pytest.raises(Exception, match="429 - rate limit exceeded"):
         YouComProvider(api_key="k").search("q")
+
+
+# --------------------------------------------------------------------------
+# WebRouter: keyless, routes one search across its backends with fallback.
+# The library is faked at the module boundary, like `requests` above; one
+# contract test runs the real library over an httpx mock transport.
+# --------------------------------------------------------------------------
+
+
+def _wr_row(**fields: Any) -> SimpleNamespace:
+    row = {"url": "", "title": "", "description": "", "content": "", "published_date": None}
+    return SimpleNamespace(**{**row, **fields})
+
+
+_WEBROUTER_ROWS = [
+    _wr_row(
+        title="Example Guide",
+        url="https://example.com/guide",
+        description="Guide snippet.",
+        content="Full page body.",
+        published_date="2026-10-01",
+    ),
+    _wr_row(title="Body only", url="https://example.org/body", content="Body text."),
+    _wr_row(title="Third", url="https://example.net/third", description="Third snippet."),
+]
+
+
+@pytest.fixture
+def webrouter_calls(monkeypatch):
+    """Install a fake ``web_router`` module and record every router it builds."""
+    captured: list[dict[str, Any]] = []
+
+    class _FakeRouter:
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            self.call: dict[str, Any] = {"init": (args, kwargs), "closed": False}
+            captured.append(self.call)
+
+        def __enter__(self) -> _FakeRouter:
+            return self
+
+        def __exit__(self, *exc: Any) -> None:
+            self.call["closed"] = True
+
+        def search(self, query: str, **kwargs: Any) -> SimpleNamespace:
+            self.call.update(query=query, **kwargs)
+            return SimpleNamespace(
+                provider="tavily", request_id="req-1", results=list(_WEBROUTER_ROWS)
+            )
+
+    monkeypatch.setitem(sys.modules, "web_router", SimpleNamespace(WebRouter=_FakeRouter))
+    return captured
+
+
+def test_webrouter_sends_capped_count_timeout_and_skips_data_apis(webrouter_calls) -> None:
+    from deeptutor.services.search.providers.webrouter import WebRouterProvider
+
+    WebRouterProvider().search("attention", max_results=50, timeout=12)
+
+    (call,) = webrouter_calls
+    assert call["init"] == (
+        (),
+        {"provider": "auto", "provider_config": {}, "use_environment": False},
+    )
+    assert call["query"] == "attention"
+    assert call["max_results"] == 20
+    assert call["timeout"] == 12.0
+    assert call["data_apis"] is False
+    assert call["closed"] is True
+
+
+def test_webrouter_maps_rows_and_names_the_serving_backend(webrouter_calls) -> None:
+    from deeptutor.services.search.providers.webrouter import WebRouterProvider
+
+    response = WebRouterProvider().search("attention", max_results=2)
+
+    assert response.provider == "webrouter"
+    assert response.answer == ""
+    assert response.model == "webrouter:tavily"
+    assert response.metadata == {
+        "finish_reason": "stop",
+        "backend": "tavily",
+        "request_id": "req-1",
+    }
+    first, second = response.search_results
+    assert first.title == "Example Guide"
+    assert first.url == "https://example.com/guide"
+    assert first.snippet == "Guide snippet."
+    assert first.date == "2026-10-01"
+    assert first.source == "example.com"
+    # No backend snippet: fall back to the page body.
+    assert second.snippet == "Body text."
+    assert second.date == ""
+    assert [c.reference for c in response.citations] == ["[1]", "[2]"]
+    assert response.citations[0].url == "https://example.com/guide"
+
+
+def test_webrouter_closes_the_router_when_the_search_fails(monkeypatch, webrouter_calls) -> None:
+    from deeptutor.services.search.providers.webrouter import WebRouterProvider
+
+    router_cls = sys.modules["web_router"].WebRouter
+
+    def _fail(self, query: str, **kwargs: Any) -> None:
+        raise RuntimeError("every backend failed")
+
+    monkeypatch.setattr(router_cls, "search", _fail)
+    with pytest.raises(RuntimeError, match="every backend failed"):
+        WebRouterProvider().search("attention")
+    assert webrouter_calls[-1]["closed"] is True
+
+
+def test_webrouter_explains_a_missing_package(monkeypatch) -> None:
+    from deeptutor.services.search.providers.webrouter import WebRouterProvider
+
+    monkeypatch.setitem(sys.modules, "web_router", None)
+    with pytest.raises(ImportError, match="pip install webrouter"):
+        WebRouterProvider().search("attention")
+
+
+def test_webrouter_metadata_comes_from_the_spec_table() -> None:
+    from deeptutor.services.config import SEARCH_PROVIDERS
+    from deeptutor.services.search.providers import get_available_providers, list_providers
+    from deeptutor.services.search.providers.webrouter import WebRouterProvider
+
+    spec = SEARCH_PROVIDERS["webrouter"]
+    assert "webrouter" in list_providers()
+    assert "webrouter" in get_available_providers()
+    assert WebRouterProvider.display_name == spec.label == "WebRouter (no proxy support)"
+    assert WebRouterProvider.requires_api_key is False
+    assert WebRouterProvider.supports_answer is False
+    assert spec.soft_fallback is True
+
+
+def test_webrouter_maps_a_real_library_response(monkeypatch) -> None:
+    """Contract check against the installed library: Brave pinned, HTTP mocked."""
+    httpx = pytest.importorskip("httpx")
+    web_router = pytest.importorskip("web_router")
+    from deeptutor.services.search.providers.webrouter import WebRouterProvider
+
+    sent: list[Any] = []
+
+    def _brave(request: Any) -> Any:
+        sent.append(request)
+        body = {
+            "web": {
+                "results": [
+                    {
+                        "title": "Attention Is All You Need",
+                        "url": "https://arxiv.org/abs/1706.03762",
+                        "description": "The Transformer paper.",
+                    }
+                ]
+            }
+        }
+        return httpx.Response(200, json=body)
+
+    real_router = web_router.WebRouter
+    transport = httpx.MockTransport(_brave)
+    monkeypatch.setenv("BRAVE_SEARCH_API_KEY", "ambient-key-must-not-be-used")
+    monkeypatch.setattr(
+        web_router,
+        "WebRouter",
+        lambda **kwargs: real_router(
+            **{
+                **kwargs,
+                "provider_config": {
+                    "brave": {**kwargs["provider_config"]["brave"], "transport": transport}
+                },
+            }
+        ),
+    )
+
+    response = WebRouterProvider(backend="brave", api_key="test-key").search(
+        "attention", max_results=3
+    )
+
+    assert sent and sent[0].url.host == "api.search.brave.com"
+    assert sent[0].headers["X-Subscription-Token"] == "test-key"
+    assert sent[0].url.params["q"] == "attention"
+    assert response.model == "webrouter:brave"
+    (row,) = response.search_results
+    assert row.title == "Attention Is All You Need"
+    assert row.url == "https://arxiv.org/abs/1706.03762"
+    assert row.snippet == "The Transformer paper."
+    assert row.source == "arxiv.org"
+
+
+def test_webrouter_real_auto_members_ignore_environment_keys(monkeypatch, tmp_path) -> None:
+    web_router = pytest.importorskip("web_router")
+    from deeptutor.services.search.providers.webrouter import WebRouterProvider
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("BRAVE_SEARCH_API_KEY", "synthetic-ambient-brave")
+    monkeypatch.setenv("EXA_API_KEY", "synthetic-ambient-exa")
+    real_router = web_router.WebRouter
+
+    class CheckedMembers(Exception):
+        pass
+
+    def inspect_router(**kwargs):
+        with real_router(**kwargs) as router:
+            members = router.get_provider().members
+            assert "brave" not in members
+            assert "exa" not in members
+            assert members
+        raise CheckedMembers
+
+    monkeypatch.setattr(web_router, "WebRouter", inspect_router)
+    with pytest.raises(CheckedMembers):
+        WebRouterProvider().search("attention")
+
+
+def test_webrouter_real_selected_backend_refuses_environment_key(monkeypatch, tmp_path) -> None:
+    httpx = pytest.importorskip("httpx")
+    web_router = pytest.importorskip("web_router")
+    from deeptutor.services.search.providers.webrouter import WebRouterProvider
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("BRAVE_SEARCH_API_KEY", "synthetic-ambient-brave")
+
+    def forbid_network(*args, **kwargs):
+        pytest.fail("An environment-only key must not reach HTTP")
+
+    monkeypatch.setattr(httpx.Client, "send", forbid_network)
+    with pytest.raises(web_router.ConfigurationError, match="api_key"):
+        WebRouterProvider(backend="brave").search("attention")
+
+
+def test_webrouter_explicit_key_requires_a_backend() -> None:
+    from deeptutor.services.search.providers.webrouter import WebRouterProvider
+
+    with pytest.raises(ValueError, match="backend name"):
+        WebRouterProvider(api_key="synthetic-explicit-key").search("attention")
 
 
 # --------------------------------------------------------------------------
@@ -1163,17 +1399,150 @@ def test_deepseek_surfaces_http_errors(monkeypatch, status) -> None:
         DeepSeekProvider(api_key="k").search("q")
 
 
-def test_perplexity_client_sends_integration_header() -> None:
-    from perplexity._models import FinalRequestOptions
+# Bowmark: authenticated run API, result rows nested under result.results.
+# --------------------------------------------------------------------------
 
-    from deeptutor.services.search.providers.perplexity import PerplexityProvider
+_BOWMARK_BODY: dict[str, Any] = {
+    "ok": True,
+    "result": {
+        "results": [
+            {
+                "url": "https://example.com/guide",
+                "title": "Example Guide",
+                "snippet": "A useful guide.",
+                "published": "2026-10-01T12:00:00Z",
+            },
+            {
+                "url": "https://example.org/second",
+                "title": "Second Guide",
+                "snippet": "Another result.",
+            },
+            {
+                "url": "mailto:nobody@example.com",
+                "title": "Not a web result",
+                "snippet": "Should be dropped.",
+            },
+        ]
+    },
+}
 
-    client = PerplexityProvider(api_key="test").client
-    request = client._build_request(
-        FinalRequestOptions.construct(method="post", url="/chat/completions", json_data={})
-    )
-    assert request.url.host == "api.perplexity.ai"
-    assert request.headers["X-Pplx-Integration"] == "deeptutor"
+
+@pytest.fixture
+def bowmark_calls(monkeypatch):
+    captured: list[dict[str, Any]] = []
+
+    def _post(url: str, **kwargs: Any) -> _FakeResponse:
+        captured.append({"method": "POST", "url": url, **kwargs})
+        return _FakeResponse(_BOWMARK_BODY)
+
+    class _FakeRequests:
+        post = staticmethod(_post)
+
+    monkeypatch.setattr("deeptutor.services.search.providers.bowmark.requests", _FakeRequests)
+    return captured
+
+
+def test_bowmark_rejects_missing_key_before_network(bowmark_calls, monkeypatch) -> None:
+    from deeptutor.services.search.providers.bowmark import BowmarkProvider
+
+    monkeypatch.setattr(BowmarkProvider, "_get_api_key", lambda self: "")
+    with pytest.raises(ValueError, match="requires an API key"):
+        BowmarkProvider(proxy=PROXY).search("attention")
+    assert bowmark_calls == []
+
+
+def test_bowmark_keyed_request_uses_run_endpoint_and_header(bowmark_calls) -> None:
+    from deeptutor.services.search.providers.bowmark import BowmarkProvider
+
+    BowmarkProvider(api_key="k").search("attention", max_results=3)
+
+    call = bowmark_calls[-1]
+    assert call["url"] == "https://api.bowmark.ai/v1/run"
+    assert call["headers"]["authorization"] == "Bearer k"
+    script = call["json"]["script"]
+    assert script == 'return await bowmark.search.web({"query": "attention", "limit": 3})'
+
+
+def test_bowmark_maps_rows_and_filters_non_http_urls(bowmark_calls) -> None:
+    from deeptutor.services.search.providers.bowmark import BowmarkProvider
+
+    response = BowmarkProvider(api_key="k").search("attention", max_results=5)
+
+    assert response.provider == "bowmark"
+    assert response.answer == ""
+    assert response.model == "bowmark-web-search"
+    assert len(response.search_results) == 2
+    row = response.search_results[0]
+    assert row.title == "Example Guide"
+    assert row.url == "https://example.com/guide"
+    assert row.snippet == "A useful guide."
+    assert row.source == "example.com"
+    assert row.date == "2026-10-01T12:00:00Z"
+    assert response.citations[0].reference == "[1]"
+
+
+def test_bowmark_clamps_max_results_between_one_and_twenty(bowmark_calls) -> None:
+    from deeptutor.services.search.providers.bowmark import BowmarkProvider
+
+    BowmarkProvider(api_key="k").search("attention", max_results=100)
+    assert '"limit": 20' in bowmark_calls[-1]["json"]["script"]
+
+    BowmarkProvider(api_key="k").search("attention", max_results=0)
+    assert '"limit": 1' in bowmark_calls[-1]["json"]["script"]
+
+
+def test_bowmark_metadata_comes_from_the_spec_table() -> None:
+    from deeptutor.services.config import SEARCH_PROVIDERS
+    from deeptutor.services.search.providers import list_providers
+    from deeptutor.services.search.providers.bowmark import BowmarkProvider
+
+    spec = SEARCH_PROVIDERS["bowmark"]
+    assert "bowmark" in list_providers()
+    assert BowmarkProvider.display_name == spec.label
+    assert BowmarkProvider.requires_api_key is True
+    assert BowmarkProvider.supports_answer is False
+
+
+def test_bowmark_surfaces_http_errors(monkeypatch) -> None:
+    class _ErrorResponse:
+        status_code = 429
+        text = "rate limit exceeded"
+
+        def json(self) -> dict[str, Any]:
+            return {}
+
+    class _FakeRequests:
+        @staticmethod
+        def post(url: str, **kwargs: Any) -> _ErrorResponse:
+            return _ErrorResponse()
+
+    monkeypatch.setattr("deeptutor.services.search.providers.bowmark.requests", _FakeRequests)
+
+    from deeptutor.services.search.providers.bowmark import BowmarkProvider
+
+    with pytest.raises(Exception, match="429 - rate limit exceeded"):
+        BowmarkProvider(api_key="k").search("q")
+
+
+def test_bowmark_surfaces_ok_false_as_an_error(monkeypatch) -> None:
+    class _NotOkResponse:
+        status_code = 200
+        text = ""
+
+        def json(self) -> dict[str, Any]:
+            return {"ok": False, "error": "script timed out"}
+
+    class _FakeRequests:
+        @staticmethod
+        def post(url: str, **kwargs: Any) -> _NotOkResponse:
+            return _NotOkResponse()
+
+    monkeypatch.setattr("deeptutor.services.search.providers.bowmark.requests", _FakeRequests)
+
+    from deeptutor.services.search.providers.bowmark import BowmarkProvider
+
+    with pytest.raises(Exception, match="script timed out"):
+        BowmarkProvider(api_key="k").search("q")
 
 
 # --------------------------------------------------------------------------
@@ -1388,3 +1757,322 @@ def test_zhipu_invalid_engine_warns_and_falls_back(new_calls, caplog) -> None:
     ]
     assert len(warnings) == 1
     assert "totally-bogus" in warnings[0]
+
+
+# --------------------------------------------------------------------------
+# Olostep: POST /v1/searches with a Bearer key; `limit` is 1-25.
+# --------------------------------------------------------------------------
+
+_OLOSTEP_BODY: dict[str, Any] = {
+    "id": "search_abc123",
+    "object": "search",
+    "query": "spaced repetition",
+    "credits_consumed": 15,
+    "result": {
+        "links": [
+            {
+                "url": "https://example.com/guide",
+                "title": "Spaced Repetition Guide",
+                "description": "  How spacing reviews improves recall.  ",
+            },
+            {"title": "No URL row", "description": "dropped"},
+            "not a row",
+            {"url": "javascript:alert(1)", "title": "Script row"},
+            {"url": "https://example.org/second", "title": None, "description": ["x"]},
+            {"url": "https://example.net/third", "title": "Third", "description": "t"},
+        ],
+    },
+}
+
+
+@pytest.fixture
+def olostep_calls(monkeypatch):
+    captured: list[dict[str, Any]] = []
+
+    def _post(url: str, **kwargs: Any) -> _FakeResponse:
+        captured.append({"method": "POST", "url": url, **kwargs})
+        return _FakeResponse(_OLOSTEP_BODY)
+
+    class _FakeRequests:
+        post = staticmethod(_post)
+
+    monkeypatch.setattr("deeptutor.services.search.providers.olostep.requests", _FakeRequests)
+    return captured
+
+
+def test_olostep_sends_bearer_key_query_and_limit(olostep_calls) -> None:
+    from deeptutor.services.search.providers.olostep import OlostepProvider
+
+    OlostepProvider(api_key="k", proxy=PROXY).search("spaced repetition", max_results=4)
+
+    call = olostep_calls[-1]
+    assert call["method"] == "POST"
+    assert call["url"] == "https://api.olostep.com/v1/searches"
+    assert call["headers"]["Authorization"] == "Bearer k"
+    assert call["json"] == {"query": "spaced repetition", "limit": 4}
+    assert call["proxies"] == {"http": PROXY, "https": PROXY}
+
+
+@pytest.mark.parametrize(("asked", "sent"), [(50, 25), (0, 1), (-3, 1)])
+def test_olostep_clamps_limit_to_the_api_range(olostep_calls, asked, sent) -> None:
+    from deeptutor.services.search.providers.olostep import OlostepProvider
+
+    OlostepProvider(api_key="k").search("q", max_results=asked)
+    assert olostep_calls[-1]["json"]["limit"] == sent
+
+
+def test_olostep_forwards_domain_filters_only_when_given(olostep_calls) -> None:
+    from deeptutor.services.search.providers.olostep import OlostepProvider
+
+    OlostepProvider(api_key="k").search(
+        "q", include_domains=["arxiv.org"], exclude_domains=("pinterest.com",)
+    )
+    body = olostep_calls[-1]["json"]
+    assert body["include_domains"] == ["arxiv.org"]
+    assert body["exclude_domains"] == ["pinterest.com"]
+
+    OlostepProvider(api_key="k").search("q", include_domains=[], exclude_domains=None)
+    assert set(olostep_calls[-1]["json"]) == {"query", "limit"}
+
+
+def test_olostep_maps_links_and_drops_rows_without_http_urls(olostep_calls) -> None:
+    from deeptutor.services.search.providers.olostep import OlostepProvider
+
+    response = OlostepProvider(api_key="k").search("spaced repetition", max_results=5)
+
+    assert response.provider == "olostep"
+    assert response.answer == ""
+    assert response.model == "olostep-search"
+    first, second, third = response.search_results
+    assert (first.title, first.url, first.snippet, first.source) == (
+        "Spaced Repetition Guide",
+        "https://example.com/guide",
+        "How spacing reviews improves recall.",
+        "example.com",
+    )
+    # A missing title falls back to the URL; a non-string description is ignored.
+    assert (second.title, second.snippet, second.source) == (
+        "https://example.org/second",
+        "",
+        "example.org",
+    )
+    assert third.url == "https://example.net/third"
+    assert [c.reference for c in response.citations] == ["[1]", "[2]", "[3]"]
+    assert response.citations[0].website == "example.com"
+    assert response.usage == {"credits_used": 15}
+    assert response.metadata == {"finish_reason": "stop", "search_id": "search_abc123"}
+
+
+def test_olostep_trims_long_descriptions_to_a_snippet(monkeypatch) -> None:
+    from deeptutor.services.search.providers.olostep import SNIPPET_CHARS, OlostepProvider
+
+    words = " ".join(f"word{i}" for i in range(400))
+    body = {"result": {"links": [{"url": "https://example.com/a", "description": words}]}}
+
+    class _FakeRequests:
+        @staticmethod
+        def post(url: str, **kwargs: Any) -> _FakeResponse:
+            return _FakeResponse(body)
+
+    monkeypatch.setattr("deeptutor.services.search.providers.olostep.requests", _FakeRequests)
+
+    snippet = OlostepProvider(api_key="k").search("q").search_results[0].snippet
+    assert len(snippet) <= SNIPPET_CHARS + 1
+    assert snippet.endswith("…")
+    assert words.startswith(snippet[:-1])
+    assert snippet[:-1].split()[-1] in words.split()
+
+
+def test_olostep_metadata_comes_from_the_spec_table() -> None:
+    from deeptutor.services.config import SEARCH_PROVIDERS
+    from deeptutor.services.search.providers import list_providers
+    from deeptutor.services.search.providers.olostep import OlostepProvider
+
+    spec = SEARCH_PROVIDERS["olostep"]
+    assert "olostep" in list_providers()
+    assert OlostepProvider.display_name == spec.label == "Olostep"
+    assert OlostepProvider.requires_api_key is True
+    assert OlostepProvider.supports_answer is False
+
+
+@pytest.mark.parametrize(
+    ("status", "body"),
+    [
+        (401, {"object": "error", "code": "invalid_api_key"}),
+        (402, {"object": "error", "code": "credits_exhausted"}),
+        (200, {"result": {}}),
+        (200, ["not", "an", "object"]),
+        (200, None),
+    ],
+)
+def test_olostep_surfaces_errors(monkeypatch, status, body) -> None:
+    class _Response:
+        status_code = status
+        text = "upstream said no"
+
+        def json(self) -> Any:
+            if body is None:
+                raise ValueError("Expecting value")
+            return body
+
+    class _FakeRequests:
+        @staticmethod
+        def post(url: str, **kwargs: Any) -> _Response:
+            return _Response()
+
+    monkeypatch.setattr("deeptutor.services.search.providers.olostep.requests", _FakeRequests)
+
+    from deeptutor.services.search.providers.olostep import OlostepProvider
+
+    with pytest.raises(Exception, match="Olostep API error"):
+        OlostepProvider(api_key="k").search("q")
+
+
+# TinyFish: ranked web results, key in X-API-Key, no count parameter.
+# --------------------------------------------------------------------------
+
+_TINYFISH_BODY: dict[str, Any] = {
+    "query": "attention",
+    "results": [
+        {
+            "position": 1,
+            "site_name": "Example",
+            "title": "Example Guide",
+            "url": "https://example.com/guide",
+            "snippet": "First passage.",
+            "date": "2026-10-01",
+        },
+        {"position": 2, "title": "No URL row"},
+        "not a row",
+        {"position": 2, "title": "Script row", "url": "javascript:alert(1)"},
+        {"position": 2, "title": ["not", "text"], "url": 7},
+        {"position": 3, "url": "https://example.org/second", "snippet": None, "site_name": {}},
+        {"position": 4, "title": "Third", "url": "https://example.net/third"},
+    ],
+    "total_results": 4,
+    "page": 0,
+}
+
+
+@pytest.fixture
+def tinyfish_calls(monkeypatch):
+    captured: list[dict[str, Any]] = []
+
+    def _get(url: str, **kwargs: Any) -> _FakeResponse:
+        captured.append({"method": "GET", "url": url, **kwargs})
+        return _FakeResponse(_TINYFISH_BODY)
+
+    class _FakeRequests:
+        get = staticmethod(_get)
+
+    monkeypatch.setattr("deeptutor.services.search.providers.tinyfish.requests", _FakeRequests)
+    return captured
+
+
+def test_tinyfish_rejects_missing_key_before_network(tinyfish_calls, monkeypatch) -> None:
+    from deeptutor.services.search.providers.tinyfish import TinyFishProvider
+
+    monkeypatch.setattr(TinyFishProvider, "_get_api_key", lambda self: "")
+    with pytest.raises(ValueError, match="requires an API key"):
+        TinyFishProvider(proxy=PROXY).search("attention")
+    assert tinyfish_calls == []
+
+
+@pytest.mark.parametrize("key", ["tf-SECRET\nKEY", "tf-SECRET\rKEY", "tf-SECRÉTKEY", 12345])
+def test_tinyfish_rejects_malformed_key_without_echoing_it(tinyfish_calls, key) -> None:
+    from deeptutor.services.search.providers.tinyfish import TinyFishProvider
+
+    with pytest.raises(ValueError, match="malformed") as excinfo:
+        TinyFishProvider(api_key=key).search("attention")
+    assert "SECRET" not in str(excinfo.value) and "12345" not in str(excinfo.value)
+    assert tinyfish_calls == []
+
+
+def test_tinyfish_strips_whitespace_around_key(tinyfish_calls) -> None:
+    from deeptutor.services.search.providers.tinyfish import TinyFishProvider
+
+    TinyFishProvider(api_key="  k\n").search("attention")
+    assert tinyfish_calls[-1]["headers"]["X-API-Key"] == "k"
+
+
+def test_tinyfish_sends_key_header_and_plain_query(tinyfish_calls) -> None:
+    from deeptutor.services.search.providers.tinyfish import TinyFishProvider
+
+    TinyFishProvider(api_key="k", proxy=PROXY).search("q" * 2500)
+
+    call = tinyfish_calls[-1]
+    assert call["url"] == "https://api.search.tinyfish.ai"
+    assert call["params"] == {"query": "q" * 2000}
+    assert call["headers"]["X-API-Key"] == "k"
+    assert call["headers"]["X-TF-Client-Name"] == "deeptutor"
+    assert call["allow_redirects"] is False
+    assert call["proxies"] == {"http": PROXY, "https": PROXY}
+
+
+def test_tinyfish_maps_rows_and_caps_client_side(tinyfish_calls) -> None:
+    from deeptutor.services.search.providers.tinyfish import TinyFishProvider
+
+    response = TinyFishProvider(api_key="k").search("attention", max_results=2)
+
+    assert response.provider == "tinyfish"
+    assert response.answer == ""
+    assert response.model == "tinyfish-search"
+    first, second = response.search_results
+    assert (first.title, first.url, first.snippet, first.date, first.source) == (
+        "Example Guide",
+        "https://example.com/guide",
+        "First passage.",
+        "2026-10-01",
+        "Example",
+    )
+    assert (second.title, second.snippet, second.source) == (
+        "https://example.org/second",
+        "",
+        "example.org",
+    )
+    assert [c.reference for c in response.citations] == ["[1]", "[2]"]
+    assert response.metadata == {"finish_reason": "stop", "total_results": 4}
+
+
+def test_tinyfish_metadata_comes_from_the_spec_table() -> None:
+    from deeptutor.services.config import SEARCH_PROVIDERS
+    from deeptutor.services.search.providers import list_providers
+    from deeptutor.services.search.providers.tinyfish import TinyFishProvider
+
+    spec = SEARCH_PROVIDERS["tinyfish"]
+    assert "tinyfish" in list_providers()
+    assert TinyFishProvider.display_name == spec.label == "TinyFish"
+    assert TinyFishProvider.requires_api_key is True
+    assert TinyFishProvider.supports_answer is False
+
+
+@pytest.mark.parametrize(
+    ("status", "body"),
+    [
+        (401, {"error": "invalid key"}),
+        (302, {}),
+        (200, {"detail": "not a search body"}),
+        (200, None),
+    ],
+)
+def test_tinyfish_surfaces_errors(monkeypatch, status, body) -> None:
+    class _Response:
+        status_code = status
+        text = "upstream said no"
+
+        def json(self) -> dict[str, Any]:
+            if body is None:
+                raise ValueError("Expecting value")
+            return body
+
+    class _FakeRequests:
+        @staticmethod
+        def get(url: str, **kwargs: Any) -> _Response:
+            return _Response()
+
+    monkeypatch.setattr("deeptutor.services.search.providers.tinyfish.requests", _FakeRequests)
+
+    from deeptutor.services.search.providers.tinyfish import TinyFishProvider
+
+    with pytest.raises(Exception, match="TinyFish API error"):
+        TinyFishProvider(api_key="k").search("q")

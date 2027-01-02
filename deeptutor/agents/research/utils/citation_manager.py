@@ -5,12 +5,15 @@ Responsible for extracting citation information from tool calls and managing cit
 """
 
 import asyncio
+import copy
 from datetime import datetime
 import html
 import json
 from pathlib import Path
+import threading
 from typing import Any
 
+from deeptutor.services.file_io import atomic_write_json
 from deeptutor.services.path_service import get_path_service
 from deeptutor.utils.json_parser import parse_json_response
 
@@ -30,6 +33,11 @@ def _as_text(value: Any) -> str:
     return value if isinstance(value, str) else str(value)
 
 
+def _clean_str(value: Any) -> str:
+    """Return a stripped string when *value* is ``str``, otherwise ``""``."""
+    return value.strip() if isinstance(value, str) else ""
+
+
 def _rag_source_payload(answer_data: Any) -> tuple[list[Any], str]:
     """Normalize the object- and list-shaped payloads returned by RAG tools."""
     if isinstance(answer_data, list):
@@ -37,7 +45,7 @@ def _rag_source_payload(answer_data: Any) -> tuple[list[Any], str]:
     if not isinstance(answer_data, dict):
         return [], ""
 
-    kb_name = _as_text(answer_data.get("kb_name"))
+    kb_name = _clean_str(answer_data.get("kb_name"))
     for field_name in _RAG_SOURCE_FIELDS:
         value = answer_data.get(field_name)
         if isinstance(value, list):
@@ -48,17 +56,28 @@ def _rag_source_payload(answer_data: Any) -> tuple[list[Any], str]:
 def _rag_source_info(document: Any, index: int) -> dict[str, Any]:
     """Convert one heterogeneous RAG result into stable citation metadata."""
     if isinstance(document, str):
-        return {"content_preview": document[:200]}
+        text = document.strip()
+        return {"content_preview": text[:200]} if text else {}
     if not isinstance(document, dict):
         return {}
 
-    content = document.get("content", document.get("text", ""))
+    title = _clean_str(document.get("title")) or _clean_str(document.get("doc_title"))
+    content = (
+        _clean_str(document.get("content"))
+        or _clean_str(document.get("text"))
+        or _clean_str(document.get("snippet"))
+    )
+    source_file = (
+        _clean_str(document.get("source"))
+        or _clean_str(document.get("file_path"))
+        or _clean_str(document.get("filename"))
+    )
+    if not (title or source_file or content):
+        return {}
     return {
-        "title": _as_text(document.get("title", document.get("doc_title", ""))),
-        "content_preview": _as_text(content)[:200],
-        "source_file": _as_text(
-            document.get("source", document.get("file_path", document.get("filename", "")))
-        ),
+        "title": title,
+        "content_preview": content[:200],
+        "source_file": source_file,
         "page": document.get("page", document.get("page_number", "")),
         "chunk_id": document.get("chunk_id", document.get("id", index)),
         "score": document.get("score", document.get("similarity", "")),
@@ -92,8 +111,15 @@ class CitationManager:
         # Reference number mapping (citation_id -> ref_number for in-text citations)
         self._ref_number_map: dict[str, int] = {}
 
-        # Lock for thread-safe operations in parallel mode
+        # Lock for in-memory state updates in parallel mode
         self._lock = asyncio.Lock()
+        # Serializes async disk flushes and coalesces concurrent writes
+        self._save_lock = asyncio.Lock()
+        # Serializes actual file writes across worker/sync threads
+        self._write_lock = threading.Lock()
+        self._state_version = 0
+        self._last_written_version = 0
+        self._latest_snapshot: tuple[int, dict[str, Any]] | None = None
 
         self._load_citations()
 
@@ -205,22 +231,62 @@ class CitationManager:
                 except (ValueError, IndexError):
                     pass
 
-    def _save_citations(self):
-        """Save citation information to JSON file"""
+    def _build_citations_payload(self) -> dict[str, Any]:
+        """Build a detached snapshot of current citation state for disk persistence."""
+        return {
+            "research_id": self.research_id,
+            "updated_at": datetime.now().isoformat(),
+            "citations": copy.deepcopy(self._citations),
+            "counters": {
+                "plan_counter": self._plan_counter,
+                "block_counters": dict(self._block_counters),
+            },
+        }
+
+    def _publish_snapshot(self) -> bool:
+        """Build and publish a detached versioned snapshot of current state."""
         try:
-            data = {
-                "research_id": self.research_id,
-                "updated_at": datetime.now().isoformat(),
-                "citations": self._citations,
-                "counters": {
-                    "plan_counter": self._plan_counter,
-                    "block_counters": self._block_counters,
-                },
-            }
-            with open(self.citations_file, "w", encoding="utf-8") as f:
-                json.dump(data, f, ensure_ascii=False, indent=2)
+            payload = self._build_citations_payload()
         except Exception as e:
             print(f"⚠️ Failed to save citation file: {e}")
+            return False
+        self._state_version += 1
+        self._latest_snapshot = (self._state_version, payload)
+        return True
+
+    def _drain_snapshots_sync(self) -> bool:
+        """Atomically persist pending snapshots without regressing newer saves."""
+        with self._write_lock:
+            while True:
+                snapshot = self._latest_snapshot
+                if snapshot is None:
+                    return True
+                version, payload = snapshot
+                if version <= self._last_written_version:
+                    return True
+                try:
+                    atomic_write_json(self.citations_file, payload)
+                    self._last_written_version = version
+                except Exception as e:
+                    print(f"⚠️ Failed to save citation file: {e}")
+                    return False
+
+    def _save_citations(self) -> None:
+        """Save citation information to JSON file atomically."""
+        if not self._publish_snapshot():
+            return
+        self._drain_snapshots_sync()
+
+    async def _save_citations_async(self) -> None:
+        """Persist the latest citation snapshot off the event loop thread."""
+        async with self._save_lock:
+            while True:
+                async with self._lock:
+                    if self._last_written_version >= self._state_version:
+                        return
+                written = await asyncio.to_thread(self._drain_snapshots_sync)
+                if not written:
+                    return
 
     def validate_citation_references(self, text: str) -> dict[str, Any]:
         """
@@ -281,6 +347,46 @@ class CitationManager:
 
         return re.sub(pattern, replace_invalid, text)
 
+    def _record_citation(
+        self,
+        citation_id: str,
+        tool_type: str,
+        tool_trace: Any,
+        raw_answer: str,
+        tool_metadata: dict[str, Any] | None = None,
+    ) -> bool:
+        """Extract and store citation metadata in memory without touching disk."""
+        try:
+            tool_type_lower = tool_type.lower()
+
+            if _is_rag_tool(tool_type_lower):
+                citation_info = self._extract_rag_citation(
+                    citation_id, tool_type, raw_answer, tool_trace, tool_metadata
+                )
+            elif tool_type_lower == "web_search":
+                citation_info = self._extract_web_citation(
+                    citation_id, tool_type, raw_answer, tool_trace, tool_metadata
+                )
+            elif tool_type_lower == "paper_search":
+                citation_info = self._extract_paper_citation(
+                    citation_id, tool_type, raw_answer, tool_trace, tool_metadata
+                )
+            elif tool_type_lower == "exec":
+                citation_info = self._extract_code_citation(citation_id, tool_type, tool_trace)
+            else:
+                # Unknown tool type, use generic format
+                citation_info = self._extract_generic_citation(citation_id, tool_type, tool_trace)
+
+            if citation_info:
+                self._citations[citation_id] = citation_info
+                # A late block can change the numbers of earlier results too.
+                self._ref_number_map = {}
+                return True
+            return False
+        except Exception as e:
+            print(f"⚠️ Failed to add citation (citation_id={citation_id}): {e}")
+            return False
+
     def add_citation(
         self,
         citation_id: str,
@@ -305,35 +411,158 @@ class CitationManager:
         Returns:
             Whether addition was successful
         """
-        try:
-            tool_type_lower = tool_type.lower()
-
-            if _is_rag_tool(tool_type_lower):
-                citation_info = self._extract_rag_citation(
-                    citation_id, tool_type, raw_answer, tool_trace, tool_metadata
-                )
-            elif tool_type_lower == "web_search":
-                citation_info = self._extract_web_citation(
-                    citation_id, tool_type, raw_answer, tool_trace, tool_metadata
-                )
-            elif tool_type_lower == "paper_search":
-                citation_info = self._extract_paper_citation(
-                    citation_id, tool_type, raw_answer, tool_trace, tool_metadata
-                )
-            elif tool_type_lower == "exec":
-                citation_info = self._extract_code_citation(citation_id, tool_type, tool_trace)
-            else:
-                # Unknown tool type, use generic format
-                citation_info = self._extract_generic_citation(citation_id, tool_type, tool_trace)
-
-            if citation_info:
-                self._citations[citation_id] = citation_info
-                self._save_citations()
-                return True
+        if not self._record_citation(citation_id, tool_type, tool_trace, raw_answer, tool_metadata):
             return False
-        except Exception as e:
-            print(f"⚠️ Failed to add citation (citation_id={citation_id}): {e}")
-            return False
+        self._save_citations()
+        return True
+
+    def summarize_metadata_sources(
+        self,
+        tool_type: str,
+        tool_metadata: dict[str, Any] | None,
+    ) -> str:
+        """Build a compact deterministic summary from structured tool metadata
+        without mutating ``tool_metadata`` or registering a citation.
+
+        Uses the exact same source extractors as :meth:`add_citation`, returning
+        ``""`` when no valid sources exist for *tool_type*.
+        """
+        if not isinstance(tool_metadata, dict):
+            return ""
+        tool_lower = (tool_type or "").lower()
+        fragments: list[str] = []
+        if tool_lower == "web_search":
+            for source in self._extract_web_sources("", tool_metadata)[:3]:
+                parts = [p for p in (source["title"], source["snippet"], source["url"]) if p]
+                if parts:
+                    fragments.append(" — ".join(parts))
+        elif _is_rag_tool(tool_lower):
+            sources, _kb_name = self._extract_rag_sources("", tool_metadata)
+            for source in sources[:3]:
+                display = source.get("title") or source.get("source_file") or ""
+                excerpt = source.get("content_preview") or ""
+                parts = [p for p in (display, excerpt) if p]
+                if parts:
+                    fragments.append(" — ".join(parts))
+        elif tool_lower == "paper_search":
+            for paper in self._extract_paper_sources("", tool_metadata)[:3]:
+                link = paper["url"] or paper["arxiv_id"]
+                parts = [p for p in (paper["title"], paper["abstract"], link) if p]
+                if parts:
+                    fragments.append(" — ".join(parts))
+        return "; ".join(fragments)[:600].strip()
+
+    @staticmethod
+    def _extract_rag_sources(
+        raw_answer: str,
+        tool_metadata: dict[str, Any] | None = None,
+    ) -> tuple[list[dict[str, Any]], str]:
+        source_documents, kb_name = _rag_source_payload(tool_metadata)
+        if not source_documents and raw_answer:
+            documents, answer_kb_name = _rag_source_payload(parse_json_response(raw_answer))
+            source_documents = documents
+            kb_name = kb_name or answer_kb_name
+        sources: list[dict[str, Any]] = []
+        for index, document in enumerate(source_documents):
+            source_info = _rag_source_info(document, index)
+            if source_info:
+                sources.append(source_info)
+                if len(sources) >= 5:
+                    break
+        return sources, kb_name
+
+    @staticmethod
+    def _extract_web_sources(
+        raw_answer: str,
+        tool_metadata: dict[str, Any] | None = None,
+    ) -> list[dict[str, Any]]:
+        web_fields = ("citations", "results", "web_results", "search_results", "urls")
+        candidate_lists: list[Any] = []
+        if isinstance(tool_metadata, dict):
+            for field_name in web_fields:
+                value = tool_metadata.get(field_name)
+                if isinstance(value, list) and value:
+                    candidate_lists.append(value)
+                    break
+
+        if not candidate_lists and raw_answer:
+            try:
+                answer_data = parse_json_response(raw_answer)
+                if isinstance(answer_data, dict):
+                    for field_name in web_fields:
+                        value = answer_data.get(field_name)
+                        if isinstance(value, list) and value:
+                            candidate_lists.append(value)
+                            break
+            except (json.JSONDecodeError, Exception):
+                pass
+
+        web_sources: list[dict[str, Any]] = []
+        for result_list in candidate_lists:
+            for result in result_list:
+                if not isinstance(result, dict):
+                    continue
+                url = _clean_str(result.get("url")) or _clean_str(result.get("link"))
+                if not url:
+                    continue
+                snippet = _clean_str(result.get("snippet")) or _clean_str(result.get("description"))
+                web_sources.append(
+                    {
+                        "title": _clean_str(result.get("title")),
+                        "url": url,
+                        "snippet": snippet[:200],
+                        "domain": _clean_str(result.get("domain")),
+                    }
+                )
+        return web_sources
+
+    @staticmethod
+    def _extract_paper_sources(
+        raw_answer: str,
+        tool_metadata: dict[str, Any] | None = None,
+    ) -> list[dict[str, Any]]:
+        papers: list[Any] = []
+        if isinstance(tool_metadata, dict):
+            meta_papers = tool_metadata.get("papers")
+            if isinstance(meta_papers, list):
+                papers = meta_papers
+        if not papers and raw_answer:
+            answer_data = parse_json_response(raw_answer)
+            if isinstance(answer_data, dict):
+                papers = answer_data.get("papers", []) or []
+
+        processed_papers: list[dict[str, Any]] = []
+        for paper in papers:
+            if not isinstance(paper, dict):
+                continue
+            title = _clean_str(paper.get("title"))
+            if not title:
+                continue
+            raw_authors = paper.get("authors")
+            authors = (
+                [a.strip() for a in raw_authors if isinstance(a, str) and a.strip()]
+                if isinstance(raw_authors, list)
+                else []
+            )
+            author_str = ", ".join(authors[:3])
+            if len(authors) > 3:
+                author_str += " et al."
+            processed_papers.append(
+                {
+                    "title": title,
+                    "authors": author_str,
+                    "authors_list": authors,
+                    "year": paper.get("year", ""),
+                    "url": _clean_str(paper.get("url")),
+                    "arxiv_id": _clean_str(paper.get("arxiv_id")),
+                    "abstract": _clean_str(paper.get("abstract"))[:300],
+                    "doi": _clean_str(paper.get("doi")),
+                    "venue": _clean_str(paper.get("venue")) or _clean_str(paper.get("journal")),
+                }
+            )
+            if len(processed_papers) >= 5:
+                break
+        return processed_papers
 
     def _extract_rag_citation(
         self,
@@ -362,24 +591,10 @@ class CitationManager:
         }
 
         try:
-            source_documents, kb_name = _rag_source_payload(tool_metadata)
-            if not source_documents:
-                # No metadata (older traces, or a tool that only returns text):
-                # fall back to parsing the answer, which is what this did before
-                # the structured payload reached here.
-                documents, answer_kb_name = _rag_source_payload(parse_json_response(raw_answer))
-                source_documents = documents
-                kb_name = kb_name or answer_kb_name
-            sources = [
-                source_info
-                for index, document in enumerate(source_documents[:5])
-                if (source_info := _rag_source_info(document, index))
-            ]
-
+            sources, kb_name = self._extract_rag_sources(raw_answer, tool_metadata)
             citation_info["kb_name"] = kb_name
             citation_info["sources"] = sources
             citation_info["total_sources"] = len(sources)
-
         except Exception as e:
             # If parsing fails, still return basic citation info
             print(f"⚠️ Failed to parse RAG source info: {e}")
@@ -409,51 +624,7 @@ class CitationManager:
             "web_sources": [],
         }
 
-        web_sources: list[dict[str, Any]] = []
-
-        candidate_lists: list[Any] = []
-        if isinstance(tool_metadata, dict):
-            for field_name in ("citations", "results", "web_results", "search_results", "urls"):
-                value = tool_metadata.get(field_name)
-                if isinstance(value, list) and value:
-                    candidate_lists.append(value)
-                    break
-
-        if not candidate_lists:
-            try:
-                answer_data = parse_json_response(raw_answer)
-                if isinstance(answer_data, dict):
-                    for field_name in (
-                        "citations",
-                        "results",
-                        "web_results",
-                        "search_results",
-                        "urls",
-                    ):
-                        value = answer_data.get(field_name)
-                        if isinstance(value, list) and value:
-                            candidate_lists.append(value)
-                            break
-            except (json.JSONDecodeError, Exception):
-                pass
-
-        for result_list in candidate_lists:
-            for result in result_list:
-                if not isinstance(result, dict):
-                    continue
-                url = result.get("url") or result.get("link") or ""
-                if not url:
-                    continue
-                snippet = result.get("snippet") or result.get("description") or ""
-                web_sources.append(
-                    {
-                        "title": result.get("title", ""),
-                        "url": url,
-                        "snippet": snippet[:200],
-                        "domain": result.get("domain", ""),
-                    }
-                )
-
+        web_sources = self._extract_web_sources(raw_answer, tool_metadata)
         citation_info["web_sources"] = web_sources
         citation_info["total_sources"] = len(web_sources)
         return citation_info
@@ -482,52 +653,20 @@ class CitationManager:
         }
 
         try:
-            papers: list[Any] = []
-            if isinstance(tool_metadata, dict):
-                meta_papers = tool_metadata.get("papers")
-                if isinstance(meta_papers, list):
-                    papers = meta_papers
-            if not papers:
-                answer_data = parse_json_response(raw_answer)
-                if isinstance(answer_data, dict):
-                    papers = answer_data.get("papers", []) or []
-
-            if not papers:
+            processed_papers = self._extract_paper_sources(raw_answer, tool_metadata)
+            if not processed_papers:
                 return citation_info
-
-            # Process ALL papers (up to 5 for practicality)
-            processed_papers = []
-            for paper in papers[:5]:
-                # Format authors
-                authors = paper.get("authors", [])
-                author_str = ", ".join(authors[:3])  # Display at most 3 authors
-                if len(authors) > 3:
-                    author_str += " et al."
-
-                paper_info = {
-                    "title": paper.get("title", ""),
-                    "authors": author_str,
-                    "authors_list": authors,
-                    "year": paper.get("year", ""),
-                    "url": paper.get("url", ""),
-                    "arxiv_id": paper.get("arxiv_id", ""),
-                    "abstract": paper.get("abstract", "")[:300],  # Truncate abstract
-                    "doi": paper.get("doi", ""),
-                    "venue": paper.get("venue", paper.get("journal", "")),
-                }
-                processed_papers.append(paper_info)
 
             citation_info["papers"] = processed_papers
             citation_info["total_papers"] = len(processed_papers)
 
-            if processed_papers:
-                primary = processed_papers[0]
-                citation_info["title"] = primary["title"]
-                citation_info["authors"] = primary["authors"]
-                citation_info["authors_list"] = primary["authors_list"]
-                citation_info["year"] = primary["year"]
-                citation_info["url"] = primary["url"]
-                citation_info["arxiv_id"] = primary["arxiv_id"]
+            primary = processed_papers[0]
+            citation_info["title"] = primary["title"]
+            citation_info["authors"] = primary["authors"]
+            citation_info["authors_list"] = primary["authors_list"]
+            citation_info["year"] = primary["year"]
+            citation_info["url"] = primary["url"]
+            citation_info["arxiv_id"] = primary["arxiv_id"]
 
             return citation_info
         except Exception as e:
@@ -905,7 +1044,14 @@ class CitationManager:
     ) -> bool:
         """Thread-safe async version of :meth:`add_citation`."""
         async with self._lock:
-            return self.add_citation(citation_id, tool_type, tool_trace, raw_answer, tool_metadata)
+            if not self._record_citation(
+                citation_id, tool_type, tool_trace, raw_answer, tool_metadata
+            ):
+                return False
+            if not self._publish_snapshot():
+                return True
+        await self._save_citations_async()
+        return True
 
 
 __all__ = ["CitationManager"]

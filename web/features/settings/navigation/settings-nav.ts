@@ -12,7 +12,6 @@ import {
   FolderOpen,
   Image as ImageIcon,
   Info,
-  KeyRound,
   Library,
   ListChecks,
   MessagesSquare,
@@ -27,6 +26,7 @@ import {
   ChartNoAxesCombined,
   UserRound,
   Wrench,
+  Zap,
   type LucideIcon,
 } from "lucide-react";
 
@@ -38,6 +38,7 @@ import {
   GrokGlyph,
   HermesGlyph,
   KimiGlyph,
+  McodeGlyph,
   MimoGlyph,
   OpenClawGlyph,
   OpencodeGlyph,
@@ -80,6 +81,8 @@ export interface SettingsCategory {
   href: string;
   /** Nested anchors (omitted for direct-section categories). */
   children?: SettingsLeaf[];
+  /** Hidden from non-admin users (the backend rejects them anyway). */
+  adminOnly?: boolean;
   /** Shown only when the backend reports an active learner policy. */
   learnerOnly?: boolean;
   /** Shown only to authenticated standard users who may act as guardians. */
@@ -97,6 +100,7 @@ export function isSettingsCategoryVisible(
   category: SettingsCategory,
   access: SettingsAccess,
 ): boolean {
+  if (category.adminOnly && access.hideAdminOnly) return false;
   if (category.learnerOnly && !access.showLearnerOnly) return false;
   if (category.guardianOnly && !access.showGuardianOnly) return false;
   return (
@@ -117,6 +121,22 @@ export function visibleSettingsChildren(
 
 const MODEL_CHILDREN: SettingsLeaf[] = [
   {
+    key: "quick-setup",
+    href: "/settings/quick-setup",
+    label: "Quick setup",
+    blurb: "Pick a provider, paste your API key, and start chatting in seconds.",
+    icon: Zap,
+    tile: "bg-amber-500/10 text-amber-600 dark:text-amber-400",
+  },
+  {
+    key: "model-config",
+    href: "/settings/model-config",
+    label: "settings.modelConfig.title",
+    blurb: "settings.modelConfig.hint",
+    icon: SlidersHorizontal,
+    tile: "bg-lime-500/10 text-lime-600 dark:text-lime-400",
+  },
+  {
     // "Voice" is already a catalog key used by voice-selection UI
     // (音色 = timbre/voice id), so the settings nav row carries its own key.
     key: "voice",
@@ -135,29 +155,13 @@ const MODEL_CHILDREN: SettingsLeaf[] = [
     tile: "bg-violet-500/10 text-violet-600",
   },
   {
-    key: "connections",
-    href: "/settings#connections",
-    label: "Providers",
-    blurb: "Manage provider names, addresses, credentials, and connectivity.",
-    icon: KeyRound,
-    tile: "bg-sky-500/10 text-sky-600 dark:text-sky-400",
-  },
-  {
     key: "llm",
     href: "/settings#llm",
     label: "Language models",
-    blurb: "Model names, context windows, capabilities, and connection tests.",
+    blurb: "settings.globalContext.models",
     icon: Brain,
     tile: "bg-violet-500/10 text-violet-600 dark:text-violet-400",
     service: "llm",
-  },
-  {
-    key: "task-models",
-    href: "/settings#task-models",
-    label: "Task models",
-    blurb: "The model behind the calls DeepTutor makes on its own.",
-    icon: ListChecks,
-    tile: "bg-cyan-500/10 text-cyan-600 dark:text-cyan-400",
   },
   {
     key: "embedding",
@@ -234,14 +238,6 @@ const CHAT_CHILDREN: SettingsLeaf[] = [
     tile: "bg-orange-500/10 text-orange-600 dark:text-orange-400",
   },
   {
-    key: "capabilities",
-    href: "/settings#capabilities",
-    label: "Capabilities",
-    blurb: "Per-capability LLM parameters and runtime knobs.",
-    icon: SlidersHorizontal,
-    tile: "bg-lime-500/10 text-lime-600 dark:text-lime-400",
-  },
-  {
     key: "starters",
     href: "/settings#starters",
     label: "Starting points",
@@ -306,6 +302,15 @@ const AGENT_CHILDREN: SettingsLeaf[] = [
     blurb: "Model and run params for the local Kimi CLI.",
     icon: KimiGlyph as unknown as LucideIcon,
     tile: "bg-zinc-500/10 text-zinc-700 dark:text-zinc-300",
+    adminOnly: true,
+  },
+  {
+    key: "agent-mcode",
+    href: "/settings#agent-mcode",
+    label: "MiniMax Code",
+    blurb: "Model, reasoning effort, and run params for the local MiniMax Code.",
+    icon: McodeGlyph as unknown as LucideIcon,
+    tile: "bg-rose-500/10 text-rose-600 dark:text-rose-400",
     adminOnly: true,
   },
   {
@@ -427,6 +432,13 @@ export const SETTINGS_CATEGORIES: SettingsCategory[] = [
     href: "/settings/progress",
   },
   {
+    key: "mastery",
+    label: "Mastery Path",
+    blurb: "Manage automatic Question Bank synchronization.",
+    icon: ListChecks,
+    href: "/settings/mastery",
+  },
+  {
     key: "learner-profile",
     learnerOnly: true,
     label: "Learner profile",
@@ -448,6 +460,7 @@ export const SETTINGS_CATEGORIES: SettingsCategory[] = [
     blurb: "Chunking, budget, dedup, and reference policies",
     icon: BrainCircuit,
     href: "/settings#memory",
+    adminOnly: true,
   },
   {
     key: "about",
@@ -468,6 +481,10 @@ export const SETTINGS_ALIASES: Record<string, string> = {
   videogen: "multimodal",
   overview: "general",
   models: "llm",
+  // Providers are connected and edited in quick setup.
+  connections: "quick-setup",
+  "task-models": "model-config",
+  capabilities: "model-config",
   chat: "starters",
   agents: "agent-claude-code",
   "document-parsing": "knowledge",
@@ -509,10 +526,11 @@ const STORAGE_PATHS: Record<string, string> = {
   workspace: "data/user/.runtime/workspaces.sqlite3",
   voice: "data/user/settings/model_catalog.json",
   multimodal: "data/user/settings/model_catalog.json",
-  connections: "data/user/settings/model_catalog.json",
-  "task-models": "data/user/settings/model_catalog.json",
+  "quick-setup": "data/user/settings/model_catalog.json",
+  "model-config": "data/user/settings/model_catalog.json · system.json · agents.yaml · main.yaml",
   knowledge: "data/user/settings/document_parsing.json",
   "video-learning": "data/user/settings/video_learning.json",
+  mastery: "data/user/settings/interface.json",
   starters: "data/user/settings/interface.json",
   memory: "data/user/settings/main.yaml",
   llm: "data/user/settings/model_catalog.json",
@@ -524,12 +542,12 @@ const STORAGE_PATHS: Record<string, string> = {
   videogen: "data/user/settings/model_catalog.json",
   tools: "data/user/settings/interface.json",
   attachments: "data/user/settings/system.json",
-  capabilities: "data/user/settings/main.yaml · agents.yaml",
   "agent-claude-code": "data/user/settings/subagent.json",
   "agent-codex": "data/user/settings/subagent.json",
   "agent-grok": "data/user/settings/subagent.json",
   "agent-antigravity": "data/user/settings/subagent.json",
   "agent-kimi": "data/user/settings/subagent.json",
+  "agent-mcode": "data/user/settings/subagent.json",
   "agent-opencode": "data/user/settings/subagent.json",
   "agent-mimo": "data/user/settings/subagent.json",
 };

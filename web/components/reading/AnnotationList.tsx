@@ -181,6 +181,9 @@ export function AnnotationList({
   const runBatchDelete = async () => {
     setListError('')
     const total = selection.count
+    if (!total || !window.confirm(
+      [t('Delete selected'), t('{{count}} selected', { count: total })].join(' · ') + '?'
+    )) return
     const failed = await selection.removeSelected()
     if (failed <= 0) return
     setListError(
