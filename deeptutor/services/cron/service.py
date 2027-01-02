@@ -30,6 +30,11 @@ logger = logging.getLogger(__name__)
 # cheap, and it picks up externally-edited stores within a minute.
 _MAX_SLEEP_SECONDS = 60.0
 _MAX_RUN_HISTORY = 10
+# A one-shot job has no next occurrence to fall back on, so one that reached
+# nobody (model down, partner stopped) is tried again after these.
+_RETRY_DELAYS_MS = (60_000, 300_000, 900_000)
+_CHAT_BUSY_RETRY_MS = 30_000
+CHAT_TURN_BUSY = "chat turn in progress"
 
 
 def _now_ms() -> int:
@@ -73,7 +78,7 @@ class CronOwner:
 @dataclass
 class CronRunRecord:
     run_at_ms: int
-    status: str  # "ok" | "error" | "skipped"
+    status: str  # "ok" | "error" | "skipped" | "undelivered", see execute_job
     duration_ms: int = 0
     error: str | None = None
 
@@ -85,6 +90,8 @@ class CronJobState:
     last_status: str | None = None
     last_error: str | None = None
     run_history: list[CronRunRecord] = field(default_factory=list)
+    # A retry changes the wake-up time without changing the delivery identity.
+    pending_occurrence_at_ms: int | None = None
 
 
 @dataclass
@@ -225,7 +232,8 @@ class CronService:
         self._wake.set()
 
     def _changed(self) -> None:
-        self._loaded_revision = self.repository.revision()
+        # Only _load can advance _loaded_revision. A write increments the
+        # stored revision, possibly alongside another worker's unseen change.
         self._wake.set()
         if self.change_notifier is not None:
             self.change_notifier()
@@ -240,6 +248,7 @@ class CronService:
         schedule: CronSchedule,
         owner: CronOwner,
         delete_after_run: bool | None = None,
+        enabled: bool = True,
     ) -> CronJob:
         self._load()
         validate_schedule(schedule)
@@ -251,6 +260,7 @@ class CronService:
             message=message.strip(),
             schedule=schedule,
             owner=owner,
+            enabled=enabled,
             # One-shot jobs clean up after themselves unless told otherwise.
             delete_after_run=(
                 delete_after_run if delete_after_run is not None else schedule.kind == "at"
@@ -263,6 +273,31 @@ class CronService:
         self._changed()
         return job
 
+    def _change_web_job(
+        self,
+        job_id: str,
+        owner_key: str,
+        session_key: str,
+        change: Callable[[CronJob], None] | None,
+    ) -> None:
+        # Check the session on the same revision that will be changed or removed.
+        def apply(raw):
+            job = CronJob.from_dict(raw)
+            if (
+                job.owner.key != owner_key
+                or job.owner.session_key != session_key
+                or job.owner.channel != "web"
+            ):
+                raise KeyError(job_id)
+            if change is None:
+                return None
+            change(job)
+            return asdict(job)
+
+        self.repository.change(job_id, apply)
+        self.reload()
+        self._changed()
+
     def edit_job(
         self,
         job_id: str,
@@ -272,29 +307,39 @@ class CronService:
         schedule: CronSchedule,
         owner_key: str,
         session_key: str,
+        enabled: bool | None = None,
     ) -> None:
         if not name.strip() or not message.strip():
             raise ValueError("Task name and description are required.")
-        validate_schedule(schedule)
 
-        def edit(raw):
-            job = CronJob.from_dict(raw)
-            if (
-                job.owner.key != owner_key
-                or job.owner.session_key != session_key
-                or job.owner.channel != "web"
-            ):
-                raise KeyError(job_id)
+        def edit(job: CronJob) -> None:
             job.name, job.message = name.strip(), message.strip()
+            if enabled is not None:
+                job.enabled = enabled
+            # An unchanged time may be past already: the job awaits a retry.
             if job.schedule != schedule:
+                validate_schedule(schedule)
                 job.schedule = schedule
                 job.delete_after_run = schedule.kind == "at"
                 job.state.next_run_at_ms = compute_next_run(schedule, _now_ms())
-            return asdict(job)
+                job.state.pending_occurrence_at_ms = None
 
-        self.repository.change(job_id, edit)
-        self.reload()
-        self._changed()
+        self._change_web_job(job_id, owner_key, session_key, edit)
+
+    def remove_web_job(self, job_id: str, *, owner_key: str, session_key: str) -> None:
+        self._change_web_job(job_id, owner_key, session_key, None)
+
+    def trigger_web_job(self, job_id: str, *, owner_key: str, session_key: str) -> None:
+        """Bring the next occurrence forward. Only the leader executes it."""
+
+        def trigger(job: CronJob) -> None:
+            if not job.enabled:
+                raise ValueError("Resume the scheduled task before triggering it.")
+            now = _now_ms()
+            if not job.state.next_run_at_ms or job.state.next_run_at_ms > now:
+                job.state.next_run_at_ms = now
+
+        self._change_web_job(job_id, owner_key, session_key, trigger)
 
     def list_jobs(self, owner_key: str | None = None) -> list[CronJob]:
         self._load()
@@ -340,15 +385,31 @@ class CronService:
         self._load()
         # Re-arm interval/cron jobs whose due time passed while the server
         # was down: run once now (next_run in the past stays "due"); expired
-        # one-shots are dropped.
+        # one-shots are dropped, unless a retry is still ahead.
         now = _now_ms()
-        changed = False
-        for job in list(self._jobs.values()):
-            if job.schedule.kind == "at" and (job.schedule.at_ms or 0) <= now:
-                del self._jobs[job.id]
-                self.repository.delete(job.id)
-                changed = True
-        if changed:
+
+        def expired(job: CronJob) -> bool:
+            due = job.state.next_run_at_ms or job.schedule.at_ms or 0
+            return (
+                job.schedule.kind == "at"
+                and job.state.pending_occurrence_at_ms is None
+                and due <= now
+            )
+
+        def drop_if_expired(raw):
+            # A worker may have rescheduled the job since _load(). Check
+            # the current schedule inside the repository's write transaction.
+            return None if expired(CronJob.from_dict(raw)) else raw
+
+        expired_ids = [job.id for job in self._jobs.values() if expired(job)]
+        for job_id in expired_ids:
+            try:
+                self.repository.change(job_id, drop_if_expired)
+            except KeyError as exc:
+                if exc.args != (job_id,):  # Only ignore a concurrently cancelled job.
+                    raise
+        if expired_ids:
+            self.reload()
             self._changed()
         self._running = True
         self._timer_task = asyncio.create_task(self._loop(), name="cron:scheduler")
@@ -391,11 +452,11 @@ class CronService:
         return max(0.05, min(delta_s, _MAX_SLEEP_SECONDS))
 
     async def _tick(self) -> None:
-        self._load()
         now = _now_ms()
+        # list_jobs is a stable sort, so equal deadlines keep repository order.
         due_ids = [
             job.id
-            for job in self._jobs.values()
+            for job in self.list_jobs()
             if job.enabled and job.state.next_run_at_ms and job.state.next_run_at_ms <= now
         ]
         for job_id in due_ids:
@@ -423,6 +484,11 @@ class CronService:
 
         def finish(raw):
             latest = CronJob.from_dict(raw)
+            if latest.schedule == job.schedule and (
+                latest.state.next_run_at_ms != job.state.next_run_at_ms
+                or latest.state.pending_occurrence_at_ms != job.state.pending_occurrence_at_ms
+            ):
+                return raw
             latest.state.last_run_at_ms = started
             latest.state.last_status = status
             latest.state.last_error = error
@@ -432,12 +498,44 @@ class CronService:
                 )
             )
             latest.state.run_history = latest.state.run_history[-_MAX_RUN_HISTORY:]
-            if latest.schedule == job.schedule:
-                if latest.delete_after_run or latest.schedule.kind == "at":
-                    return None
-                latest.state.next_run_at_ms = compute_next_run(latest.schedule, _now_ms())
-                if latest.state.next_run_at_ms is None:
-                    return None
+            if latest.schedule != job.schedule:
+                return asdict(latest)
+            occurrence = job.state.pending_occurrence_at_ms or job.state.next_run_at_ms
+            if latest.owner.kind == "chat" and status == "undelivered" and error == CHAT_TURN_BUSY:
+                latest.state.pending_occurrence_at_ms = occurrence
+                latest.state.next_run_at_ms = _now_ms() + _CHAT_BUSY_RETRY_MS
+                return asdict(latest)
+            if latest.schedule.kind == "at" and status != "ok":
+                # Earlier runs are all failures, or the job would be gone.
+                # Runs from before a reschedule do not count against it.
+                retries = sum(
+                    run.run_at_ms >= latest.schedule.at_ms and run.error != CHAT_TURN_BUSY
+                    for run in latest.state.run_history[:-1]
+                )
+                if status in ("skipped", "undelivered") and retries < len(_RETRY_DELAYS_MS):
+                    latest.state.pending_occurrence_at_ms = occurrence
+                    latest.state.next_run_at_ms = _now_ms() + _RETRY_DELAYS_MS[retries]
+                    return asdict(latest)
+                logger.warning(
+                    "Dropping one-shot cron job %s (%s) after %d retries: %s",
+                    job.id,
+                    job.name,
+                    retries,
+                    error,
+                )
+            if latest.delete_after_run or latest.schedule.kind == "at":
+                return None
+            now = _now_ms()
+            # Work deferred by a busy chat resumes on its original cadence,
+            # including any next occurrence that became due in the meantime.
+            anchor = job.state.pending_occurrence_at_ms
+            next_due = compute_next_run(latest.schedule, anchor if anchor is not None else now)
+            if next_due is None:
+                return None
+            latest.state.next_run_at_ms = next_due
+            latest.state.pending_occurrence_at_ms = (
+                next_due if anchor is not None and next_due <= now else None
+            )
             return asdict(latest)
 
         try:

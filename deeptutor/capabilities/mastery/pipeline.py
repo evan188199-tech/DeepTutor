@@ -148,12 +148,17 @@ class MasteryLoopPipeline(AgenticLoopPipeline):
 
         from deeptutor.learning.lesson_evidence import (
             LessonUnavailable,
+            assessment_evidence,
             cached_lesson,
+            covered_scope,
             image_message,
             lesson_context,
+            pdf_sources,
             selected_scope,
+            validate_qualitative_evidence,
         )
-        from deeptutor.learning.policy import next_objective
+        from deeptutor.learning.policy import QUALITATIVE_TYPES, find_knowledge_point
+        from deeptutor.learning.prerequisite_check import lesson_objective_id
         from deeptutor.learning.storage import LearningStore
 
         path_id = str(context.metadata.get("mastery_path_id") or "")
@@ -165,14 +170,18 @@ class MasteryLoopPipeline(AgenticLoopPipeline):
         if progress is None or not progress.modules:
             self._lesson_pixels = None
             return None, []
-        step = next_objective(progress)
+        focus_id = lesson_objective_id(
+            progress,
+            normalize_mode(context.metadata.get("mastery_session_mode")),
+            context.session_id,
+        )
         requested = context.metadata.get("mastery_lesson_objective")
         kp_id = (
             requested.get("kp_id")
             if isinstance(requested, dict)
             and requested.get("path_id") == path_id
-            and requested.get("policy_id") == step.knowledge_point_id
-            else step.knowledge_point_id
+            and requested.get("policy_id") == focus_id
+            else focus_id
         )
         if not kp_id:
             self._lesson_pixels = None
@@ -182,12 +191,13 @@ class MasteryLoopPipeline(AgenticLoopPipeline):
         # Preparation is requested explicitly by the existing lesson tool;
         # a cache miss is not a failed retrieval or proof of missing content.
         failure = None
+        evidence = None
         try:
             topic = await asyncio.to_thread(store.get_topic, path_id, progress=progress)
             scope = await asyncio.to_thread(selected_scope, topic, progress, kp_id)
             if not scope:
                 self._lesson_pixels = None
-                if progress.lesson_evidence.get(kp_id):
+                if assessment_evidence(progress, kp_id):
                     raise LessonUnavailable("This objective's selected PDF materials have changed.")
                 return None, []  # Preserve the existing text/Office tutoring route.
             evidence = await asyncio.to_thread(
@@ -195,6 +205,41 @@ class MasteryLoopPipeline(AgenticLoopPipeline):
             )
         except LessonUnavailable as exc:
             failure = str(exc)
+        assessment = assessment_evidence(progress, kp_id)
+        assessment_guidance = ""
+        if assessment and assessment != evidence:
+            kp, _, _ = find_knowledge_point(progress, kp_id)
+            if kp is not None and kp.type in QUALITATIVE_TYPES:
+                try:
+                    await asyncio.to_thread(
+                        validate_qualitative_evidence, store, progress, kp_id, assessment
+                    )
+                except LessonUnavailable:
+                    pass  # The existing teaching diagnostic still applies.
+                else:
+                    assessment_guidance = (
+                        f"Verified objective evidence is available for qualitative assessment of "
+                        f"{kp_id!r}. If the learner supplied a substantive explanation, call "
+                        "mastery_assess for this objective now and use its verdict for feedback. "
+                        "Use the saved evidence without preparing another lesson for this assessment."
+                    )
+                    if covered_scope(assessment):
+                        assessment_guidance += " The verdict is limited to the covered facets."
+        if assessment_guidance and not evidence:
+            self._lesson_pixels = None
+            return (
+                {
+                    "role": "system",
+                    "_lesson_packet": True,
+                    "content": (
+                        assessment_guidance
+                        + " This assessment readiness authorizes only mastery_assess. For new "
+                        "source-grounded teaching or practice, prepare the material needed for "
+                        "that request and respect any source diagnostic."
+                    ),
+                },
+                [],
+            )
         if failure is not None:
             self._lesson_pixels = None
             import json
@@ -213,9 +258,10 @@ class MasteryLoopPipeline(AgenticLoopPipeline):
                         "Do not recommend re-indexing unless the diagnostic specifically identifies "
                         "an index problem. An unsuccessful bounded retrieval is NOT proof that a "
                         "selected book lacks the topic. Do not ask to re-upload material already present. "
-                        "For a changed or stale packet, call mastery_prepare_lesson with this "
-                        "knowledge_point_id and the learner's specific focus to revalidate current "
-                        "authorized sources. Let that tool establish usable coverage before proceeding. "
+                        "For teaching or question verification, revalidate with mastery_prepare_lesson "
+                        "and a specific focus. Before mastery_assess, call mastery_prepare_lesson without "
+                        "a focus for this knowledge_point_id. Only an objective-scoped packet can authorize "
+                        "grading. A focused packet is refused as assessment evidence. "
                         "Respect access denial, unavailable originals and unreadability; preparation "
                         "does not bypass those boundaries. Do not repeatedly retry an unchanged failure. "
                         "Do not invent missing subject matter or claim to have read a linked repository "
@@ -237,10 +283,11 @@ class MasteryLoopPipeline(AgenticLoopPipeline):
                     "role": "system",
                     "_lesson_packet": True,
                     "content": (
-                        "The current PDF-grounded objective's verified lesson is not prepared for this request. "
+                        "The current source-grounded objective's verified lesson is not prepared for this request. "
                         "Before teaching new subject matter or assessing this objective, call "
                         "mastery_prepare_lesson with its exact knowledge_point_id below and, when useful, a "
-                        "specific focus for the learner's next teaching or practice step. Use the matching "
+                        "specific focus for the next teaching or practice step. Omit focus when preparing "
+                        "objective-scoped evidence for mastery_assess. Use the matching "
                         "evidence it returns: partial evidence supports its covered teaching slice, but not "
                         "an unsupported assessment. This gate blocks unsupported teaching or assessment, NOT conversation "
                         "about teaching style, learner preferences, the previous verdict or outline changes: "
@@ -258,7 +305,14 @@ class MasteryLoopPipeline(AgenticLoopPipeline):
                 },
                 [],
             )
-        message = {"role": "user", "content": lesson_context(evidence), "_lesson_packet": True}
+        content = lesson_context(evidence)
+        if assessment_guidance:
+            content = assessment_guidance + "\n\n" + content
+        message = {"role": "user", "content": content, "_lesson_packet": True}
+        pages = pdf_sources(evidence["sources"])
+        if not pages:
+            self._lesson_pixels = None
+            return message, []
         pixels = getattr(self, "_lesson_pixels", None)
         if pixels is None or pixels[0] != evidence["id"]:
             # The native visual workflow owns a two-image request budget.
@@ -266,18 +320,93 @@ class MasteryLoopPipeline(AgenticLoopPipeline):
             # explicitly through rag when the current question needs them.
             pixels = (
                 evidence["id"],
-                await asyncio.to_thread(image_message, evidence["sources"][:2]),
+                await asyncio.to_thread(image_message, pages[:2]),
             )
             self._lesson_pixels = pixels
         return message, [pixels[1]]
+
+    @staticmethod
+    def _kb_identity(ref: str, workspace_id: str | None = None) -> str:
+        """Storage-qualified identity of the knowledge base a reference points at.
+
+        The same name can exist in the account library and in separate
+        workspaces, so a bare name identifies a base only together with the
+        store that recorded it. Explicit workspace, account and admin
+        references keep their own store.
+        """
+        from contextlib import nullcontext
+
+        from deeptutor.services.workspace.context import current_workspace_id
+        from deeptutor.services.workspace.knowledge import (
+            canonical_kb_id,
+            parse_kb_id,
+            qualified_kb_id,
+        )
+
+        value = str(ref or "").strip()
+        if not value:
+            return ""
+        try:
+            value = canonical_kb_id(value)
+        except ValueError:
+            pass
+        if value.startswith("admin:kb:"):
+            return value
+        if value.startswith("user:kb:"):
+            value = value[len("user:kb:") :]
+        else:
+            parsed = parse_kb_id(value)
+            if parsed is not None:
+                scope, name = parsed
+                return qualified_kb_id(name, scope)
+        scope = current_workspace_id() if workspace_id is None else str(workspace_id)
+        qualified = qualified_kb_id(value, scope)
+        # Move aliases are keyed by qualified ids, so a bare legacy name can
+        # only follow its alias once the scope that recorded it is applied.
+        try:
+            canonical = canonical_kb_id(qualified)
+        except ValueError:
+            canonical = qualified
+        if canonical != qualified:
+            return canonical
+        # A legacy bare name may point at a base assigned from the admin
+        # store when the local store has no base with that name.
+        try:
+            from deeptutor.multi_user.knowledge_access import (
+                _assigned_admin_names,
+                current_kb_manager,
+            )
+            from deeptutor.services.workspace.context import workspace_context
+
+            with workspace_context(scope) if workspace_id is not None else nullcontext():
+                own = set(current_kb_manager().list_knowledge_bases())
+            if value not in own and value in _assigned_admin_names():
+                return f"admin:kb:{value}"
+        except Exception:
+            pass
+        return qualified
+
+    def _extra_kb_refs(self, context, topic) -> list[str]:
+        """Knowledge bases the learner attached for this turn beyond the topic's."""
+        topic_ids: set[str] = set()
+        for source in topic.sources if topic else []:
+            metadata = source.metadata or {}
+            origin = metadata.get("content_workspace_id")
+            scope = None if origin is None else str(origin)
+            if source.kind.value == "knowledge_base":
+                topic_ids.add(self._kb_identity(source.source_id, scope))
+            elif source.kind.value == "file" and metadata.get("kb_name"):
+                topic_ids.add(self._kb_identity(str(metadata["kb_name"]), scope))
+        return [ref for ref in context.knowledge_bases if self._kb_identity(ref) not in topic_ids]
 
     async def _retrieve_kb_seed_block(self, context, stream):
         # The objective-bound preparation is the retrieval owner in this loop.
         # A generic whole-library seed could contradict selected-file scope.
         import asyncio
+        from dataclasses import replace
 
-        from deeptutor.learning.lesson_evidence import selected_scope
-        from deeptutor.learning.policy import next_objective
+        from deeptutor.learning.lesson_evidence import LessonUnavailable, selected_scope
+        from deeptutor.learning.prerequisite_check import lesson_objective_id
         from deeptutor.learning.storage import LearningStore
 
         path_id = str(context.metadata.get("mastery_path_id") or "")
@@ -285,10 +414,31 @@ class MasteryLoopPipeline(AgenticLoopPipeline):
             store = LearningStore()
             progress = await asyncio.to_thread(store.load, path_id)
             if progress is not None and progress.modules:
-                kp_id = next_objective(progress).knowledge_point_id
+                kp_id = lesson_objective_id(
+                    progress,
+                    normalize_mode(context.metadata.get("mastery_session_mode")),
+                    context.session_id,
+                )
                 topic = await asyncio.to_thread(store.get_topic, path_id, progress=progress)
-                if kp_id and not selected_scope(topic, progress, kp_id):
+                if not kp_id:
+                    return ""
+                try:
+                    scope = await asyncio.to_thread(selected_scope, topic, progress, kp_id)
+                except LessonUnavailable:
+                    # The request hook reports source failures and checks the
+                    # assessment packet. Never fall back to unscoped retrieval.
+                    return ""
+                if not scope:
                     return await super()._retrieve_kb_seed_block(context, stream)
+                # The topic's own sources stay owned by the lesson packet, but
+                # a knowledge base the learner explicitly attached in the
+                # composer for this turn is still theirs to search. Seed only
+                # those extras so the packet's selected-file scope is untouched.
+                extra = self._extra_kb_refs(context, topic)
+                if extra:
+                    return await super()._retrieve_kb_seed_block(
+                        replace(context, knowledge_bases=extra), stream
+                    )
         return ""
 
     async def _prepare_deferred_tools(self, context):
