@@ -72,6 +72,12 @@ After every knowledge point in a module is passed or marked as known, open **Mod
 
 Each answer still uses its original assessment rules and updates the relevant knowledge point and review schedule. The module check shows the actual results, including independent correct answers, assisted answers and qualitative review. It does not introduce an extra mastery requirement. You can finish or pause the check after resolving pending questions, return to it later from the module's history, or continue studying other modules without starting a check. Once a check is finished, cancelled or outdated by a change to its module, its results stay in the history and its conversation becomes an ordinary review conversation whose mode you can change.
 
+## Choose how many correct answers you need
+
+In **Outline** mode, ask the tutor to set a target for a Memory or Procedure point. You can also open **Edit modules**, enter a positive whole number under **Independent correct answers** and save. Clear the field to return to the default 90% rule. Changing just the target keeps earlier attempts and recalculates progress.
+
+With a target of two, a correct answer, a miss and a correct answer on a fresh question give you **2/2**. Hints, retries and completing a partial answer do not earn another point. The outline shows the count across sessions. The recent score still reflects the miss. Complete any required visual tasks to pass.
+
 ## Conversations stay with the topic
 
 A study session is an ordinary conversation bound to a Mastery Path. The sidebar keeps it under the topic. Reopening restores the map and the waypoint. In Chat, DeepTutor can offer a hand-off card to resume or start a session. The card opens that session when you click it.

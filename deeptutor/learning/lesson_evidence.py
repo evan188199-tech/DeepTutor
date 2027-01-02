@@ -261,7 +261,8 @@ def objective_fingerprint(progress: Any, kp_id: str) -> str:
     if kp is None:
         raise LessonUnavailable("The learning objective no longer exists. Refresh the outline.")
     module = next(m for m in progress.modules if m.id == module_id)
-    identity = kp.model_dump()
+    # Changing the practice target does not change what a source supports.
+    identity = kp.model_dump(exclude={"first_pass_target"})
     identity["prerequisite_ids"] = sorted(identity["prerequisite_ids"])
     identity["topic_source_ids"] = sorted(identity["topic_source_ids"])
     return _fingerprint(
@@ -1077,6 +1078,11 @@ def _repair_page(
     return [original, addition] + [s for i, s in enumerate(sources) if i != start + local]
 
 
+# Preparations currently running in this process, so a tutor request joins a
+# background preparation of the same objective instead of paying for it twice.
+_preparing: dict[tuple[Any, ...], asyncio.Task[dict[str, Any]]] = {}
+
+
 async def prepare_lesson(
     store: Any,
     path_id: str,
@@ -1088,6 +1094,71 @@ async def prepare_lesson(
     focus: str = "",
     learner_request: str = "",
     refresh: bool = False,
+    background: bool = False,
+) -> dict[str, Any]:
+    """Prepare one lesson, sharing an identical objective preparation in flight."""
+    if focus or refresh:
+        # A focused packet answers one request only; it neither waits nor is shared.
+        return await _prepare_lesson(
+            store,
+            path_id,
+            kp_id,
+            config,
+            stream,
+            language=language,
+            focus=focus,
+            learner_request=learner_request,
+            refresh=refresh,
+        )
+    key = (
+        str(getattr(store, "_root", id(store))),
+        path_id,
+        kp_id,
+        language,
+        getattr(config, "binding", None),
+        getattr(config, "model", None),
+    )
+    running = _preparing.get(key)
+    if running is not None and not running.done():
+        try:
+            return await asyncio.shield(running)
+        except LessonUnavailable:
+            pass  # The shared attempt failed; make one attempt of our own.
+        except asyncio.CancelledError:
+            if not running.cancelled():
+                raise
+    task = asyncio.create_task(
+        _prepare_lesson(
+            store,
+            path_id,
+            kp_id,
+            config,
+            stream,
+            language=language,
+            learner_request=learner_request,
+            background=background,
+        )
+    )
+    _preparing[key] = task
+    try:
+        return await task
+    finally:
+        if _preparing.get(key) is task:
+            del _preparing[key]
+
+
+async def _prepare_lesson(
+    store: Any,
+    path_id: str,
+    kp_id: str,
+    config: Any,
+    stream: Any = None,
+    *,
+    language: str = "en",
+    focus: str = "",
+    learner_request: str = "",
+    refresh: bool = False,
+    background: bool = False,
 ) -> dict[str, Any]:
     """No write transaction is held across retrieval or model calls."""
     from deeptutor.services.llm.capabilities import supports_vision
@@ -1680,6 +1751,12 @@ async def prepare_lesson(
                         _validate_lesson_source(entry, scope, text_scope)
                     except SourcePageError as exc:
                         raise LessonUnavailable(str(exc)) from exc
+            live = tx.progress.lesson_evidence.get(kp_id)
+            if background and live != progress.lesson_evidence.get(kp_id):
+                # The tutor prepared this objective meanwhile; its packet wins.
+                tx.progress.assessment_evidence.setdefault(kp_id, evidence)
+                tx.touch()
+                return
             tx.progress.lesson_evidence[kp_id] = evidence
             if coverage["scope"] == "objective":
                 # Keep the objective-scoped packet available for assessment even
