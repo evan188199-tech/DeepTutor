@@ -55,6 +55,8 @@ _CONDITIONAL_MOUNT_FLAGS: dict[str, str] = {
     "knowledge_frontier": "has_kb",
     "read_source": "has_sources",
     "propose_book_edit": "has_book_authoring",
+    "propose_calendar_plan": "has_calendar_plan",
+    "propose_skill_install": "has_skill_attachment",
     "read_memory": "has_memory",
     "claude_mem": "has_claude_mem",
     "list_favorites": "has_notebooks",
@@ -82,6 +84,8 @@ _ALWAYS_ON_TOOLS: tuple[str, ...] = (
     "learning_update",
     "web_fetch",
     "github",
+    "eduhub_search",
+    "eduhub_present",
     "ask_user",
     "cron",
 )
@@ -185,6 +189,9 @@ class ToolMountFlags:
     has_kb: bool = False
     has_sources: bool = False
     has_book_authoring: bool = False
+    has_calendar_plan: bool = False
+    #: The conversation holds an attachment a skill could be installed from.
+    has_skill_attachment: bool = False
     has_memory: bool = False
     has_claude_mem: bool = False
     has_notebooks: bool = False
@@ -230,7 +237,7 @@ def compose_enabled_tools(
     3. Active loop capabilities' *owned* tools (``capability_owned``) — the
        capability's own tools, added on top.
     4. Always-on auto-mounts (``write_memory`` / ``learning_status`` / ``learning_update`` / ``web_fetch`` / ``github`` /
-       ``ask_user`` / ``cron``).
+       ``eduhub_search`` / ``eduhub_present`` / ``ask_user`` / ``cron``).
 
     A loop capability (solve, mastery) reuses the *full* chat surface and only
     *adds* its owned tools — it never curates or suppresses the reused
@@ -395,7 +402,19 @@ def claude_mem_enabled() -> bool:
     for env_name in ("DEEPTUTOR_CLAUDE_MEM_ENABLED", "CLAUDE_MEM_ENABLED"):
         raw = os.environ.get(env_name, "").strip().lower()
         if raw in {"1", "true", "yes", "on"}:
-            return True
+            from deeptutor.services.config import get_runtime_settings_service
+            from deeptutor.services.workspace.context import current_workspace_id
+
+            if (
+                not os.getenv("CLAUDE_MEM_PROJECT", "").strip()
+                or current_workspace_id()
+                or os.getenv("POCKETBASE_URL")
+            ):
+                return False
+            service = get_runtime_settings_service()
+            return not any(
+                service.load_auth(include_process_overrides=v)["enabled"] for v in (False, True)
+            )
         if raw in {"0", "false", "no", "off"}:
             return False
     return False

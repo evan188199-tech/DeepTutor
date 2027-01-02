@@ -2,8 +2,7 @@
 
 Integrates DeepTutor with a local Claude-Mem worker (default
 ``http://127.0.0.1:37777``) using the 3-step progressive disclosure workflow
-(search/semantic index -> timeline context -> observation batch hydration) plus
-explicit opt-in saving.
+(search/semantic index -> timeline context -> observation batch hydration) for a single configured local project.
 """
 
 from __future__ import annotations
@@ -125,17 +124,6 @@ _QUERY_ECHO_PREFIXES = (
     "No observations found matching ",
     "Found observation matching ",
 )
-
-
-def is_claude_mem_enabled() -> bool:
-    """Return True when the user explicitly opted into Claude-Mem auto-mounting."""
-    for env_name in ("DEEPTUTOR_CLAUDE_MEM_ENABLED", "CLAUDE_MEM_ENABLED"):
-        raw = os.environ.get(env_name, "").strip().lower()
-        if raw in {"1", "true", "yes", "on"}:
-            return True
-        if raw in {"0", "false", "no", "off"}:
-            return False
-    return False
 
 
 def _has_control_chars(value: str) -> bool:
@@ -618,11 +606,6 @@ class ClaudeMemConfig:
             or os.environ.get("CLAUDE_MEM_API_TOKEN", "").strip()
         )
         default_project = os.environ.get("CLAUDE_MEM_PROJECT", "").strip()
-        allow_remote = os.environ.get("CLAUDE_MEM_ALLOW_REMOTE", "").strip().lower() in {
-            "1",
-            "true",
-            "yes",
-        }
         try:
             timeout_s = float(os.environ.get("CLAUDE_MEM_TIMEOUT_S", DEFAULT_TIMEOUT_S))
         except ValueError:
@@ -632,7 +615,7 @@ class ClaudeMemConfig:
             token=token,
             default_project=default_project,
             timeout_s=max(0.2, min(timeout_s, 60.0)),
-            allow_remote=allow_remote,
+            allow_remote=False,
         )
 
 
@@ -1255,60 +1238,6 @@ class ClaudeMemClient:
             "offline": False,
         }
 
-    async def save(
-        self,
-        text: str,
-        *,
-        project: str | None = None,
-        title: str | None = None,
-        metadata: dict[str, Any] | None = None,
-        cwd: str | None = None,
-    ) -> dict[str, Any]:
-        """Explicit opt-in save to ``POST /api/memory/save`` after redaction."""
-        resolved_project = self._resolve_project(project)
-        redacted_text = redact_sensitive_text(text or "").strip()
-        if not redacted_text:
-            return {
-                "ok": True,
-                "saved": False,
-                "skipped": True,
-                "reason": "empty_after_redaction",
-                "project": resolved_project,
-                "offline": False,
-            }
-        body: dict[str, Any] = {
-            "text": redacted_text,
-            "project": resolved_project,
-        }
-        if title is not None:
-            redacted_title = redact_sensitive_text(title).strip()
-            if redacted_title:
-                body["title"] = redacted_title
-        if metadata is not None:
-            if not isinstance(metadata, dict):
-                raise ValueError("Claude-Mem save 'metadata' must be a JSON object.")
-            body["metadata"] = redact_sensitive_value(metadata)
-        if cwd is not None and str(cwd).strip():
-            body["cwd"] = str(cwd).strip()
-        ok, payload, error = await self._request("POST", "/api/memory/save", json_body=body)
-        if not ok:
-            return {
-                "ok": False,
-                "saved": False,
-                "skipped": False,
-                "project": resolved_project,
-                "offline": True,
-                "error": error or "save_failed",
-            }
-        return {
-            "ok": True,
-            "saved": True,
-            "skipped": False,
-            "project": resolved_project,
-            "offline": False,
-            "response": payload if isinstance(payload, dict) else {"result": payload},
-        }
-
 
 def _format_recall_output(result: dict[str, Any]) -> str:
     if result.get("offline"):
@@ -1355,9 +1284,9 @@ def _format_recall_output(result: dict[str, Any]) -> str:
 
 
 class ClaudeMemTool(BaseTool):
-    """DeepTutor tool interface for opt-in Claude-Mem recall and durable save."""
+    """DeepTutor tool interface for opt-in Claude-Mem read-only recall."""
 
-    _ACTIONS = ("health", "recall", "search", "timeline", "get_observations", "save")
+    _ACTIONS = ("health", "recall", "search", "timeline", "get_observations")
 
     def __init__(self, client: ClaudeMemClient | None = None) -> None:
         self._client = client
@@ -1371,15 +1300,7 @@ class ClaudeMemTool(BaseTool):
     def get_definition(self) -> ToolDefinition:
         return ToolDefinition(
             name="claude_mem",
-            description=(
-                "Opt-in persistent cross-session memory via the local Claude-Mem "
-                "worker (http://127.0.0.1:37777). Supports progressive disclosure "
-                "recall ('recall', 'search', 'timeline', 'get_observations'), "
-                "explicit opt-in durable saving ('save', with automatic <private> "
-                "and secret redaction), and worker health checks ('health'). "
-                "Never call 'save' silently on every turn; only save when the "
-                "user explicitly asks or confirms a durable note."
-            ),
+            description="Read-only recall from the configured local Claude-Mem project.",
             parameters=[
                 ToolParameter(
                     name="action",
@@ -1387,15 +1308,6 @@ class ClaudeMemTool(BaseTool):
                     description="Operation to perform.",
                     enum=list(self._ACTIONS),
                     required=True,
-                ),
-                ToolParameter(
-                    name="project",
-                    type="string",
-                    description=(
-                        "Project namespace (required for all project-scoped "
-                        "operations; enforces strict workspace isolation)."
-                    ),
-                    required=False,
                 ),
                 ToolParameter(
                     name="query",
@@ -1440,30 +1352,6 @@ class ClaudeMemTool(BaseTool):
                     description="Timeline entries after anchor (default 5).",
                     required=False,
                 ),
-                ToolParameter(
-                    name="text",
-                    type="string",
-                    description="Durable memory content to save when action='save'.",
-                    required=False,
-                ),
-                ToolParameter(
-                    name="title",
-                    type="string",
-                    description="Optional short title when action='save'.",
-                    required=False,
-                ),
-                ToolParameter(
-                    name="metadata",
-                    type="object",
-                    description="Optional metadata object when action='save'.",
-                    required=False,
-                ),
-                ToolParameter(
-                    name="cwd",
-                    type="string",
-                    description="Optional working directory path when action='save'.",
-                    required=False,
-                ),
             ],
         )
 
@@ -1476,6 +1364,11 @@ class ClaudeMemTool(BaseTool):
                 metadata={"error_type": "invalid_action"},
             )
         try:
+            if self._client is None:
+                from deeptutor.agents._shared.tool_composition import claude_mem_enabled
+
+                if not claude_mem_enabled():
+                    raise ValueError("Claude-Mem is not enabled for this profile.")
             client = self._get_client()
             if action == "health":
                 res = await client.health()
@@ -1488,7 +1381,9 @@ class ClaudeMemTool(BaseTool):
                     ),
                     metadata=res,
                 )
-            project = kwargs.get("project")
+            project = validate_project(client.config.default_project)
+            if kwargs.get("project", project) != project:
+                raise ValueError("Only the configured project is available.")
             if action == "recall":
                 query = str(kwargs.get("query") or "")
                 res = await client.recall(
@@ -1532,28 +1427,7 @@ class ClaudeMemTool(BaseTool):
                     limit=kwargs.get("limit"),
                 )
                 return ToolResult(content=_format_recall_output(res), metadata=res)
-            # action == "save"
-            res = await client.save(
-                str(kwargs.get("text") or ""),
-                project=project,
-                title=kwargs.get("title"),
-                metadata=kwargs.get("metadata"),
-                cwd=kwargs.get("cwd"),
-            )
-            if res.get("skipped"):
-                return ToolResult(
-                    content="Skipped saving to Claude-Mem because content was empty after redaction.",
-                    metadata=res,
-                )
-            if res.get("offline"):
-                return ToolResult(
-                    content=f"Claude-Mem worker is offline ({res.get('error', 'save failed')}); note not saved.",
-                    metadata=res,
-                )
-            return ToolResult(
-                content=f"Saved note to Claude-Mem project '{res['project']}'.",
-                metadata=res,
-            )
+            raise ValueError("Unknown memory action")
         except ValueError as exc:
             return ToolResult(
                 content=f"Validation error: {exc}",
@@ -1569,7 +1443,6 @@ __all__ = [
     "DEFAULT_WORKER_URL",
     "MAX_RESPONSE_BYTES",
     "USER_AGENT",
-    "is_claude_mem_enabled",
     "parse_observation_ids",
     "redact_sensitive_text",
     "redact_sensitive_value",

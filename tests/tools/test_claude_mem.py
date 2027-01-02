@@ -194,6 +194,9 @@ class TestRegistrationAndOptIn:
         assert "claude_mem" not in denied_by_partner
 
         monkeypatch.setenv("CLAUDE_MEM_ENABLED", "true")
+        monkeypatch.delenv("CLAUDE_MEM_PROJECT", raising=False)
+        assert not claude_mem_enabled()
+        monkeypatch.setenv("CLAUDE_MEM_PROJECT", "deeptutor")
         assert claude_mem_enabled() is True
 
 
@@ -283,8 +286,6 @@ class TestRedactionAndValidation:
             await client.observations_batch([1], project=bad_project)
         with pytest.raises(ValueError):
             await client.recall("topic", project=bad_project)
-        with pytest.raises(ValueError):
-            await client.save("note", project=bad_project)
 
         res = await tool.execute(action="save", text="note", project=bad_project)
         assert res.success is False
@@ -424,42 +425,14 @@ class TestLoopbackWorkerProtocol:
         assert "anchor=" not in state.requests[0]["path"]
 
     @pytest.mark.asyncio
-    async def test_opt_in_save_redacts_and_skips_empty_payload(self, mock_worker) -> None:
-        base_url, state = mock_worker
-        tool = ClaudeMemTool(client=ClaudeMemClient(ClaudeMemConfig(base_url=base_url)))
-
-        # Empty after redaction -> POST skipped completely
-        skipped = await tool.execute(
-            action="save",
-            project="deeptutor",
-            text="  <PRIVATE>secret only</private>  ",
+    async def test_no_saves_or_project_switches(self, mock_worker):
+        url, state = mock_worker
+        tool = ClaudeMemTool(
+            ClaudeMemClient(ClaudeMemConfig(base_url=url, default_project="local"))
         )
-        assert skipped.success is True
-        assert skipped.metadata["skipped"] is True
-        assert state.requests == []
-
-        saved = await tool.execute(
-            action="save",
-            project="deeptutor",
-            title="Config <private>secret</private> note",
-            text="Use ghp_1234567890abcdef and <private>unclosed secret",
-            metadata={
-                "token": "Bearer my_secret_token",
-                "<private>hidden_key</private>": "x",
-            },
-            cwd="/repo",
-        )
-        assert saved.success is True
-        assert saved.metadata["saved"] is True
-        assert len(state.requests) == 1
-        body = state.requests[0]["body"]
-        assert body["project"] == "deeptutor"
-        assert body["cwd"] == "/repo"
-        assert "1234567890abcdef" not in body["text"]
-        assert "unclosed secret" not in body["text"]
-        assert "secret" not in body["title"]
-        assert "my_secret_token" not in body["metadata"]["token"]
-        assert len(body["metadata"]) == 1
+        assert not (await tool.execute(action="save", text="hello")).success
+        assert not (await tool.execute(action="search", query="a", project="other")).success
+        assert not state.requests
 
     @pytest.mark.asyncio
     async def test_offline_redirect_oversize_and_error_degrade_gracefully(
@@ -467,7 +440,12 @@ class TestLoopbackWorkerProtocol:
     ) -> None:
         base_url, state = mock_worker
         client = ClaudeMemClient(
-            ClaudeMemConfig(base_url=base_url, max_response_bytes=1024, timeout_s=1.0)
+            ClaudeMemConfig(
+                base_url=base_url,
+                default_project="deeptutor",
+                max_response_bytes=1024,
+                timeout_s=1.0,
+            )
         )
         tool = ClaudeMemTool(client=client)
 
@@ -485,14 +463,6 @@ class TestLoopbackWorkerProtocol:
         assert r2.metadata["offline"] is True
         assert r2.metadata["observations"] == []
         state.oversized_body = False
-
-        # Non-2xx degraded gracefully
-        state.force_status = 503
-        r3 = await tool.execute(action="save", project="deeptutor", text="valid note")
-        assert r3.success is True
-        assert r3.metadata["offline"] is True
-        assert r3.metadata["saved"] is False
-        state.force_status = None
 
         # Unreachable closed loopback port
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:

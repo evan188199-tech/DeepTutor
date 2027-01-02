@@ -5,12 +5,15 @@ Responsible for extracting citation information from tool calls and managing cit
 """
 
 import asyncio
+import copy
 from datetime import datetime
 import html
 import json
 from pathlib import Path
+import threading
 from typing import Any
 
+from deeptutor.services.file_io import atomic_write_json
 from deeptutor.services.path_service import get_path_service
 from deeptutor.utils.json_parser import parse_json_response
 
@@ -108,8 +111,15 @@ class CitationManager:
         # Reference number mapping (citation_id -> ref_number for in-text citations)
         self._ref_number_map: dict[str, int] = {}
 
-        # Lock for thread-safe operations in parallel mode
+        # Lock for in-memory state updates in parallel mode
         self._lock = asyncio.Lock()
+        # Serializes async disk flushes and coalesces concurrent writes
+        self._save_lock = asyncio.Lock()
+        # Serializes actual file writes across worker/sync threads
+        self._write_lock = threading.Lock()
+        self._state_version = 0
+        self._last_written_version = 0
+        self._latest_snapshot: tuple[int, dict[str, Any]] | None = None
 
         self._load_citations()
 
@@ -221,22 +231,62 @@ class CitationManager:
                 except (ValueError, IndexError):
                     pass
 
-    def _save_citations(self):
-        """Save citation information to JSON file"""
+    def _build_citations_payload(self) -> dict[str, Any]:
+        """Build a detached snapshot of current citation state for disk persistence."""
+        return {
+            "research_id": self.research_id,
+            "updated_at": datetime.now().isoformat(),
+            "citations": copy.deepcopy(self._citations),
+            "counters": {
+                "plan_counter": self._plan_counter,
+                "block_counters": dict(self._block_counters),
+            },
+        }
+
+    def _publish_snapshot(self) -> bool:
+        """Build and publish a detached versioned snapshot of current state."""
         try:
-            data = {
-                "research_id": self.research_id,
-                "updated_at": datetime.now().isoformat(),
-                "citations": self._citations,
-                "counters": {
-                    "plan_counter": self._plan_counter,
-                    "block_counters": self._block_counters,
-                },
-            }
-            with open(self.citations_file, "w", encoding="utf-8") as f:
-                json.dump(data, f, ensure_ascii=False, indent=2)
+            payload = self._build_citations_payload()
         except Exception as e:
             print(f"⚠️ Failed to save citation file: {e}")
+            return False
+        self._state_version += 1
+        self._latest_snapshot = (self._state_version, payload)
+        return True
+
+    def _drain_snapshots_sync(self) -> bool:
+        """Atomically persist pending snapshots without regressing newer saves."""
+        with self._write_lock:
+            while True:
+                snapshot = self._latest_snapshot
+                if snapshot is None:
+                    return True
+                version, payload = snapshot
+                if version <= self._last_written_version:
+                    return True
+                try:
+                    atomic_write_json(self.citations_file, payload)
+                    self._last_written_version = version
+                except Exception as e:
+                    print(f"⚠️ Failed to save citation file: {e}")
+                    return False
+
+    def _save_citations(self) -> None:
+        """Save citation information to JSON file atomically."""
+        if not self._publish_snapshot():
+            return
+        self._drain_snapshots_sync()
+
+    async def _save_citations_async(self) -> None:
+        """Persist the latest citation snapshot off the event loop thread."""
+        async with self._save_lock:
+            while True:
+                async with self._lock:
+                    if self._last_written_version >= self._state_version:
+                        return
+                written = await asyncio.to_thread(self._drain_snapshots_sync)
+                if not written:
+                    return
 
     def validate_citation_references(self, text: str) -> dict[str, Any]:
         """
@@ -297,6 +347,46 @@ class CitationManager:
 
         return re.sub(pattern, replace_invalid, text)
 
+    def _record_citation(
+        self,
+        citation_id: str,
+        tool_type: str,
+        tool_trace: Any,
+        raw_answer: str,
+        tool_metadata: dict[str, Any] | None = None,
+    ) -> bool:
+        """Extract and store citation metadata in memory without touching disk."""
+        try:
+            tool_type_lower = tool_type.lower()
+
+            if _is_rag_tool(tool_type_lower):
+                citation_info = self._extract_rag_citation(
+                    citation_id, tool_type, raw_answer, tool_trace, tool_metadata
+                )
+            elif tool_type_lower == "web_search":
+                citation_info = self._extract_web_citation(
+                    citation_id, tool_type, raw_answer, tool_trace, tool_metadata
+                )
+            elif tool_type_lower == "paper_search":
+                citation_info = self._extract_paper_citation(
+                    citation_id, tool_type, raw_answer, tool_trace, tool_metadata
+                )
+            elif tool_type_lower == "exec":
+                citation_info = self._extract_code_citation(citation_id, tool_type, tool_trace)
+            else:
+                # Unknown tool type, use generic format
+                citation_info = self._extract_generic_citation(citation_id, tool_type, tool_trace)
+
+            if citation_info:
+                self._citations[citation_id] = citation_info
+                # A late block can change the numbers of earlier results too.
+                self._ref_number_map = {}
+                return True
+            return False
+        except Exception as e:
+            print(f"⚠️ Failed to add citation (citation_id={citation_id}): {e}")
+            return False
+
     def add_citation(
         self,
         citation_id: str,
@@ -321,35 +411,10 @@ class CitationManager:
         Returns:
             Whether addition was successful
         """
-        try:
-            tool_type_lower = tool_type.lower()
-
-            if _is_rag_tool(tool_type_lower):
-                citation_info = self._extract_rag_citation(
-                    citation_id, tool_type, raw_answer, tool_trace, tool_metadata
-                )
-            elif tool_type_lower == "web_search":
-                citation_info = self._extract_web_citation(
-                    citation_id, tool_type, raw_answer, tool_trace, tool_metadata
-                )
-            elif tool_type_lower == "paper_search":
-                citation_info = self._extract_paper_citation(
-                    citation_id, tool_type, raw_answer, tool_trace, tool_metadata
-                )
-            elif tool_type_lower == "exec":
-                citation_info = self._extract_code_citation(citation_id, tool_type, tool_trace)
-            else:
-                # Unknown tool type, use generic format
-                citation_info = self._extract_generic_citation(citation_id, tool_type, tool_trace)
-
-            if citation_info:
-                self._citations[citation_id] = citation_info
-                self._save_citations()
-                return True
+        if not self._record_citation(citation_id, tool_type, tool_trace, raw_answer, tool_metadata):
             return False
-        except Exception as e:
-            print(f"⚠️ Failed to add citation (citation_id={citation_id}): {e}")
-            return False
+        self._save_citations()
+        return True
 
     def summarize_metadata_sources(
         self,
@@ -979,7 +1044,14 @@ class CitationManager:
     ) -> bool:
         """Thread-safe async version of :meth:`add_citation`."""
         async with self._lock:
-            return self.add_citation(citation_id, tool_type, tool_trace, raw_answer, tool_metadata)
+            if not self._record_citation(
+                citation_id, tool_type, tool_trace, raw_answer, tool_metadata
+            ):
+                return False
+            if not self._publish_snapshot():
+                return True
+        await self._save_citations_async()
+        return True
 
 
 __all__ = ["CitationManager"]

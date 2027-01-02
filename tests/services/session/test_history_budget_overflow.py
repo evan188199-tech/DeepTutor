@@ -129,6 +129,13 @@ async def test_whole_small_tool_exchange_remains_replayable(tmp_path, monkeypatc
     assert result.token_count <= result.budget
     assert result.model_history == record["messages"]
 
+    # Exactly fitting the plan must not trigger compaction or lose a tool pair.
+    builder = ContextBuilder(store)
+    monkeypatch.setattr(builder, "_history_budget", lambda _: result.token_count)
+    exact = await builder.build(session_id=sid, llm_config=config)
+    assert exact.token_count == exact.budget == result.token_count
+    assert exact.model_history == record["messages"]
+
 
 async def _oversized_tool_history(tmp_path, monkeypatch, record):
     monkeypatch.setenv("DEEPTUTOR_CHAT_ENGINE", "python")
