@@ -1,8 +1,11 @@
 'use client'
 
 import { Suspense, useEffect } from 'react'
+import { useWorkspaceAccount } from '@/hooks/useWorkspaceAccount'
+import { recoveryPrincipal } from '@/lib/recovery-principal'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { listWorkspaces } from '@/lib/workspaces-api'
+import { normalizeNoteHref } from '@/lib/note-href'
 import {
   activeWorkspaceId,
   registerWorkspaceNavigator,
@@ -12,43 +15,54 @@ import {
   workspaceIdOf,
 } from '@/lib/workspace-scope'
 
-/**
- * Write the tab's workspace into any URL that arrived without one, so the
- * address can be copied and every query-reading surface sees the same scope.
- * A remembered workspace that no longer exists falls back to General once.
- */
+/** Validate both restored selections and explicit links against the current account. */
 function ScopeCanonicalizer() {
   const router = useRouter()
   const pathname = usePathname()
-  const query = useSearchParams()
-  const named = workspaceIdOf(query)
+  const named = workspaceIdOf(useSearchParams())
+  const owner = useWorkspaceAccount()
   useEffect(() => {
-    if (named !== null) {
-      rememberWorkspaceId(named)
+    if (!owner || pathname === '/login' || pathname === '/register') return
+    const id = named ?? activeWorkspaceId()
+    const pin = () => {
+      rememberWorkspaceId(id)
+      if (named === null) {
+        const { pathname, search, hash } = window.location
+        router.replace(scopedUrl(`${pathname}${search}${hash}`, id))
+      }
+    }
+    if (!id) {
+      pin()
       return
     }
-    router.replace(scopedUrl(`${window.location.pathname}${window.location.search}${window.location.hash}`))
-  }, [named, pathname, router])
-  useEffect(() => {
-    const remembered = activeWorkspaceId()
-    if (!remembered) return
+
     let alive = true
-    listWorkspaces()
+    const href = window.location.href
+    void listWorkspaces()
       .then(rows => {
-        if (!alive || rows.some(row => row.workspace_id === remembered && row.kind === 'workspace')) return
+        if (!alive || href !== window.location.href || owner !== recoveryPrincipal()) return
+        const row = rows.find(row => row.workspace_id === id && row.kind === 'workspace')
+        if (row && !row.archived) {
+          pin()
+          return
+        }
+        // Archived history links may still open their conversation. Never
+        // resume the archived workspace for a new conversation or fresh tab.
         rememberWorkspaceId('')
-        void selectWorkspace('', `/${window.location.pathname.split('/')[1] || 'chat'}`)
+        if (row?.archived && named && /^\/chat\/[^/]+\/?$/.test(pathname)) return
+        const fallback = pathname === '/settings/workspace' ? pathname : `/${pathname.split('/')[1] || 'chat'}`
+        router.replace(scopedUrl(fallback, ''))
       })
       .catch(() => undefined)
     return () => { alive = false }
-  }, [])
+  }, [owner, named, pathname, router])
   return null
 }
 
 /** Cross-store navigation disposes client runtimes. Only a link that names a workspace leaves this one. */
 export function WorkspaceNavigation() {
   const router = useRouter()
-  useEffect(() => registerWorkspaceNavigator(router.push), [router])
+  useEffect(() => registerWorkspaceNavigator(router.push, router.replace), [router])
   useEffect(() => {
     const follow = (event: MouseEvent) => {
       const anchor = (event.target as Element).closest?.('a[href]') as HTMLAnchorElement | null
@@ -56,16 +70,24 @@ export function WorkspaceNavigation() {
           event.button !== 0 || anchor.target === '_blank' || anchor.hasAttribute('download')) return
       const url = new URL(anchor.href)
       if (url.origin !== window.location.origin) return
+      const path = normalizeNoteHref(url.pathname)
       const target = workspaceIdOf(url.searchParams)
       if (target !== null && target !== activeWorkspaceId()) {
         event.preventDefault()
         event.stopImmediatePropagation()
+        url.pathname = path
         void selectWorkspace(target, url.toString())
+        return
+      }
+      if (path !== url.pathname) {
+        event.preventDefault()
+        event.stopImmediatePropagation()
+        router.push(path + url.search + url.hash)
       }
     }
     document.addEventListener('click', follow, true)
     return () => document.removeEventListener('click', follow, true)
-  }, [])
+  }, [router])
   return (
     <Suspense>
       <ScopeCanonicalizer />

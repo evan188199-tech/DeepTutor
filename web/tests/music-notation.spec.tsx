@@ -45,6 +45,12 @@ describe('MusicNotation', () => {
     expect(osmd.destroy).toHaveBeenCalledTimes(1)
   })
 
+  it.each(['https://example.test/a.xml', '<!DOCTYPE score-partwise><score-partwise/>', '<score-partwise><image source="https://example.test"/></score-partwise>', 'x'.repeat(131073)])('keeps external and oversized input out of the renderer', async (source) => {
+    render(<MusicNotation format="musicxml" source={source} />)
+    expect(await screen.findByText('Invalid MusicXML')).toBeInTheDocument()
+    expect(osmd.created).not.toHaveBeenCalled()
+  })
+
   it('passes MusicXML through unchanged', async () => {
     const xml = '<score-partwise version="4.0"></score-partwise>'
     render(<MusicNotation format="musicxml" source={`\n${xml}\n`} />)

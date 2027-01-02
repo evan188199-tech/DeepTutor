@@ -47,10 +47,21 @@ const MusicNotation: React.FC<MusicNotationProps> = ({ source, format, className
   useEffect(() => subscribeToThemeChanges(() => setThemeToken(value => value + 1)), [])
 
   const prepared = useMemo(() => {
+    const invalid = { xml: '', problems: ['Invalid MusicXML'], title: '' }
+    if (source.length > 131072) return invalid
     if (format === 'musicxml') {
+      // OSMD also accepts a URL. Accept inline scores only, with bounded work.
+      if (!source.trimStart().startsWith('<') || /<!DOCTYPE|<!ENTITY/i.test(source)) return invalid
+      const doc = new DOMParser().parseFromString(source, 'application/xml')
+      if (!['score-partwise','score-timewise'].includes(doc.documentElement.localName)
+          || doc.querySelector('parsererror, image, link, opus, credits, [href]')
+          || doc.getElementsByTagName('measure').length > 256
+          || doc.getElementsByTagName('note').length > 4096) return invalid
       return { xml: source.trim(), problems: [], title: '' }
     }
+    if (source.length > 8192) return invalid
     const chart = parseChordChart(source)
+    if (chart.bars.length > 256) return invalid
     return {
       xml: chart.bars.length > 0 ? chordChartToMusicXml(chart) : '',
       problems: chart.errors,
