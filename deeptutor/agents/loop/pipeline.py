@@ -33,6 +33,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 from deeptutor.agents._shared.tool_composition import (
     PARTNER_SUPPRESSED_TOOLS,
     ToolMountFlags,
+    claude_mem_enabled,
     compose_enabled_tools,
     default_optional_tools,
     partner_can_record_questions,
@@ -1153,6 +1154,7 @@ class AgenticLoopPipeline:
                 # valid answer, and gating it on content meant the first
                 # ``write_memory`` of a conversation changed ``tools[]``.
                 has_memory=module_enabled("memory"),
+                has_claude_mem=module_enabled("memory") and claude_mem_enabled(),
                 has_notebooks="list_favorites" in sticky or user_has_notebooks(),
                 # A partner turn mounts the bank even when it is still empty:
                 # the tool's record action must be available to file the FIRST
