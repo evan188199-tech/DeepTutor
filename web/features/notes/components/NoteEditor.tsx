@@ -98,7 +98,7 @@ import {
 } from 'lucide-react'
 import Tooltip from '@/shared/ui/Tooltip'
 import { isMacPlatform, shortcutKeys } from '@/lib/shortcuts'
-import { normalizeNoteHref } from '@/lib/markdown-display'
+import { normalizeNoteHref } from '@/lib/note-href'
 import { subscribeToThemeChanges } from '@/lib/theme'
 import { parseNoteMarkdown } from '../model/markdown'
 import { opensInsertMenu } from '../model/insert-trigger'

@@ -7,11 +7,11 @@ import {
   hasVisibleMarkdownContent,
   markdownUrlTransform,
   normalizeMarkdownForDisplay,
-  normalizeNoteHref,
   repairChineseEmphasis,
   repairMalformedStrongEmphasis,
   safeDecodeURIComponent,
 } from "../lib/markdown-display";
+import { normalizeNoteHref } from "../lib/note-href";
 
 test("repairChineseEmphasis repairs punctuation boundaries only for CJK replies", () => {
   assert.equal(repairChineseEmphasis("中文*，重点*", "zh-CN"), "中文 *，重点*");

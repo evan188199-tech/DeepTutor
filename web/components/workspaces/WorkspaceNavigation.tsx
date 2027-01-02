@@ -5,7 +5,7 @@ import { useWorkspaceAccount } from '@/hooks/useWorkspaceAccount'
 import { recoveryPrincipal } from '@/lib/recovery-principal'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { listWorkspaces } from '@/lib/workspaces-api'
-import { normalizeNoteHref } from '@/lib/markdown-display'
+import { normalizeNoteHref } from '@/lib/note-href'
 import {
   activeWorkspaceId,
   registerWorkspaceNavigator,
@@ -70,22 +70,19 @@ export function WorkspaceNavigation() {
           event.button !== 0 || anchor.target === '_blank' || anchor.hasAttribute('download')) return
       const url = new URL(anchor.href)
       if (url.origin !== window.location.origin) return
-      // Note pages saved by older answers may link to the bare document id
-      // instead of /co-writer/<id>. Follow them where they meant to go.
-      const href = `${url.pathname}${url.search}${url.hash}`
-      const noteHref = normalizeNoteHref(href)
-      const destination = new URL(noteHref, window.location.origin)
-      const target = workspaceIdOf(destination.searchParams)
+      const path = normalizeNoteHref(url.pathname)
+      const target = workspaceIdOf(url.searchParams)
       if (target !== null && target !== activeWorkspaceId()) {
         event.preventDefault()
         event.stopImmediatePropagation()
-        void selectWorkspace(target, destination.toString())
+        url.pathname = path
+        void selectWorkspace(target, url.toString())
         return
       }
-      if (noteHref !== href) {
+      if (path !== url.pathname) {
         event.preventDefault()
         event.stopImmediatePropagation()
-        router.push(noteHref)
+        router.push(path + url.search + url.hash)
       }
     }
     document.addEventListener('click', follow, true)

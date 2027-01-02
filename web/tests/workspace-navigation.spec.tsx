@@ -45,9 +45,9 @@ it('follows note links saved as bare document ids', () => {
   window.history.replaceState(null, '', '/chat?dt_workspace=first')
   fixture.query = new URLSearchParams('dt_workspace=first')
   fixture.push.mockClear()
-  render(<><WorkspaceNavigation /><a href="/506b85121232?tab=notes">Saved note</a></>)
+  render(<><WorkspaceNavigation /><a href="/506b85121232?tab=notes#excerpt">Saved note</a></>)
   fireEvent.click(screen.getByText('Saved note'))
-  expect(fixture.push).toHaveBeenCalledWith('/co-writer/506b85121232?tab=notes')
+  expect(fixture.push).toHaveBeenCalledWith('/co-writer/506b85121232?tab=notes#excerpt')
 })
 
 it('keeps links that name no workspace in the current one', () => {
