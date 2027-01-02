@@ -84,6 +84,7 @@ import {
 } from "@/context/GeogebraTabContext";
 import { Archive, PanelRight } from "lucide-react";
 import ChatSessionMenu from "@/features/chat/components/ChatSessionMenu";
+import ChatAnniversaryEffect from "@/features/chat/components/ChatAnniversaryEffect";
 import HeaderActionButton from "@/features/chat/components/HeaderActionButton";
 import { ChatLocation } from "@/features/chat/components/ChatLocation";
 import { CrumbRename } from "@/components/layout/LocationCrumbs";
@@ -304,11 +305,6 @@ const ResearchConfigPanel = dynamic(
 // messages. Keeping this dynamic removes ~211 KB raw / 63 KB gzip from the
 // empty `/chat` route; a session starts the import while its fetch is in
 // flight, behind the loading shell.
-const ChatAnniversaryEffect = dynamic(
-  () => import("@/features/chat/components/ChatAnniversaryEffect"),
-  { ssr: false },
-);
-
 const ChatMessageList = lazy(() =>
   import("@/features/chat/messages").then((module) => ({
     default: module.ChatMessageList,
