@@ -107,6 +107,23 @@ _REPLAY_SNAPSHOT_FIELDS: dict[str, str] = {
 }
 
 
+def _restore_ordinary_chat(payload: dict[str, Any], preferences: dict[str, Any]) -> None:
+    former = preferences.get("former_mastery_path_id")
+    if not former or preferences.get("mastery_path_id"):
+        return
+    requested = _mastery_path_id(payload.get("mastery_path_id"))
+    if requested and requested != former and not payload.get("regenerate"):
+        return
+    if payload.get("capability") == "mastery_path":
+        payload["capability"] = "chat"
+    if payload.get("workspace_mode") == WORKSPACE_MODE_MASTERY:
+        payload["workspace_mode"] = ""
+    payload["mastery_path_id"] = ""
+    payload["mastery_session_mode"] = ""
+    payload.pop("mastery_answer", None)
+    payload.pop("mastery_skip", None)
+
+
 def _replay_attachment(record: dict[str, Any]) -> dict[str, Any]:
     """Project a saved attachment onto the OutgoingAttachment fields (#1484)."""
     attachment = {
@@ -164,9 +181,9 @@ def resolve_turn_model_selection(raw_llm_selection: Any) -> dict[str, str] | Non
     except ValueError as exc:
         raise RuntimeError(str(exc)) from exc
     from deeptutor.multi_user.model_access import (
+        allowed_llm_options,
         apply_allowed_llm_selection,
         has_capability_access,
-        redacted_model_access,
     )
 
     if llm_selection:
@@ -188,17 +205,14 @@ def resolve_turn_model_selection(raw_llm_selection: Any) -> dict[str, str] | Non
             # instead of a silent fall-through to the global client.
             if not has_capability_access("llm"):
                 raise NoLlmAccess()
-            # Pin the first granted-and-available model as the selection.
-            assigned_llms = [
-                item
-                for item in redacted_model_access(current_user.id).get("llm", [])
-                if item.get("available")
-            ]
-            if not assigned_llms:
+            # Pin the same default the model picker shows, so a granted
+            # active model is used even when it is not the first grant.
+            active_default = allowed_llm_options().get("active")
+            if not active_default:
                 raise NoLlmAccess()
             llm_selection = {
-                "profile_id": assigned_llms[0].get("profile_id"),
-                "model_id": assigned_llms[0].get("model_id"),
+                "profile_id": active_default.get("profile_id"),
+                "model_id": active_default.get("model_id"),
             }
     if llm_selection:
         from deeptutor.multi_user.personal_models import merge_personal_llm_profiles
@@ -280,7 +294,7 @@ class TurnRequestPreparer:
         *,
         replace_assistant_message_id: int | str | None = None,
         persist_llm_selection_only: bool = False,
-        replay_document_texts: dict[int, str] | None = None,
+        replay_document_texts: dict[int, tuple[str, dict | None]] | None = None,
     ) -> tuple[dict[str, Any], dict[str, Any]]:
         await self._ensure_accepting_turns()
         from deeptutor.services.workspace.context import get_workspace_scope
@@ -334,7 +348,14 @@ class TurnRequestPreparer:
             if check_replacement is not None:
                 await check_replacement(payload["session_id"])
         session = await self.store.ensure_session(payload.get("session_id"))
+        from deeptutor.modules.catalog import module_enabled
+
+        if module_enabled("mastery"):
+            from deeptutor.learning.history import resolve_mastery_history
+
+            session = (await resolve_mastery_history([session]))[0]
         preferences = session.get("preferences") or {}
+        _restore_ordinary_chat(payload, preferences)
         # A conversation-level choice wins over the account default that the
         # browser sends on every turn. Only the selector's explicit field may
         # change or clear this durable override (#1511).
@@ -493,7 +514,12 @@ class TurnRequestPreparer:
             and current_learning_policy() is None
         )
         if normal_chat:
-            from deeptutor.services.settings.chat_consult import read_defaults, resolve_consult
+            from deeptutor.services.settings.chat_consult import (
+                WorkspaceChatDefaults,
+                persona_choices,
+                read_defaults,
+                resolve_consult,
+            )
             from deeptutor.services.workspace.context import workspace_context
 
             defaults = None
@@ -501,7 +527,27 @@ class TurnRequestPreparer:
                 if not payload.get("session_id") or not await self.store.get_last_message(
                     session["id"]
                 ):
-                    defaults = await asyncio.to_thread(read_defaults)
+                    overrides = WorkspaceChatDefaults.model_validate(
+                        await asyncio.to_thread(
+                            workspace_service.workspace_chat_defaults, content_workspace_id
+                        )
+                    )
+                    defaults = overrides.effective_consult(await asyncio.to_thread(read_defaults))
+                    # Omission leaves the account persona resolver in control. An
+                    # empty workspace persona deliberately selects the plain voice.
+                    if (
+                        overrides.persona is not None
+                        and not persona_explicit
+                        and "persona" not in preferences
+                    ):
+                        if overrides.persona and overrides.persona not in await asyncio.to_thread(
+                            persona_choices
+                        ):
+                            raise RuntimeError(
+                                "The workspace persona is unavailable. Choose another or clear it."
+                            )
+                        payload["persona"] = overrides.persona
+                        persona_explicit = True
             if (
                 defaults
                 or preferences.get("consult_partner_id")
@@ -670,10 +716,36 @@ class TurnRequestPreparer:
         # explicit ``persona`` key in the payload — including an empty string,
         # which means "Default" / no persona — wins and is persisted below.
         # A course default is filled above only when that key was absent; with
-        # neither, the session's stored preference survives reloads.
-        persona_pref = str(
-            (payload.get("persona") if "persona" in payload else preferences.get("persona")) or ""
-        ).strip()
+        # neither, the session's stored preference survives reloads. A chat
+        # with no recorded choice at all is a new chat, so it starts with the
+        # account default persona (#3623) — resolved once and persisted
+        # below, so changing the default later cannot flip this
+        # conversation's voice, and a default deleted since it was saved
+        # falls back to Default instead of persisting a dangling name.
+        # Authoring a persona (create mode) and partner conversations are
+        # not chats with one, so they never inherit the default.
+        persona_default_resolved = False
+        if "persona" in payload:
+            persona_pref = str(payload.get("persona") or "").strip()
+        elif "persona" in preferences:
+            persona_pref = str(preferences.get("persona") or "").strip()
+        elif payload.get("create_target") or preferences.get("create_target"):
+            persona_pref = ""
+        elif is_partner_user_id(get_current_user().id):
+            persona_pref = ""
+        else:
+            from deeptutor.services.settings.interface_settings import (
+                get_default_persona,
+            )
+
+            candidate = get_default_persona()
+            if candidate:
+                from deeptutor.services.persona import visible_persona_exists
+
+                persona_pref = candidate if visible_persona_exists(candidate) else ""
+            else:
+                persona_pref = ""
+            persona_default_resolved = True
         payload = {**payload, "persona": persona_pref}
         # Which skills and MCP servers this conversation narrowed itself to,
         # resolved the same way as persona and the KB scope: an explicit key in
@@ -690,7 +762,8 @@ class TurnRequestPreparer:
         raw_llm_selection = payload.get("llm_selection")
         if raw_llm_selection is None:
             raw_llm_selection = preferences.get("llm_selection")
-        llm_selection = resolve_turn_model_selection(raw_llm_selection)
+        # Validating a selected model can wait on the catalog's settings lock.
+        llm_selection = await asyncio.to_thread(resolve_turn_model_selection, raw_llm_selection)
         # If the caller didn't pin a per-turn tool list (e.g. non-web
         # channels or the new web UI which sources tools from
         # /settings/tools), back-fill from the user's saved toggleable-tool
@@ -772,6 +845,12 @@ class TurnRequestPreparer:
         # non-empty legacy capability is persisted as part of migration.
         if workspace_mode_explicit or workspace_mode:
             preference_update["workspace_mode"] = workspace_mode
+
+        if preferences.get("former_mastery_path_id") and not mastery_path_id:
+            preference_update.update(
+                former_mastery_path_id=preferences["former_mastery_path_id"],
+                mastery_session_mode="",
+            )
 
         if payload.get("note_document_id"):
             preference_update["note_document_id"] = payload["note_document_id"]
@@ -870,8 +949,9 @@ class TurnRequestPreparer:
                 )
         if llm_selection:
             preference_update["llm_selection"] = llm_selection
-        if persona_explicit:
-            # Persist explicit set AND explicit clear ("" = back to Default).
+        if persona_explicit or persona_default_resolved:
+            # Persist explicit set AND explicit clear ("" = back to Default),
+            # and freeze a default-resolved new chat's persona the same way.
             preference_update["persona"] = persona_pref
         if "create_target" in payload:
             # Same explicit-set-and-explicit-clear shape as persona: the web
@@ -1352,6 +1432,11 @@ class TurnRequestPreparer:
                 or preferences.get("partner_group_references")
                 or []
             ),
+            "question_notebook_references": (
+                overrides.get("question_notebook_references")
+                if overrides.get("question_notebook_references") is not None
+                else snapshot.get("questionNotebookReferences") or []
+            ),
             "book_references": list(
                 overrides.get("book_references")
                 if overrides.get("book_references") is not None
@@ -1432,6 +1517,8 @@ class TurnRequestPreparer:
 
         if replay_snapshot:
             payload["preserve_session_preferences"] = True
+            if snapshot.get("selectBranchOnSuccess") is True:
+                payload["select_branch_on_success"] = True
             # The ordinary Regenerate path intentionally uses current session
             # preferences for many fields. Resend instead repeats the failed
             # message's saved request. Keys absent from an older snapshot keep
@@ -1472,7 +1559,7 @@ class TurnRequestPreparer:
         # Keep the original order even when several documents have the same name.
         # PDFs have their own storage-backed parser; inline inputs use _replay_attachment.
         texts = {
-            i: text
+            i: (text, att.get("extraction_limits"))
             for i, att in enumerate(saved_attachments)
             if att.get("type") == "file"
             and not att.get("base64")

@@ -22,6 +22,7 @@ from deeptutor.partners.bus.queue import MessageBus
 from deeptutor.partners.channels.base import BaseChannel
 from deeptutor.partners.config.schema import Base, DeliveryOverrides, StreamingSupport
 from deeptutor.partners.helpers import (
+    FENCE_OPEN_RE,
     is_markdown_table_separator_row,
     split_markdown_table_row,
     split_message,
@@ -71,8 +72,10 @@ class TelegramChatPolicy(Base):
         return self
 
 
-_FENCE_OPEN_RE = re.compile(r"^[ \t]*(`{3,}|~{3,})(.*)$")
 _INLINE_FENCE_RE = re.compile(r"```[\w]*\n?([\s\S]*?)```")
+# [text](url): a URL may hold one level of balanced parentheses, as in
+# Wikipedia's Function_(mathematics).
+_MD_LINK_RE = re.compile(r"\[([^\]]+)\]\(((?:[^()]|\([^()]*\))+)\)")
 
 
 def _replace_fenced_code(text: str, replace: Callable[[str], str]) -> str:
@@ -89,7 +92,7 @@ def _replace_fenced_code(text: str, replace: Callable[[str], str]) -> str:
     out: list[str] = []
     i = 0
     while i < len(lines):
-        match = _FENCE_OPEN_RE.match(lines[i])
+        match = FENCE_OPEN_RE.match(lines[i])
         if match and not (match.group(1)[0] == "`" and "`" in match.group(2)):
             fence = match.group(1)
             for j in range(i + 1, len(lines)):
@@ -227,7 +230,17 @@ def _markdown_to_telegram_html(text: str) -> str:
     text = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
     # 6. Links [text](url) - must be before bold/italic to handle nested cases
-    text = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", r'<a href="\2">\1</a>', text)
+    # The URL is parked in a placeholder so the emphasis passes below cannot
+    # turn the "__" or "_x_" inside it into <b>/<i> tags.
+    link_urls: list[str] = []
+
+    def save_link(m: re.Match) -> str:
+        # The text is HTML-escaped by now except for '"', which would end the
+        # href attribute early and make Telegram reject the whole message.
+        link_urls.append(m.group(2).replace('"', "&quot;"))
+        return f'<a href="\x00LK{len(link_urls) - 1}\x00">{m.group(1)}</a>'
+
+    text = _MD_LINK_RE.sub(save_link, text)
 
     # 7. Bold **text** or __text__
     text = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", text)
@@ -241,6 +254,10 @@ def _markdown_to_telegram_html(text: str) -> str:
 
     # 10. Bullet lists - item -> • item
     text = re.sub(r"^[-*]\s+", "• ", text, flags=re.MULTILINE)
+
+    # Restore link URLs untouched by the emphasis passes
+    for i, url in enumerate(link_urls):
+        text = text.replace(f"\x00LK{i}\x00", url)
 
     # 11. Restore inline code with HTML tags
     for i, code in enumerate(inline_codes):
@@ -653,7 +670,7 @@ class TelegramChannel(BaseChannel):
                 primary_html = html
                 extra_html_chunks = []
             else:
-                html_chunks = split_message(html, TELEGRAM_HTML_MAX_LEN)
+                html_chunks = split_message(html, TELEGRAM_HTML_MAX_LEN, markdown=False)
                 primary_html = html_chunks[0]
                 extra_html_chunks = html_chunks[1:]
             try:
