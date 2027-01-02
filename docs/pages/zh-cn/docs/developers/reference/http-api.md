@@ -621,6 +621,7 @@ openapi-python-client generate --path deeptutor.openapi.json
 | `GET` | `/api/mastery-paths/topics/index` |
 | `GET` | `/api/mastery-paths/reading/records` |
 | `POST` | `/api/mastery-paths/topics/draft` |
+| `POST` | `/api/mastery-paths/topics/reference-preview` |
 | `POST` | `/api/mastery-paths/topics` |
 | `GET` | `/api/mastery-paths/topics/{path_id}` |
 | `GET` | `/api/mastery-paths/topics/{path_id}/prerequisite-candidates` |
@@ -677,6 +678,15 @@ openapi-python-client generate --path deeptutor.openapi.json
 | 方法 | 路径 |
 | --- | --- |
 | `WS` | `/ws/mastery-paths` |
+
+### math-verify
+
+#### `math_verify:router` — `/api/sessions` · learning
+
+| 方法 | 路径 |
+| --- | --- |
+| `GET` | `/api/sessions/{session_id}/messages/{message_id}/math-verify` |
+| `POST` | `/api/sessions/{session_id}/messages/{message_id}/math-verify` |
 
 ### memory
 

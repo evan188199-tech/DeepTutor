@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 import contextlib
 from contextvars import Token
 import logging
@@ -16,6 +16,7 @@ from deeptutor.services.session.artifact_attachments import (
 )
 from deeptutor.services.session.message_branches import choose_branch
 from deeptutor.services.session.model_history import SOURCE_MESSAGE_METADATA_KEY
+from deeptutor.services.session.pocketbase_ownership_runtime import bind_pocketbase_turn_writer
 from deeptutor.services.session.provider_response_state import (
     normalize_provider_response_state,
 )
@@ -110,6 +111,8 @@ class TurnExecutor:
             self,
             execution: _TurnExecution,
             event: StreamEvent,
+            *,
+            persist_terminal: Callable[[dict[str, Any]], Awaitable[dict[str, Any]]] | None = None,
         ) -> dict[str, Any]: ...
 
         async def _grade_submitted_card_answer(
@@ -118,6 +121,7 @@ class TurnExecutor:
             *,
             path_id: str,
             answer: dict[str, Any],
+            answer_images: list[dict[str, str]] | None = None,
         ) -> dict[str, Any] | None: ...
 
         async def _skip_card_question(
@@ -181,6 +185,7 @@ class TurnExecutor:
         ) -> None: ...
 
     @workspace_writer
+    @bind_pocketbase_turn_writer
     async def _run_turn(self, execution: _TurnExecution) -> None:
         payload = execution.payload
         session_id = execution.session_id
@@ -210,6 +215,7 @@ class TurnExecutor:
         generated_attachments: list[dict[str, Any]] = []
         seen_artifact_urls: set[str] = set()
         stream_done_sent = False
+        defer_cancel_recovery = False
         assistant_write: asyncio.Task[int | str] | None = None
         # Where the answer attaches, also when the turn is stopped halfway.
         parent: dict[str, Any] = {}
@@ -977,11 +983,14 @@ class TurnExecutor:
             mastery_card_grade: dict[str, Any] | None = None
             mastery_card_rejection: dict[str, Any] | None = None
             mastery_card_skip: dict[str, Any] | None = None
+            # Described and validated once, when the turn was admitted.
+            mastery_card_answer_images = execution.mastery_card_answer_images
             if workspace_mode == WORKSPACE_MODE_MASTERY:
                 mastery_card_grade = await self._grade_submitted_card_answer(
                     execution,
                     path_id=_mastery_path_id(payload.get("mastery_path_id")),
                     answer=payload.get("mastery_answer") or {},
+                    answer_images=mastery_card_answer_images,
                 )
                 if mastery_card_grade and mastery_card_grade.get("reason") == "stale_card":
                     mastery_card_rejection = mastery_card_grade
@@ -1246,6 +1255,9 @@ class TurnExecutor:
                     # graded or not: "A" is an answer, not something to search.
                     "mastery_card_answered": workspace_mode == WORKSPACE_MODE_MASTERY
                     and bool(payload.get("mastery_answer")),
+                    # References to the photos that answer carried, for the
+                    # tutor's own mastery_grade call (see the mastery loop).
+                    "mastery_card_answer_images": mastery_card_answer_images,
                     # The exact card this turn is answering, so mastery_assess
                     # resolves a choice label only against that interaction.
                     "mastery_card_answer_question_id": str(
@@ -1537,6 +1549,15 @@ class TurnExecutor:
                     language=str(payload.get("language", "en") or "en"),
                     active_objective=active_objective(assistant_events),
                 )
+            if turn_status == "completed" and assistant_message_id:
+                await self._maybe_schedule_math_verify(
+                    execution=execution,
+                    session_id=session_id,
+                    assistant_message_id=assistant_message_id,
+                    assistant_content=assistant_content,
+                    capability_name=capability_name,
+                    replaced_message_id=replacement,
+                )
             if not is_regenerate and turn_status == "completed":
                 # Title generation is post-turn metadata. Keep it after DONE
                 # so the composer and duration clock stop as soon as the
@@ -1588,21 +1609,31 @@ class TurnExecutor:
             )
             failure_code = "server_shutdown" if execution.shutdown_requested else ""
             retryable = execution.shutdown_requested
+            defer_cancel_recovery = execution.protected_pocketbase and not stream_done_sent
             if not stream_done_sent:
-                await self._publish_live_event(
-                    execution,
-                    StreamEvent(
-                        type=StreamEventType.ERROR,
-                        source=capability_name,
-                        content=terminal_error,
-                        metadata={
-                            "turn_terminal": True,
-                            "status": terminal_status,
-                            "error_code": failure_code,
-                            "retryable": retryable,
-                        },
-                    ),
-                )
+                try:
+                    await self._publish_live_event(
+                        execution,
+                        StreamEvent(
+                            type=StreamEventType.ERROR,
+                            source=capability_name,
+                            content=terminal_error,
+                            metadata={
+                                "turn_terminal": True,
+                                "status": terminal_status,
+                                "error_code": failure_code,
+                                "retryable": retryable,
+                            },
+                        ),
+                    )
+                except Exception:
+                    if not execution.protected_pocketbase:
+                        raise
+                    # Publishing may already have queued the error and tried to
+                    # flush the prefix. The final durable flush below decides.
+                    logger.warning(
+                        "Could not flush cancellation event for %s", turn_id, exc_info=True
+                    )
             with contextlib.suppress(Exception):
                 await self._flush_buffered_events(execution)
             # Best-effort: persist what the turn already produced (streamed
@@ -1610,8 +1641,8 @@ class TurnExecutor:
             # turn does not erase visible work — files the model created are
             # on disk either way and must stay reachable. Shielded because
             # we are already unwinding a cancellation. Every step is
-            # suppressed separately so the status update below always runs —
-            # a turn left "running" gets mislabelled as a restart orphan.
+            # suppressed separately. For protected turns the event prefix itself
+            # is a prerequisite for the terminal write below.
             partial_content = _persisted_answer()
             if assistant_write is not None:
                 with contextlib.suppress(Exception):
@@ -1650,6 +1681,43 @@ class TurnExecutor:
                         await asyncio.shield(
                             self.store.link_turn_message(turn_id, assistant_message_id)
                         )
+            if defer_cancel_recovery:
+                # Protected turns cannot accept ordinary events after the terminal
+                # CAS. Preserve the coordinator tail until recovery acknowledges it.
+                try:
+                    await self._flush_buffered_events(execution)
+                    if len(execution.persisted_events) != len(execution.events):
+                        raise RuntimeError("Cancellation event prefix was not fully persisted")
+                    cancel_protected = getattr(self.store, "cancel_protected_turn")
+
+                    async def _persist_cancel(done: dict[str, Any]) -> dict[str, Any]:
+                        return await cancel_protected(
+                            turn_id,
+                            status=terminal_status,
+                            error=terminal_error,
+                            failure_code=failure_code,
+                            retryable=retryable,
+                            done=done,
+                        )
+
+                    await self._publish_live_event(
+                        execution,
+                        StreamEvent(
+                            type=StreamEventType.DONE,
+                            source=capability_name,
+                            metadata={
+                                "status": terminal_status,
+                                "error_code": failure_code,
+                                "retryable": retryable,
+                            },
+                        ),
+                        persist_terminal=_persist_cancel,
+                    )
+                except Exception:
+                    logger.exception("Turn %s cancellation deferred for journal recovery", turn_id)
+                    raise asyncio.CancelledError from None
+                defer_cancel_recovery = False
+                raise
             transitioned = False
             with contextlib.suppress(Exception):
                 transitioned = await self._transition_execution(
@@ -1779,7 +1847,11 @@ class TurnExecutor:
                 coordination_task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await coordination_task
-            if execution.lease is not None and self.coordinator is not None:
+            if (
+                execution.lease is not None
+                and self.coordinator is not None
+                and not defer_cancel_recovery
+            ):
                 with contextlib.suppress(Exception):
                     await self.coordinator.release_turn(execution.lease)
             # Release turn-owned references here and let Python's generational
@@ -1787,3 +1859,54 @@ class TurnExecutor:
             # worker thread still holds the GIL and delays this turn's DONE
             # frame and unrelated streams. Allocation-heavy workers retain
             # their explicit memory-reclamation boundary.
+
+    async def _maybe_schedule_math_verify(
+        self,
+        *,
+        execution: _TurnExecution,
+        session_id: str,
+        assistant_message_id: int | str,
+        assistant_content: str,
+        capability_name: str,
+        replaced_message_id: int | str | None = None,
+    ) -> None:
+        """Schedule detached post-turn formula verification and emit pending tail metadata."""
+
+        try:
+            from deeptutor.modules.catalog import module_enabled
+
+            if not module_enabled("math-verify"):
+                return
+
+            from deeptutor.services.math_verify import get_math_verify_coordinator
+
+            pending = await get_math_verify_coordinator().maybe_schedule_post_turn(
+                store=self.store,
+                session_id=session_id,
+                message_id=assistant_message_id,
+                content=assistant_content,
+                capability=capability_name,
+                replaced_message_id=replaced_message_id,
+            )
+            if pending is None:
+                return
+            await self._publish_live_event(
+                execution,
+                StreamEvent(
+                    type=StreamEventType.SESSION_META,
+                    source="math_verify",
+                    stage="pending",
+                    content="",
+                    metadata={
+                        "session_id": session_id,
+                        "assistant_message_id": assistant_message_id,
+                        "math_verify": pending,
+                    },
+                ),
+            )
+        except Exception:
+            logger.warning(
+                "Scheduling math verification failed for turn %s",
+                execution.turn_id,
+                exc_info=True,
+            )

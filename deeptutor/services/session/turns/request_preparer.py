@@ -14,6 +14,11 @@ from deeptutor.core.stream import StreamEvent, StreamEventType
 from deeptutor.core.turn_request import TurnRequest
 from deeptutor.runtime.capability_routing import route_explicit_quiz_request
 from deeptutor.services.session.answer_attachments import is_answer
+from deeptutor.services.session.pocketbase_ownership_runtime import (
+    PROTECTED_TURN_FIELD,
+    PocketBaseOwnershipError,
+    pocketbase_turn_writes,
+)
 from deeptutor.services.session.protocol import (
     SUBMISSION_ASSISTANT_FIELD,
     SUBMISSION_PREVIOUS_TURN_FIELD,
@@ -55,6 +60,8 @@ from .._turn_runtime_shared import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+
     from deeptutor.runtime.coordination import RuntimeCoordinator
     from deeptutor.services.session.protocol import SessionStoreProtocol
 
@@ -261,7 +268,13 @@ class TurnRequestPreparer:
             question_id: str,
             answer: str,
             answers: dict[str, str] | None = None,
+            answer_images: list[dict[str, str]] | None = None,
         ) -> None: ...
+
+        @staticmethod
+        def _card_answer_images(
+            session_id: str, answer: Any, attachments: Any
+        ) -> list[dict[str, str]]: ...
 
         async def _acquire_mastery_path_lease(
             self,
@@ -276,6 +289,8 @@ class TurnRequestPreparer:
             self,
             execution: _TurnExecution,
             event: StreamEvent,
+            *,
+            persist_terminal: Callable[[dict[str, Any]], Awaitable[dict[str, Any]]] | None = None,
         ) -> dict[str, Any]: ...
 
         async def _run_turn(self, execution: _TurnExecution) -> None: ...
@@ -335,6 +350,13 @@ class TurnRequestPreparer:
             and await self.store.get_session(payload["session_id"]) is None
         ):
             raise RuntimeError("Conversation not found in this workspace.")
+        ensure_coordination = getattr(self.store, "ensure_turn_coordination", None)
+        if ensure_coordination is not None:
+            await ensure_coordination(payload.get("session_id"), self.coordinator)
+        if replace_assistant_message_id is not None and payload.get("session_id"):
+            check_replacement = getattr(self.store, "reject_protected_replacement", None)
+            if check_replacement is not None:
+                await check_replacement(payload["session_id"])
         session = await self.store.ensure_session(payload.get("session_id"))
         from deeptutor.modules.catalog import module_enabled
 
@@ -652,8 +674,17 @@ class TurnRequestPreparer:
                 requested_path_id=mastery_path_id,
                 remembered_path_id=_mastery_path_id(preferences.get("mastery_path_id")),
             )
+            # Before any turn exists: a card answer whose photos cannot be
+            # described is rejected, never committed or graded as text alone.
+            try:
+                card_answer_images = self._card_answer_images(
+                    session["id"], payload.get("mastery_answer"), payload.get("attachments")
+                )
+            except ValueError as exc:
+                raise RuntimeError(str(exc)) from exc
         else:
             mastery_path_id = configured_mastery_path_id
+            card_answer_images = []
         mastery_lease_managed = bool(
             mastery_binding is not None and _mastery_loop_managed(workspace_mode, capability)
         )
@@ -1035,19 +1066,59 @@ class TurnRequestPreparer:
             cancelled = isinstance(exc, asyncio.CancelledError)
 
             async def settle_admission() -> None:
+                defer_release = False
                 try:
-                    if cancelled and row_write is not None:
+                    if row_write is None:
+                        return
+                    try:
                         abandoned = await row_write
-                        if not abandoned.get(SUBMISSION_REPLAY_FIELD):
-                            await self.store.transition_turn(
-                                abandoned["id"],
-                                "cancelled",
-                                expected_status="running",
-                                fencing_token=lease.fencing_token if lease is not None else None,
+                    except Exception as write_error:
+                        # A lost protected begin receipt can hide a committed row,
+                        # whether admission was cancelled or the write raised first.
+                        defer_release = isinstance(write_error, PocketBaseOwnershipError) and (
+                            write_error.code in {"write_failed", "unsupported_protocol"}
+                        )
+                        if cancelled:
+                            raise
+                        return  # The original write error is already propagating.
+                    if not cancelled or abandoned.get(SUBMISSION_REPLAY_FIELD):
+                        return
+                    if abandoned.get(PROTECTED_TURN_FIELD) is True:
+                        defer_release = True
+                        if lease is None or self.coordinator is None:
+                            raise RuntimeError("Protected admission lost its recovery coordinator")
+                        # No execution started: its terminal event is the first journal row.
+                        done = StreamEvent(
+                            type=StreamEventType.DONE,
+                            source=capability,
+                            metadata={"status": "cancelled", "error_code": "", "retryable": False},
+                            session_id=session["id"],
+                            turn_id=lease.turn_id,
+                            seq=1,
+                        )
+                        with pocketbase_turn_writes(
+                            lease.turn_id, lease.owner_id, lease.fencing_token
+                        ):
+                            committed = await getattr(self.store, "cancel_protected_turn")(
+                                lease.turn_id,
+                                status="cancelled",
                                 error="Turn cancelled during admission",
+                                failure_code="",
+                                retryable=False,
+                                done=done.to_dict(),
                             )
+                        defer_release = False
+                        await self.coordinator.publish_event(lease.turn_id, committed)
+                    else:
+                        await self.store.transition_turn(
+                            abandoned["id"],
+                            "cancelled",
+                            expected_status="running",
+                            fencing_token=lease.fencing_token if lease is not None else None,
+                            error="Turn cancelled during admission",
+                        )
                 finally:
-                    if lease is not None and self.coordinator is not None:
+                    if not defer_release and lease is not None and self.coordinator is not None:
                         await self.coordinator.release_turn(lease)
 
             # Retain ownership until durable cleanup finishes, even if shutdown
@@ -1086,7 +1157,9 @@ class TurnRequestPreparer:
             capability=capability,
             payload=dict(payload),
             lease=lease,
+            mastery_card_answer_images=card_answer_images,
             replace_assistant_message_id=replace_assistant_message_id,
+            protected_pocketbase=turn.pop(PROTECTED_TURN_FIELD, False) is True,
         )
         # Publish an ownership marker before trying to recover another path
         # lease. Two start_turn calls can otherwise interleave after the first
@@ -1101,6 +1174,7 @@ class TurnRequestPreparer:
                 await self.store.transition_turn(
                     turn["id"],
                     "failed",
+                    fencing_token=lease.fencing_token if lease is not None else None,
                     error="DeepTutor is preparing an update; try again after it reconnects",
                     failure_code="rejected",
                 )
@@ -1130,6 +1204,7 @@ class TurnRequestPreparer:
                             if card_answer.get("answers") is not None
                             else {}
                         ),
+                        answer_images=card_answer_images,
                     )
             except Exception as exc:
                 async with self._lock:

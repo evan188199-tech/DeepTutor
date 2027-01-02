@@ -546,6 +546,9 @@ class MasteryInteraction(BaseModel):
     session_id: str = ""
     turn_id: str = ""
     user_answer: str = ""
+    #: Photos submitted with ``user_answer``: attachment-store references with
+    #: a SHA-256 digest of each image (see ``deeptutor.learning.answer_images``).
+    answer_images: list[dict[str, str]] = Field(default_factory=list)
     answers: dict[str, str] = Field(default_factory=dict)
     result: dict[str, Any] = Field(default_factory=dict)
     created_at: float = Field(default_factory=time.time)
@@ -673,6 +676,17 @@ class MasteryTopic(BaseModel):
     metadata: TopicMetadata
     folders: list[TopicFolder] = Field(default_factory=list)
     sources: list[TopicSource] = Field(default_factory=list)
+
+
+class PriorLearningReference(BaseModel):
+    """A learner-confirmed pointer to a workspace-local historical objective."""
+
+    path_id: str = Field(min_length=1, max_length=200)
+    knowledge_point_id: str = Field(min_length=1, max_length=200)
+    expected_revision: int = Field(ge=0)
+    # What the learner confirmed evidence about. Written by the server when the
+    # reference is saved; the revision above only fences that moment.
+    objective_fingerprint: str = Field(default="", max_length=128)
 
 
 class LearnerMasteryOverride(BaseModel):
@@ -880,6 +894,7 @@ class LearningProgress(BaseModel):
     # existed, and on any goal whose learner has not been asked yet — readers
     # treat both the same way, so no migration is needed.
     learner_profile: LearnerProfile | None = None
+    prior_learning_references: list[PriorLearningReference] = Field(default_factory=list)
     # The learner-facing name of this path. Empty means "never named": the
     # display name is then derived (``policy.path_display_name``), which is how
     # every path behaved before this field existed — so an aggregate persisted

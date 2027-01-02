@@ -5044,6 +5044,23 @@ export interface paths {
     readonly patch?: never;
     readonly trace?: never;
   };
+  readonly "/api/mastery-paths/topics/reference-preview": {
+    readonly parameters: {
+      readonly query?: never;
+      readonly header?: never;
+      readonly path?: never;
+      readonly cookie?: never;
+    };
+    readonly get?: never;
+    readonly put?: never;
+    /** Preview Prior Learning */
+    readonly post: operations["preview_prior_learning_api_mastery_paths_topics_reference_preview_post"];
+    readonly delete?: never;
+    readonly options?: never;
+    readonly head?: never;
+    readonly patch?: never;
+    readonly trace?: never;
+  };
   readonly "/api/memory/backup": {
     readonly parameters: {
       readonly query?: never;
@@ -8991,6 +9008,30 @@ export interface paths {
     readonly get: operations["get_message_events_api_sessions__session_id__messages__message_id__events_get"];
     readonly put?: never;
     readonly post?: never;
+    readonly delete?: never;
+    readonly options?: never;
+    readonly head?: never;
+    readonly patch?: never;
+    readonly trace?: never;
+  };
+  readonly "/api/sessions/{session_id}/messages/{message_id}/math-verify": {
+    readonly parameters: {
+      readonly query?: never;
+      readonly header?: never;
+      readonly path?: never;
+      readonly cookie?: never;
+    };
+    /**
+     * Get Message Math Verify
+     * @description Poll the persisted mathematical verification record for one assistant message.
+     */
+    readonly get: operations["get_message_math_verify_api_sessions__session_id__messages__message_id__math_verify_get"];
+    readonly put?: never;
+    /**
+     * Trigger Message Math Verify
+     * @description Manually trigger or re-run formula verification for an assistant message.
+     */
+    readonly post: operations["trigger_message_math_verify_api_sessions__session_id__messages__message_id__math_verify_post"];
     readonly delete?: never;
     readonly options?: never;
     readonly head?: never;
@@ -14960,6 +15001,8 @@ export interface components {
        * @default
        */
       readonly name: string;
+      /** Prior Learning References */
+      readonly prior_learning_references?: readonly components["schemas"]["PriorLearningReference"][];
       /** Sources */
       readonly sources?: readonly components["schemas"]["TopicSourceRequest"][];
     };
@@ -17249,9 +17292,14 @@ export interface components {
       readonly answers: {
         readonly [key: string]: string;
       } | null;
+      /** Attachment Ids */
+      readonly attachment_ids?: readonly string[];
       /** Question Id */
       readonly question_id: string;
-      /** Text */
+      /**
+       * Text
+       * @default
+       */
       readonly text: string;
     };
     /**
@@ -17444,6 +17492,84 @@ export interface components {
       /** Unit Count */
       readonly unit_count: number;
     };
+    /** MathVerifyItemDTO */
+    readonly MathVerifyItemDTO: {
+      /**
+       * Elapsed Ms
+       * @default 0
+       */
+      readonly elapsed_ms: number;
+      /** Evidence */
+      readonly evidence?: {
+        readonly [key: string]: unknown;
+      } | null;
+      /** Formula Key */
+      readonly formula_key: string;
+      /** Reason */
+      readonly reason?: string | null;
+      /**
+       * Relation Count
+       * @default 1
+       */
+      readonly relation_count: number;
+      /**
+       * Relation Index
+       * @default 0
+       */
+      readonly relation_index: number;
+      /** Tex */
+      readonly tex: string;
+      /** Verdict */
+      readonly verdict: string;
+    };
+    /** MathVerifyRecordDTO */
+    readonly MathVerifyRecordDTO: {
+      /** Error */
+      readonly error?: string | null;
+      /** Items */
+      readonly items?: readonly components["schemas"]["MathVerifyItemDTO"][];
+      /** Status */
+      readonly status: string;
+      readonly summary?: components["schemas"]["MathVerifySummaryDTO"];
+      /**
+       * Trigger
+       * @default auto
+       */
+      readonly trigger: string;
+      /**
+       * Updated At
+       * @default 0
+       */
+      readonly updated_at: number;
+      /**
+       * Version
+       * @default 1
+       */
+      readonly version: number;
+    };
+    /** MathVerifySummaryDTO */
+    readonly MathVerifySummaryDTO: {
+      /**
+       * Invalid
+       * @default 0
+       */
+      readonly invalid: number;
+      /**
+       * Unchecked
+       * @default 0
+       */
+      readonly unchecked: number;
+      /**
+       * Undecidable
+       * @default 0
+       */
+      readonly undecidable: number;
+      /**
+       * Valid
+       * @default 0
+       */
+      readonly valid: number;
+    };
     /**
      * MCPServerConfig
      * @description One MCP server entry.
@@ -17516,6 +17642,20 @@ export interface components {
       readonly servers?: {
         readonly [key: string]: components["schemas"]["MCPServerConfig"];
       };
+    };
+    /** MessageMathVerifyResponse */
+    readonly MessageMathVerifyResponse: {
+      readonly math_verify?:
+        components["schemas"]["MathVerifyRecordDTO"] | null;
+      /** Message Id */
+      readonly message_id: string;
+      /** Session Id */
+      readonly session_id: string;
+      /**
+       * Show Undecidable
+       * @default false
+       */
+      readonly show_undecidable: boolean;
     };
     /**
      * MinerUModelDownloadPayload
@@ -18505,6 +18645,108 @@ export interface components {
       readonly timezone: string;
       /** Total */
       readonly total: number;
+    };
+    /** PriorLearningCandidate */
+    readonly PriorLearningCandidate: {
+      /**
+       * Assessment Scope
+       * @default
+       */
+      readonly assessment_scope: string;
+      /**
+       * Evidence Id
+       * @default
+       */
+      readonly evidence_id: string;
+      /**
+       * Evidence Kind
+       * @enum {string}
+       */
+      readonly evidence_kind:
+        "quantitative" | "qualitative" | "assisted" | "self_report" | "unknown";
+      /**
+       * Goal Match
+       * @default false
+       */
+      readonly goal_match: boolean;
+      /** Independent Correct Count */
+      readonly independent_correct_count: number;
+      /** Independent Failure Count */
+      readonly independent_failure_count: number;
+      /** Knowledge Point Name */
+      readonly knowledge_point_name: string;
+      /** Knowledge Type */
+      readonly knowledge_type: string;
+      /** Latest At */
+      readonly latest_at?: number | null;
+      /**
+       * Latest Result
+       * @default
+       */
+      readonly latest_result: string;
+      /** Mastery Source */
+      readonly mastery_source: string;
+      /** Path Name */
+      readonly path_name: string;
+      /**
+       * Question Id
+       * @default
+       */
+      readonly question_id: string;
+      readonly reference: components["schemas"]["PriorLearningReference"];
+      /**
+       * Review Due
+       * @default false
+       */
+      readonly review_due: boolean;
+      /**
+       * Source Status
+       * @default unknown
+       * @enum {string}
+       */
+      readonly source_status: "current" | "unknown" | "unavailable";
+    };
+    /** PriorLearningPreview */
+    readonly PriorLearningPreview: {
+      /** Candidates */
+      readonly candidates: readonly components["schemas"]["PriorLearningCandidate"][];
+      /**
+       * Remaining
+       * @default 0
+       */
+      readonly remaining: number;
+    };
+    /** PriorLearningPreviewRequest */
+    readonly PriorLearningPreviewRequest: {
+      /**
+       * Goal
+       * @default
+       */
+      readonly goal: string;
+      /**
+       * Offset
+       * @default 0
+       */
+      readonly offset: number;
+      /** Path Ids */
+      readonly path_ids: readonly string[];
+    };
+    /**
+     * PriorLearningReference
+     * @description A learner-confirmed pointer to a workspace-local historical objective.
+     */
+    readonly PriorLearningReference: {
+      /** Expected Revision */
+      readonly expected_revision: number;
+      /** Knowledge Point Id */
+      readonly knowledge_point_id: string;
+      /**
+       * Objective Fingerprint
+       * @default
+       */
+      readonly objective_fingerprint: string;
+      /** Path Id */
+      readonly path_id: string;
     };
     /** ProbeFolderRequest */
     readonly ProbeFolderRequest: {
@@ -22138,9 +22380,17 @@ export type SchemaMasteryQuestionBankSettings =
   components["schemas"]["MasteryQuestionBankSettings"];
 export type SchemaMaterialDetail = components["schemas"]["MaterialDetail"];
 export type SchemaMaterialInfo = components["schemas"]["MaterialInfo"];
+export type SchemaMathVerifyItemDto =
+  components["schemas"]["MathVerifyItemDTO"];
+export type SchemaMathVerifyRecordDto =
+  components["schemas"]["MathVerifyRecordDTO"];
+export type SchemaMathVerifySummaryDto =
+  components["schemas"]["MathVerifySummaryDTO"];
 export type SchemaMcpServerConfig = components["schemas"]["MCPServerConfig"];
 export type SchemaMcpSettingsPayload =
   components["schemas"]["MCPSettingsPayload"];
+export type SchemaMessageMathVerifyResponse =
+  components["schemas"]["MessageMathVerifyResponse"];
 export type SchemaMinerUModelDownloadPayload =
   components["schemas"]["MinerUModelDownloadPayload"];
 export type SchemaMinerUSettingsUpdate =
@@ -22221,6 +22471,14 @@ export type SchemaPracticeQuestion = components["schemas"]["PracticeQuestion"];
 export type SchemaPracticeSourceCounts =
   components["schemas"]["PracticeSourceCounts"];
 export type SchemaPracticeSummary = components["schemas"]["PracticeSummary"];
+export type SchemaPriorLearningCandidate =
+  components["schemas"]["PriorLearningCandidate"];
+export type SchemaPriorLearningPreview =
+  components["schemas"]["PriorLearningPreview"];
+export type SchemaPriorLearningPreviewRequest =
+  components["schemas"]["PriorLearningPreviewRequest"];
+export type SchemaPriorLearningReference =
+  components["schemas"]["PriorLearningReference"];
 export type SchemaProbeFolderRequest =
   components["schemas"]["ProbeFolderRequest"];
 export type SchemaProbeImaRequest = components["schemas"]["ProbeImaRequest"];
@@ -33280,6 +33538,43 @@ export interface operations {
       };
     };
   };
+  readonly preview_prior_learning_api_mastery_paths_topics_reference_preview_post: {
+    readonly parameters: {
+      readonly query?: never;
+      readonly header?: {
+        readonly Authorization?: string | null;
+      };
+      readonly path?: never;
+      readonly cookie?: {
+        readonly dt_token?: string | null;
+      };
+    };
+    readonly requestBody: {
+      readonly content: {
+        readonly "application/json": components["schemas"]["PriorLearningPreviewRequest"];
+      };
+    };
+    readonly responses: {
+      /** @description Successful Response */
+      readonly 200: {
+        headers: {
+          readonly [name: string]: unknown;
+        };
+        content: {
+          readonly "application/json": components["schemas"]["PriorLearningPreview"];
+        };
+      };
+      /** @description Validation Error */
+      readonly 422: {
+        headers: {
+          readonly [name: string]: unknown;
+        };
+        content: {
+          readonly "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   readonly list_backups_api_memory_backup_get: {
     readonly parameters: {
       readonly query?: never;
@@ -42802,6 +43097,78 @@ export interface operations {
         };
         content: {
           readonly "application/json": unknown;
+        };
+      };
+      /** @description Validation Error */
+      readonly 422: {
+        headers: {
+          readonly [name: string]: unknown;
+        };
+        content: {
+          readonly "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  readonly get_message_math_verify_api_sessions__session_id__messages__message_id__math_verify_get: {
+    readonly parameters: {
+      readonly query?: never;
+      readonly header?: {
+        readonly Authorization?: string | null;
+      };
+      readonly path: {
+        readonly message_id: string;
+        readonly session_id: string;
+      };
+      readonly cookie?: {
+        readonly dt_token?: string | null;
+      };
+    };
+    readonly requestBody?: never;
+    readonly responses: {
+      /** @description Successful Response */
+      readonly 200: {
+        headers: {
+          readonly [name: string]: unknown;
+        };
+        content: {
+          readonly "application/json": components["schemas"]["MessageMathVerifyResponse"];
+        };
+      };
+      /** @description Validation Error */
+      readonly 422: {
+        headers: {
+          readonly [name: string]: unknown;
+        };
+        content: {
+          readonly "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  readonly trigger_message_math_verify_api_sessions__session_id__messages__message_id__math_verify_post: {
+    readonly parameters: {
+      readonly query?: never;
+      readonly header?: {
+        readonly Authorization?: string | null;
+      };
+      readonly path: {
+        readonly message_id: string;
+        readonly session_id: string;
+      };
+      readonly cookie?: {
+        readonly dt_token?: string | null;
+      };
+    };
+    readonly requestBody?: never;
+    readonly responses: {
+      /** @description Successful Response */
+      readonly 200: {
+        headers: {
+          readonly [name: string]: unknown;
+        };
+        content: {
+          readonly "application/json": components["schemas"]["MessageMathVerifyResponse"];
         };
       };
       /** @description Validation Error */

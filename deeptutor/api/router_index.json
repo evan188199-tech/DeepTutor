@@ -58,7 +58,10 @@
       "sha256": "0bfd755f683d67da9599096b6340068c01bc41a1ab60c252f8045a940e0e4b13"
     },
     "mastery_path.py": {
-      "sha256": "02c28179c14ab79ec7a828a37cc1824bacca627212ac7cd77c12531afa89b4dc"
+      "sha256": "f39eb294027ac71d821a43dc21cf1b4d08719b4d417e18bb89f63bd283769555"
+    },
+    "math_verify.py": {
+      "sha256": "a8cb48d60cbe2d2f8926ff432c9f7788268b68cd7cf4c199b0ac113978a505a6"
     },
     "mcp_settings.py": {
       "sha256": "4787a534650f000b20f15ba7749506c4579901f3ceff1f9a0a680033406d569e"
@@ -112,7 +115,7 @@
       "sha256": "ae8f35ce320f227dad18d86882ec1ad954e18e572a652a5ab8da1ea905d5839c"
     },
     "sessions.py": {
-      "sha256": "161798a533c7d07047751ceccc23f8a755bc7730229a2d78a392ec4f5dc6629e"
+      "sha256": "2994a568727a2f6f23db260bd28bc89d542591595aa324fb51ce802741bd00be"
     },
     "settings.py": {
       "sha256": "aea44a751cab8c9310a88cd1b58beb23112c2ab8767ac6d93f6f21e9a8693d35"
@@ -1500,6 +1503,14 @@
       {
         "path": "/topics/draft",
         "name": "generate_topic_route",
+        "kind": "http",
+        "methods": [
+          "POST"
+        ]
+      },
+      {
+        "path": "/topics/reference-preview",
+        "name": "preview_prior_learning",
         "kind": "http",
         "methods": [
           "POST"
@@ -3605,6 +3616,24 @@
         "kind": "http",
         "methods": [
           "GET"
+        ]
+      }
+    ],
+    "deeptutor.api.routers.math_verify:router": [
+      {
+        "path": "/{session_id}/messages/{message_id}/math-verify",
+        "name": "get_message_math_verify",
+        "kind": "http",
+        "methods": [
+          "GET"
+        ]
+      },
+      {
+        "path": "/{session_id}/messages/{message_id}/math-verify",
+        "name": "trigger_message_math_verify",
+        "kind": "http",
+        "methods": [
+          "POST"
         ]
       }
     ],
